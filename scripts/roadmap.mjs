@@ -14,6 +14,12 @@ const UNSTAGE_WAIT_S = "0.2";
 const PICTURES = ["docs/img/roadmap.svg", "docs/img/journeys.svg"];
 const root = new URL("..", import.meta.url).pathname;
 const flags = new Set(process.argv.slice(2));
+const KNOWN = ["--publish", "--sync", "--dry-run"];
+const unknown = [...flags].filter((flag) => !KNOWN.includes(flag));
+if (unknown.length) {
+  console.error(`roadmap: unknown ${unknown.join(" ")}\nusage: node scripts/roadmap.mjs [${KNOWN.join(" | ")}]`);
+  process.exit(2);
+}
 const text = (path) => readFileSync(`${root}${path}`, "utf8");
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const task = (id) => JSON.parse(execFileSync("bp", ["task", "get", id, "-o", "json"], { encoding: "utf8", maxBuffer: 1 << 28, timeout: 30_000, stdio: ["ignore", "pipe", "ignore"] }));
