@@ -63,11 +63,16 @@ async function start() {
   await keepSession(origin, vault)
   open(origin)
   app.on('activate', () => BrowserWindow.getAllWindows().length || open(origin))
+  app.on('second-instance', () => {
+    const win = BrowserWindow.getAllWindows()[0]
+    if (!win) return open(origin)
+    if (win.isMinimized()) win.restore()
+    win.focus()
+  })
 }
 
 if (!app.requestSingleInstanceLock()) app.quit()
 else {
-  app.on('second-instance', () => BrowserWindow.getAllWindows()[0]?.focus())
   app.on('window-all-closed', () => process.platform === 'darwin' || app.quit())
   start().catch((e: Error) => {
     dialog.showErrorBox('Barkever could not start', e.message)
