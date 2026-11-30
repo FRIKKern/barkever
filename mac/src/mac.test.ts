@@ -8,6 +8,7 @@ import {memoryOnly} from './session-cookie.ts'
 import {mergePath, pathFromShell} from './shell-path.ts'
 import {testDir} from './ai/fakes.ts'
 import {openVault, type Box} from './vault.ts'
+import {DEFAULT_SIZE, saveBounds, savedBounds} from './window-bounds.ts'
 
 const dir = () => testDir('barkever-mac-test-')
 const box: Box = {encryptString: (s) => Buffer.from(s, 'utf8').reverse(), decryptString: (b) => Buffer.from(b).reverse().toString('utf8')}
@@ -62,4 +63,15 @@ test('the login shell PATH is read after the marker and merged without repeats',
 test('the server gets Barkpark defaults, the secret and no tokens', () => {
   const env = serverEnv({BARKPARK_TOKEN: 't', BARKPARK_DATASET: 'fixtures', ANTHROPIC_API_KEY: 'k', HOME: '/Users/x'}, 's'.repeat(43), '/usr/bin')
   assert.deepEqual(env, {NODE_ENV: 'production', PATH: '/usr/bin', BARKPARK_URL: 'https://guerrilla.barkpark.cloud', BARKEVER_SESSION_SECRET: 's'.repeat(43), BARKPARK_DATASET: 'fixtures', HOME: '/Users/x'})
+})
+
+test('the window reopens where it closed, keeps its minimum size, and falls back when the place is lost', () => {
+  const file = join(dir(), 'window.json')
+  const screenAt = (x: number) => () => ({x, y: 0, width: 1440, height: 900})
+  assert.deepEqual(savedBounds(file, screenAt(0)), DEFAULT_SIZE)
+  saveBounds(file, {x: 100, y: 50, width: 900, height: 300})
+  assert.deepEqual(savedBounds(file, screenAt(0)), {x: 100, y: 50, width: 900, height: 480})
+  assert.deepEqual(savedBounds(file, screenAt(5000)), DEFAULT_SIZE)
+  writeFileSync(file, '{not json')
+  assert.deepEqual(savedBounds(file, screenAt(0)), DEFAULT_SIZE)
 })

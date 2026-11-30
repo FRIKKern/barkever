@@ -1,4 +1,4 @@
-import {app, BrowserWindow, dialog, ipcMain, safeStorage, shell, utilityProcess, type UtilityProcess} from 'electron'
+import {app, BrowserWindow, dialog, ipcMain, safeStorage, screen, shell, utilityProcess, type UtilityProcess} from 'electron'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {budget, DAILY_TOKENS} from './ai/budget.ts'
@@ -11,6 +11,7 @@ import {serverEnv} from './server-env.ts'
 import {keepSession} from './keep-session.ts'
 import {knownPath, loginShellPath, mergePath} from './shell-path.ts'
 import {openVault} from './vault.ts'
+import {MIN_SIZE, saveBounds, savedBounds} from './window-bounds.ts'
 
 const DIST = fileURLToPath(new URL('../../app/dist', import.meta.url))
 const SERVER = fileURLToPath(new URL('./server.ts', import.meta.url))
@@ -28,9 +29,11 @@ function startServer(port: number, env: Record<string, string>): Promise<Utility
 
 const web = (url: string) => /^https?:/.test(url)
 
-function open(origin: string) {
-  const win = new BrowserWindow({width: 1280, height: 820, minWidth: 640, minHeight: 480, title: 'Barkever', show: false, webPreferences: {preload: PRELOAD}})
+function open(origin: string, boundsFile: string) {
+  const place = savedBounds(boundsFile, (b) => screen.getDisplayMatching(b).workArea)
+  const win = new BrowserWindow({...place, ...MIN_SIZE, title: 'Barkever', show: false, webPreferences: {preload: PRELOAD}})
   win.once('ready-to-show', () => win.show())
+  win.on('close', () => saveBounds(boundsFile, win.getBounds()))
   win.webContents.setWindowOpenHandler(({url}) => (web(url) && void shell.openExternal(url), {action: 'deny'}))
   win.webContents.on('will-navigate', (e, url) => {
     if (new URL(url).origin === origin) return
@@ -61,8 +64,9 @@ async function start() {
   ipcMain.handle('barkever:ask', askHandler(origin, power, ai))
   ipcMain.handle('barkever:edit', editHandler(origin, power, ai))
   await keepSession(origin, vault)
-  open(origin)
-  app.on('activate', () => BrowserWindow.getAllWindows().length || open(origin))
+  const boundsFile = join(data, 'window.json')
+  open(origin, boundsFile)
+  app.on('activate', () => BrowserWindow.getAllWindows().length || open(origin, boundsFile))
 }
 
 if (!app.requestSingleInstanceLock()) app.quit()
