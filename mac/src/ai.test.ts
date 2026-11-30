@@ -161,10 +161,11 @@ test('a codex that crashes without an event reports its exit and stderr', async 
   await assert.rejects(ask(carousel, {providers: [codex(join(fake.dir, 'codex'))], budget: roomy(), env: env(fake)}), /codex: codex exited with 3: boom/)
 })
 
-test('a request too long to send is refused before any call', async () => {
+test('a request too long to send or a blank question is refused before any call', async () => {
   const fake = fakeBin()
   const big = {question: 'x', notes: [{id: 'a', title: 'a', text: 'y'.repeat(MAX_REQUEST)}]}
   await assert.rejects(ask(big, {providers: both(fake.dir), budget: roomy(), env: env(fake)}), /too long/)
+  await assert.rejects(ask({question: ' ', notes: big.notes}, {providers: both(fake.dir), budget: roomy(), env: env(fake)}), /^Error: Type a question\.$/)
   assert.equal(fake.calls().length, 0)
 })
 

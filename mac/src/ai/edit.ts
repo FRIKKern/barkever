@@ -61,6 +61,8 @@ export function checkedEdit(data: unknown, req: EditRequest): Proposal {
 }
 
 export async function edit(req: EditRequest, {providers, budget, env}: Ai): Promise<Edited> {
+  if (!req.blocks.length) throw new Error('Select some text to edit.')
+  if (!req.instruction.trim()) throw new Error('Say what to change.')
   if (JSON.stringify(req).length > MAX_REQUEST) throw new Error('The selection and its notes are too long to send.')
   const a = await firstAnswer(providers, budget, {system: EDIT_SYSTEM, prompt: editPrompt(req), schema: EDIT_SCHEMA, env, timeoutMs: TIMEOUT_MS}, (data) => checkedEdit(data, req))
   return {...a.data, provider: a.provider, model: a.model, tokens: a.tokens, costUsd: a.costUsd, read: req.notes.length}
