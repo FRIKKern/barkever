@@ -163,6 +163,11 @@ test('an empty or untitled note goes out and comes back empty and untitled', () 
   assert.deepEqual(noIds(untitled.blocks), [{type: 'paragraph', content: [text('Just words')]}])
 })
 
+test('a title ending in # or holding marks goes out escaped and comes back as typed', () => {
+  assert.equal(toMarkdown(note('c', 'C#', []), {title}), '# C\\#\n')
+  for (const t of ['C#', 'Plan #', '*draft*', '1. first']) assert.equal(fromMarkdown(toMarkdown(note('t', t, []), {title}), read()).title, t)
+})
+
 test('Windows line ends, no front matter and no heading: the file name is the title', () => {
   const back = fromMarkdown('Some words\r\nmore words\r\n\r\n* one\r\n* [X] two\r\n', read('Shopping'))
   assert.equal(back.title, 'Shopping')
