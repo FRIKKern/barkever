@@ -104,6 +104,8 @@ test("a surviving ?? [] → || is reported as likely equivalent, the rest as sur
 
 test("operators inside a string are text, not code", () => assert.deepEqual(lines("log(`a || b`, 'c === d', \"e ?? []\")"), []));
 
+test("a string ending in an escaped backslash still closes, so a later string stays text", () => assert.deepEqual(lines('f("\\\\", "a || b")'), []));
+
 test("an operand can be a string at the very start of the line, and an optional chain on the right", () => {
   assert.ok(lines("'a' || b").includes("(b || 'a')"));
   assert.ok(lines("a ?? b?.c").includes("(b?.c ?? a)"));
