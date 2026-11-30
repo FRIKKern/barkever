@@ -99,7 +99,7 @@ function frontMatter(tags: string[], notebook?: string) {
 }
 
 export function toMarkdown(n: Note, {title, notebook}: {title: Title; notebook?: string}): string {
-  const parts = [frontMatter(n.tags, notebook), n.title.trim() ? `# ${n.title.trim()}` : '', bodyMarkdown(n.blocks, title)].filter(Boolean)
+  const parts = [frontMatter(n.tags, notebook), n.title.trim() ? `# ${n.title.trim().replace(/\\/g, '\\\\').replace(/#$/, '\\#')}` : '', bodyMarkdown(n.blocks, title)].filter(Boolean)
   return parts.length ? `${parts.join('\n\n')}\n` : ''
 }
 

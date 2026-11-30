@@ -240,8 +240,9 @@ export function fromMarkdown(source: string, ctx: Read): Parsed {
   const lines = text.split('\n').map((l) => l.replace(/^[ \t]+/, (w) => w.replace(/\t/g, '    ')))
   let i = 0
   while (i < lines.length && blank(lines[i])) i++
-  const titled = /^#(?:[ \t]+(.*))?$/.exec(lines[i] ?? '')
-  const title = titled?.[1]?.trim() || ctx.fallback
+  const first = headingOf(lines[i] ?? '')
+  const titled = first?.level === 1 ? first : null
+  const title = titled?.words.replace(/\\([!-/:-@[-`{-~])/g, '$1').trim() || ctx.fallback
   return {title, tags, blocks: blocks(lines.slice(titled ? i + 1 : i), ctx)}
 }
 

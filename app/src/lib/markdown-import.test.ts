@@ -103,3 +103,11 @@ test('round trips at the edges: tags with commas, image alt with a bracket, a he
   assert.deepEqual(fromMarkdown('---\n---\n# T\nWords', read()).blocks.map((b) => b.type), ['paragraph'])
   assert.equal(fromMarkdown('# \n\nWords', read('From name')).title, 'From name')
 })
+
+test('the title reads like any heading: closing hashes dropped, escapes undone, and it round trips', () => {
+  assert.equal(fromMarkdown('# Plan #\n', read()).title, 'Plan')
+  assert.equal(fromMarkdown('# C\\# and \\*draft\\*', read()).title, 'C# and *draft*')
+  assert.equal(fromMarkdown('## Not a title', read('F')).title, 'F')
+  for (const t of ['Plan #', 'C#', 'a\\b', 'x\\*y'])
+    assert.equal(fromMarkdown(toMarkdown(note('t', t), {title: titleIn(new Map())}), read()).title, t)
+})
