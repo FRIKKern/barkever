@@ -154,6 +154,20 @@ test('shapes the editor also stores go out: text fields, bare string items, bloc
   clean(back.blocks)
 })
 
+test('a line after a break that starts like a heading, list or number stays text in a paragraph, quote and list item', () => {
+  const words = [text('Plan\n# not a heading\n- milk\n2. eggs')]
+  const odd = note('o', 'Odd', [
+    {id: 'p', type: 'paragraph', content: words},
+    {id: 'q', type: 'blockquote', content: words},
+    {id: 'l', type: 'list', items: [{content: words}]},
+  ])
+  const back = fromMarkdown(toMarkdown(odd, {title}), read())
+  assert.deepEqual(back.blocks.map((b) => b.type), ['paragraph', 'pullquote', 'list'])
+  assert.deepEqual(back.blocks[0].content, words)
+  assert.deepEqual(back.blocks[1].content, words)
+  assert.deepEqual(noIds(back.blocks[2].items), [{content: words}])
+})
+
 test('an empty or untitled note goes out and comes back empty and untitled', () => {
   assert.equal(toMarkdown(note('e', '', []), {title}), '')
   const back = fromMarkdown('', read(''))

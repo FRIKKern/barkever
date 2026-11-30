@@ -46,7 +46,7 @@ function one(x: Inline, title: Title): string {
 
 const inlines = (c: Inline[], title: Title) => c.map((x) => one(x, title)).join('')
 
-const prose = (c: Inline[], title: Title) => guardStart(inlines(c, title))
+const prose = (c: Inline[], title: Title) => guardStart(inlines(c, title)).replace(/(?<=\\\n)[^\n]*/g, guardStart)
 
 function fence(b: Block) {
   const body = codeOf(b)
