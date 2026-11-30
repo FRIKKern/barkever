@@ -239,3 +239,8 @@ test('files: Markdown and text are taken, big or other files are skipped with th
 test('notebook files get safe, unique names, unicode kept', () => {
   assert.deepEqual(fileNames(['Plan', 'plan', 'a/b: c?', '', '  ', 'Øl på brygga', '.hidden']), ['Plan.md', 'plan 2.md', 'a - b - c.md', 'Untitled.md', 'Untitled 2.md', 'Øl på brygga.md', 'hidden.md'])
 })
+
+test('notebook file names drop trailing dots, avoid reserved names and keep whole emoji', () => {
+  assert.deepEqual(fileNames(['Notes.', 'CON', 'nul.txt', 'Console', 'lpt1 ']), ['Notes.md', 'CON - note.md', 'nul - note.txt.md', 'Console.md', 'lpt1 - note.md'])
+  assert.equal(fileNames(['a'.repeat(99) + '😀😀'])[0], 'a'.repeat(99) + '😀.md')
+})
