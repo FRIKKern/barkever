@@ -90,7 +90,7 @@ test('an edit tells the model to add no name or email it was not given; a provid
   await assert.rejects(edit(REQ, {providers: installed(fake.dir), budget: roomy(), env: env(fake)}), new RegExp(`^Error: claude: ${LEAK.source} · codex: ${LEAK.source}$`))
 })
 
-test('an edit of exactly the longest request is sent, and one character more is refused before any call', async () => {
+test('an edit of exactly the longest request is sent; one character more, no selection or a blank instruction is refused before any call', async () => {
   const fake = fakeBin()
   const sized = (n: number) => {
     const req = {...REQ, notes: [{...REQ.notes[0], text: ''}]}
@@ -99,6 +99,8 @@ test('an edit of exactly the longest request is sent, and one character more is 
   const ai = {providers: installed(fake.dir), budget: roomy(), env: env(fake)}
   assert.equal(JSON.stringify(sized(MAX_REQUEST)).length, MAX_REQUEST)
   await assert.rejects(edit(sized(MAX_REQUEST + 1), ai), /too long to send/)
+  await assert.rejects(edit({...REQ, blocks: []}, ai), /^Error: Select some text to edit\.$/)
+  await assert.rejects(edit({...REQ, instruction: ' '}, ai), /^Error: Say what to change\.$/)
   assert.equal(fake.calls().length, 0)
   assert.equal((await edit(sized(MAX_REQUEST), ai)).provider, 'claude')
   assert.equal(fake.calls().length, 1)

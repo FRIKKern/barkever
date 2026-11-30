@@ -67,6 +67,7 @@ export function checked(data: unknown, notes: AskNote[]): Answer {
 export type Ai = {providers: Provider[]; budget: Budget; env: Record<string, string>}
 
 export async function ask(req: AskRequest, {providers, budget, env}: Ai): Promise<Asked> {
+  if (!req.question.trim()) throw new Error('Type a question.')
   if (JSON.stringify(req).length > MAX_REQUEST) throw new Error('The question and its notes are too long to send.')
   const a = await firstAnswer(providers, budget, {system: SYSTEM, prompt: prompt(req), schema: SCHEMA, env, timeoutMs: TIMEOUT_MS}, (data) => checked(data, req.notes))
   return {...a.data, provider: a.provider, model: a.model, tokens: a.tokens, costUsd: a.costUsd, read: req.notes.length}
