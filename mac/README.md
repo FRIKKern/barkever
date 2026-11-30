@@ -1,5 +1,21 @@
 # Barkever for Mac
 
+## Run it
+
+```
+pnpm mac ─► builds app/dist ─► electron . ─► window on http://127.0.0.1:<port>
+```
+
+The data folder is Electron's `userData` (`~/Library/Application Support/<app name>`, or `BARKEVER_USER_DATA` when set):
+
+| File | Holds |
+|---|---|
+| `port` | The local port, picked once and then kept: it is the replica's origin, so it must not change |
+| `ai-switch.json` | `{"on": true}` or `{"on": false}`; no file means on |
+| `ai-budget.json` | Today's date and the tokens spent on it; the daily limit is `DAILY_TOKENS` in `mac/src/ai/budget.ts` |
+
+AI finds `claude` and `codex` on the login shell's `PATH`, plus `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` (`mac/src/shell-path.ts`).
+
 ## Package, sign, notarize
 
 ```
