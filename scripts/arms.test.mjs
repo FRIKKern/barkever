@@ -37,6 +37,15 @@ test("without --run it lists the arms of the diff from main, test files left out
   assert.doesNotMatch(r.stdout, /a\.test\.mjs/);
 });
 
+test("a line holding a backtick prints as one intact code span with a longer fence", () => {
+  const dir = repo();
+  writeFileSync(join(dir, "a.mjs"), "export const pick = (a, b) => a || b\nexport const all = (a) => a ?? []\nexport const say = (a) => `hi ${a}` || 'x'\n");
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "tick"], { cwd: dir });
+  const r = arms(dir);
+  assert.equal(r.status, 0);
+  assert.ok(r.stdout.includes("| a.mjs:3 | fallback | `` export const say = (a) => `hi ${a}` \\|\\| 'x' `` | | |"), r.stdout);
+});
+
 test("--run with no command is a usage error, first or last", () => {
   assert.equal(arms(repo(), "main", "--run").status, 2);
   assert.equal(arms(repo(), "--run").status, 2);

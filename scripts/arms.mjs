@@ -41,9 +41,16 @@ for (const text of diff.split("\n")) {
   }
 }
 
+const span = (t) => {
+  const s = t.replaceAll("|", "\\|");
+  const runs = s.match(/`+/g);
+  if (!runs) return `\`${s}\``;
+  const fence = "`".repeat(Math.max(...runs.map((r) => r.length)) + 1);
+  return `${fence} ${s} ${fence}`;
+};
 const rank = (r) => ["fallback", "guard"].indexOf(r.arm) >>> 0;
 console.log(`| where | arm | code | mutant | test that fails |\n|---|---|---|---|---|`);
-for (const r of rows.sort((a, b) => rank(a) - rank(b))) console.log(`| ${r.where} | ${r.arm} | \`${r.src.replaceAll("|", "\\|")}\` | | |`);
+for (const r of rows.sort((a, b) => rank(a) - rank(b))) console.log(`| ${r.where} | ${r.arm} | ${span(r.src)} | | |`);
 const count = (arm) => rows.filter((r) => r.arm === arm).length;
 console.log(`\narms: ${rows.length} new (${count("fallback")} fallback, ${count("guard")} guard). Each row needs a mutant and the named test that kills it; a guard also needs boundary mutants (a neighbour value, off by one, a flipped sign); a fallback with no killing test gets cut.`);
 
@@ -80,7 +87,7 @@ async function runMutants() {
   const bare = rows.filter((r) => !results.some((x) => short(x.where) === r.where));
   console.log(`\n| where | mutant | result | killed by |\n|---|---|---|---|\n${results.filter((r) => !likely.includes(r)).map((r) => `| ${short(r.where)} | ${pipe(r.label)} | ${r.why} | ${pipe(r.by)} |`).join("\n")}`);
   if (likely.length) console.log(`\nLikely equivalent: \`?? []\` or \`?? {}\` → \`||\` differs only when the value is '', 0 or false. ${strict ? "Counted (--strict)." : "Not counted; --strict counts them."}\n\n| where | mutant | result |\n|---|---|---|\n${likely.map((r) => `| ${short(r.where)} | ${pipe(r.label)} | survived |`).join("\n")}`);
-  if (bare.length) console.log(`\nNo operator mutant: each of these needs a hand mutant.\n\n${bare.map((r) => `- ${r.where} (${r.arm}) \`${pipe(r.src)}\``).join("\n")}`);
+  if (bare.length) console.log(`\nNo operator mutant: each of these needs a hand mutant.\n\n${bare.map((r) => `- ${r.where} (${r.arm}) ${span(r.src)}`).join("\n")}`);
   console.log(`\nmutants: ${results.length} run, ${is("killed").length} killed, ${survived.length} survived${strict ? "" : `, ${likely.length} likely equivalent`}, ${unparsed.length} do not parse, ${uncompiled.length} do not compile; ${bare.length} of ${rows.length} arm rows have no operator mutant`);
   process.exit(survived.length ? 1 : 0);
 }
