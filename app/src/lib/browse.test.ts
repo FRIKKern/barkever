@@ -82,6 +82,14 @@ test('notebook scope includes its stack; colours are stable tokens', () => {
   assert.ok(visibleNotes(lib.notes, {nb: 'fx-nb-home', q: 'harbor sitemap'}, shelf).notes.some((n) => n.id === 'fx-note-01'))
 })
 
+test('a notebook that is its own parent, or its parent\'s parent, still shows at the top', () => {
+  assert.deepEqual(shelve([{id: 'a', name: 'A', parent: 'a'}]).roots.map((nb) => nb.id), ['a'])
+  assert.deepEqual(shelve([{id: 'a', name: 'A', parent: 'a'}]).children('a'), [])
+  const pair = shelve([{id: 'a', name: 'A', parent: 'b'}, {id: 'b', name: 'B', parent: 'a'}])
+  assert.deepEqual(pair.roots.map((nb) => nb.id), ['a', 'b'])
+  assert.deepEqual(pair.children('a'), [])
+})
+
 test('search params keep only non-empty strings, and view is tasks or nothing', () => {
   assert.deepEqual(parseSearch({nb: 'x', n: '', q: 3, tag: undefined}), {nb: 'x', tag: undefined, q: undefined, n: undefined, view: undefined, line: undefined})
   assert.deepEqual(parseSearch({view: 'tasks', line: 'b:2', n: 'a'}), {nb: undefined, tag: undefined, q: undefined, n: 'a', view: 'tasks', line: 'b:2'})

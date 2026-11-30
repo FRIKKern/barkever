@@ -14,10 +14,14 @@ export function shelve(notebooks: Notebook[]): Shelf {
   const byId = new Map(notebooks.map((nb) => [nb.id, nb]))
   const sorted = [...notebooks].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
   const index = new Map(sorted.map((nb, i) => [nb.id, i]))
-  const children = (id: string) => sorted.filter((nb) => nb.parent === id)
+  const isRoot = (nb: Notebook) => {
+    const parent = nb.parent ? byId.get(nb.parent) : undefined
+    return !parent || parent.id === nb.id || parent.parent === nb.id
+  }
+  const children = (id: string) => sorted.filter((nb) => nb.parent === id && !isRoot(nb))
   return {
     byId,
-    roots: sorted.filter((nb) => !nb.parent || !byId.has(nb.parent)),
+    roots: sorted.filter(isRoot),
     children,
     scope: (id) => [id, ...children(id).map((c) => c.id)],
     colour: (id) => (id && index.has(id) ? `var(--nb-${(index.get(id)! % NOTEBOOK_COLOURS) + 1})` : 'var(--c-faint)'),
