@@ -95,8 +95,8 @@ export function linkContext(blocks: Block[], target: string, title: Title): stri
 }
 
 export function snippet(n: Note, title: Title): string {
-  const b = n.blocks.find((b) => b.type === 'paragraph' && blockText(b).trim())
-  return b ? shownText(b, title) : 'No text yet'
+  const b = n.blocks.find((b) => b.type === 'paragraph' && blockText(b).trim()) ?? n.blocks.map(asList).find((b) => b.type === 'list' && blockText(b).trim())
+  return b ? shownText(asList(b), title) : 'No text yet'
 }
 
 export function hitLine(n: Note, words: string[], title: Title): string | undefined {
