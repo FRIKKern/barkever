@@ -26,7 +26,7 @@ function startServer(port: number, env: Record<string, string>): Promise<Utility
   })
 }
 
-const web = (url: string) => /^https?:/.test(url)
+const web = (url: string) => /^(https?|mailto):/.test(url)
 
 function open(origin: string) {
   const win = new BrowserWindow({width: 1280, height: 820, minWidth: 640, minHeight: 480, title: 'Barkever', show: false, webPreferences: {preload: PRELOAD}})
