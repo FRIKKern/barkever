@@ -9,6 +9,8 @@ const TITLE_END = /(?:\s+(?:"[^"\n]{0,512}"|'[^'\n]{0,512}'))?\s*\)/y
 const MAX_DEST = 2048
 const MAX_DEPTH = 16
 const MAX_PARENS = 8
+const BARE = /https?:\/\/[^\s<>]+/g
+const OPAQUE = new Set(['link', 'wikilink', 'code'])
 
 export const unsafeHref = (href: string) => /^\s*(javascript|vbscript|data):/i.test(href)
 
@@ -89,6 +91,37 @@ function emphasis(first: Delim | null) {
       closer = next
     }
   }
+}
+
+function trimUrl(url: string) {
+  for (;;) {
+    const last = url[url.length - 1]
+    const unbalanced = last === ')' && url.split('(').length < url.split(')').length
+    if (!/[.,;:!?]/.test(last) && !unbalanced) return url
+    url = url.slice(0, -1)
+  }
+}
+
+function bareLinks(value: string): Inline[] {
+  const out: Inline[] = []
+  let from = 0
+  for (const m of value.matchAll(BARE)) {
+    const href = trimUrl(m[0])
+    if (!/:\/\/./.test(href) || unsafeHref(href)) continue
+    if (m.index > from) out.push(text(value.slice(from, m.index)))
+    out.push({type: 'link', href, children: [text(href)]} as Inline)
+    from = m.index + href.length
+  }
+  if (from < value.length) out.push(text(value.slice(from)))
+  return out
+}
+
+function linkBare(nodes: Inline[]): Inline[] {
+  return nodes.flatMap((n) => {
+    if (n.type === 'text') return bareLinks(n.value ?? '')
+    if (OPAQUE.has(n.type) || !n.children) return [n]
+    return [{...n, children: linkBare(n.children)}]
+  })
 }
 
 export function parseInline(s: string, resolve: Resolve, depth = 0): Inline[] {
@@ -252,5 +285,6 @@ export function parseInline(s: string, resolve: Resolve, depth = 0): Inline[] {
   }
   flush()
   emphasis(first)
-  return flatten(head.next, null)
+  const out = flatten(head.next, null)
+  return depth ? out : linkBare(out)
 }

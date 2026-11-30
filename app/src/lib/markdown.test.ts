@@ -215,6 +215,11 @@ test('inline Markdown that is not ours: underscores, autolinks, images in text, 
   ])
 })
 
+test('a bare web address in imported text becomes a link without the closing dot', () => {
+  const [p] = fromMarkdown('see https://example.com.', read()).blocks
+  assert.deepEqual(p.content, [text('see '), {type: 'link', href: 'https://example.com', children: [text('https://example.com')]}, text('.')])
+})
+
 test('a link to a note being imported in the same batch, or one that exists by another case, resolves', () => {
   const resolve = (t: string) => ({'pier walk': 'pier', 'new one': 'note-new'})[t.toLowerCase()]
   const [p] = fromMarkdown('[[PIER WALK]] [[New one]] [[Nowhere]]', {fallback: '', id: counter(), resolve}).blocks
