@@ -239,3 +239,10 @@ test('files: Markdown and text are taken, big or other files are skipped with th
 test('notebook files get safe, unique names, unicode kept', () => {
   assert.deepEqual(fileNames(['Plan', 'plan', 'a/b: c?', '', '  ', 'Øl på brygga', '.hidden']), ['Plan.md', 'plan 2.md', 'a - b - c.md', 'Untitled.md', 'Untitled 2.md', 'Øl på brygga.md', 'hidden.md'])
 })
+
+test('a line after a break that starts with # or - stays text in the same paragraph', () => {
+  for (const words of ['a\n# b', 'Buy\n- milk']) {
+    const back = fromMarkdown(toMarkdown(note('n', 'N', [{id: 'p', type: 'paragraph', content: [text(words)]}]), {title}), read())
+    assert.deepEqual(back.blocks.map((b) => [b.type, b.content]), [['paragraph', [text(words)]]])
+  }
+})

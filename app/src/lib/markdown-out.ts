@@ -8,6 +8,8 @@ const LINE_START = /^(#{1,6}(?=\s|$)|[-+>=](?=\s|$)|-{3,}|>)/
 
 const guardStart = (s: string) => (LINE_START.test(s) ? `\\${s}` : s.replace(/^(\d+)([.)])(?=\s|$)/, '$1\\$2'))
 
+const guardLines = (s: string) => guardStart(s).replace(/(\\\n)([^\n]*)/g, (_, br: string, line: string) => br + guardStart(line))
+
 function wrap(inner: string, [open, close]: [string, string]) {
   const core = inner.trim()
   if (!core) return inner
@@ -46,7 +48,7 @@ function one(x: Inline, title: Title): string {
 
 const inlines = (c: Inline[], title: Title) => c.map((x) => one(x, title)).join('')
 
-const prose = (c: Inline[], title: Title) => guardStart(inlines(c, title))
+const prose = (c: Inline[], title: Title) => guardLines(inlines(c, title))
 
 function fence(b: Block) {
   const body = codeOf(b)
@@ -83,7 +85,7 @@ function lines(b: Block, title: Title): string[] {
     return typeof src === 'string' && src ? [`![${escape(typeof alt === 'string' ? alt : '')}](${dest(src)})`] : []
   }
   if (b.type === 'paragraph') return asLines(prose(contentOf(b), title))
-  return asLines(guardStart(escape(blockText(b))))
+  return asLines(guardLines(escape(blockText(b))))
 }
 
 export const bodyMarkdown = (blocks: Block[], title: Title) =>
