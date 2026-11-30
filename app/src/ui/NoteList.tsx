@@ -136,7 +136,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
               <div className="row-bot">
                 <span className="dot" style={{background: w.shelf.colour(n.notebook)}} title={nb?.name} data-testid="note-notebook" data-notebook={nb?.name ?? ''} />
                 <span className="row-snip">{highlight(hitLine(n, words, w.links.title) ?? snippet(n, w.links.title), re)}</span>
-                {n.conflicts.length > 0 && <span className="row-clash" title="Kept both versions" data-testid="note-conflict">{groups(n.conflicts).length + 1} versions</span>}
+                {n.conflicts.length > 0 && <KeptBadge kept={groups(n.conflicts).length + 1} />}
                 {d > 0 && (
                   <span className={`lk${d >= HUB ? ' hub' : ''}`} title={`${d} linked notes`}>
                     <Icon name="link" />
@@ -152,6 +152,14 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
     </section>
   )
 })
+
+function KeptBadge({kept}: {kept: number}) {
+  return (
+    <span className="row-clash" title={kept > 2 ? `Kept ${kept} versions` : 'Kept both versions'} data-testid="note-conflict">
+      {kept} versions
+    </span>
+  )
+}
 
 function useHeldOrder(notes: Note[], rows: RefObject<HTMLDivElement | null>): Note[] {
   const [held, setHeld] = useState<Note[] | null>(null)

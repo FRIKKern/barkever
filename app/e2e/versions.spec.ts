@@ -60,8 +60,9 @@ test('two offline clashes fold under one writer, Keep this makes a version the m
 
   await expect(copies(b)).toHaveCount(3, {timeout: 15_000})
   await expect(view(b).getByTestId('conflict-lane')).toHaveCount(2)
-  await expect(view(b).locator('summary').first()).toHaveText('Edited in two places · 3 versions kept')
+  await expect(view(b).locator('summary').first()).toHaveText('Edited in 3 places · 3 versions kept')
   await expect(b.locator(`[data-testid=note-row][data-note-id="${id}"]`).getByTestId('note-conflict')).toHaveText('3 versions')
+  await expect(b.locator(`[data-testid=note-row][data-note-id="${id}"]`).getByTestId('note-conflict')).toHaveAttribute('title', 'Kept 3 versions')
   await b.locator('main.editor').screenshot({path: test.info().outputPath('quiet-line-dark.png')})
   await openView(b)
   await view(b).locator('.kb-earlier > summary').click()

@@ -53,12 +53,13 @@ function Copy({c, note, name, onKeep}: {c: Conflict; note: Note; name: NotebookN
 export function ConflictView({note, w, onKeep}: {note: Note; w: World; onKeep: () => void}) {
   if (!note.conflicts.length) return null
   const lanes = groups(note.conflicts)
+  const kept = lanes.length + 1
   const name: NotebookName = (id) => (id ? (w.shelf.byId.get(id)?.name ?? 'Unknown notebook') : 'No notebook')
   const mine = {label: 'This version', title: note.title, tags: note.tags, notebook: note.notebook, blocks: note.blocks, clash: new Set(note.conflicts.flatMap((c) => c.clash))}
   return (
     <details className="keep-both" data-testid="conflict" aria-label="Kept versions">
       <summary className="kb-head">
-        Edited in two places · {lanes.length + 1} versions kept
+        Edited in {kept > 2 ? kept : 'two'} places · {kept} versions kept
       </summary>
       <div className="kb-cols">
         <Column v={mine} testId="conflict-mine" name={name} />
