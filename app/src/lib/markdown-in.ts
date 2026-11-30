@@ -241,7 +241,7 @@ export function fromMarkdown(source: string, ctx: Read): Parsed {
   let i = 0
   while (i < lines.length && blank(lines[i])) i++
   const titled = /^#(?:[ \t]+(.*))?$/.exec(lines[i] ?? '')
-  const title = titled?.[1]?.trim() || ctx.fallback
+  const title = (titled && headingOf(lines[i])?.words.replace(/\\([!-/:-@[-`{-~])/g, '$1')) || ctx.fallback
   return {title, tags, blocks: blocks(lines.slice(titled ? i + 1 : i), ctx)}
 }
 

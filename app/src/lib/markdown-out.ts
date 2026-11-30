@@ -69,9 +69,11 @@ function list(b: Block, title: Title): string[] {
 
 const asLines = (s: string) => (s.trim() ? s.split('\n') : [])
 
+const headingWords = (s: string) => s.replace(/\\?\n/g, ' ').replace(/([^\\])#$/, '$1\\#')
+
 function lines(b: Block, title: Title): string[] {
   if (b.type === 'heading') {
-    const words = prose(contentOf(b), title).replace(/\\?\n/g, ' ').replace(/([^\\])#$/, '$1\\#')
+    const words = headingWords(prose(contentOf(b), title))
     return words.trim() ? [`${'#'.repeat(Math.min(6, Math.max(1, Number(b.level) || 1)))} ${words}`] : []
   }
   if (b.type === 'list') return list(b, title)
@@ -99,7 +101,7 @@ function frontMatter(tags: string[], notebook?: string) {
 }
 
 export function toMarkdown(n: Note, {title, notebook}: {title: Title; notebook?: string}): string {
-  const parts = [frontMatter(n.tags, notebook), n.title.trim() ? `# ${n.title.trim()}` : '', bodyMarkdown(n.blocks, title)].filter(Boolean)
+  const parts = [frontMatter(n.tags, notebook), n.title.trim() ? `# ${headingWords(guardStart(escape(n.title.trim())))}` : '', bodyMarkdown(n.blocks, title)].filter(Boolean)
   return parts.length ? `${parts.join('\n\n')}\n` : ''
 }
 
