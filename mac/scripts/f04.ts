@@ -77,7 +77,11 @@ async function runOne({id, prompt}: Prompt): Promise<Run> {
   const run: Run = {id, prompt, model: '', firstValidate: null, calls: Object.fromEntries(TOOLS.map((t) => [t, 0])), turns: 0, tokens: 0, costUsd: null, seconds: 0, failure: null, doc: null, js: null, elixir: null}
   const validateIds = new Set<string>()
   const abortController = new AbortController()
-  const timer = setTimeout(() => abortController.abort(), TIMEOUT_MS)
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    abortController.abort()
+  }, TIMEOUT_MS)
   const started = Date.now()
   try {
     const messages = query({
@@ -119,7 +123,7 @@ async function runOne({id, prompt}: Prompt): Promise<Run> {
       else run.doc = (m.structured_output as {doc?: unknown} | undefined)?.doc ?? null
     }
   } catch (e) {
-    run.failure = (e as Error).message
+    run.failure = timedOut ? `timed out after ${TIMEOUT_MS / 1000} s` : (e as Error).message
   } finally {
     clearTimeout(timer)
     run.seconds = Math.round((Date.now() - started) / 1000)
