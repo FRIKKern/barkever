@@ -1,8 +1,6 @@
 .seg { display: flex; gap: var(--sp-hair); padding: var(--sp-hair); border-radius: var(--r-m); background: var(--c-hover); }
 .seg button { height: calc(var(--h-item) - var(--sp-hair)); padding: 0 var(--sp-3); border-radius: var(--r-s); font-size: var(--fs-m); color: var(--c-text-2); }
 .seg button[aria-selected="true"] { background: var(--c-surface); color: var(--c-text); font-weight: var(--fw-medium); box-shadow: var(--shadow-seg); }
-.btn.primary { background: var(--c-accent); color: var(--c-on-accent); }
-.btn.primary:hover { background: var(--c-accent); color: var(--c-on-accent); filter: brightness(1.08); }
 .ask { display: flex; flex-direction: column; min-height: 100%; }
 .ask-head { display: flex; align-items: flex-start; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--c-border-soft); font-size: var(--fs-s); }
 .ask-head strong { font-size: var(--fs-m); display: block; }

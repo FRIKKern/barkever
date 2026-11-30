@@ -17,6 +17,9 @@ mark { background: var(--c-mark); color: inherit; border-radius: 2px; padding: 0
 .btn { display: inline-flex; align-items: center; gap: var(--sp-half); height: var(--h-item); padding: 0 var(--sp-3); border-radius: var(--r-m); font-size: var(--fs-m); font-weight: var(--fw-medium); color: var(--c-text-2); white-space: nowrap; }
 .btn:hover { background: var(--c-hover); color: var(--c-text); }
 .btn[aria-pressed="true"] { color: var(--c-accent); }
+.btn.sm { padding: 0 var(--sp-2); font-size: var(--fs-s); }
+.btn.primary { background: var(--c-accent); color: var(--c-on-accent); }
+.btn.primary:hover { background: var(--c-accent); color: var(--c-on-accent); filter: brightness(1.08); }
 .icon-btn { width: var(--h-item); height: var(--h-item); display: grid; place-items: center; border-radius: var(--r-m); color: var(--c-muted); }
 .icon-btn:hover { background: var(--c-hover); color: var(--c-text); }
 .icon-btn[aria-pressed="true"] { color: var(--c-accent); }
