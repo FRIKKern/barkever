@@ -81,6 +81,10 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
     setQ(v)
     navigate({to: '/', search: (prev: Search) => ({...prev, q: v || undefined}), replace: true})
   }
+  const onSearchKeys = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') (setQuery(''), e.currentTarget.blur())
+    else if (e.key === 'ArrowDown' && rowEl(active)) (e.preventDefault(), rowEl(active)!.focus())
+  }
   return (
     <section className={`list${drop.over ? ' drop' : ''}`} aria-label="Notes" {...drop.on}>
       <div className="mhead">
@@ -104,7 +108,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
             aria-label="Search notes"
             value={q}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && (setQuery(''), e.currentTarget.blur())}
+            onKeyDown={onSearchKeys}
             data-testid="search"
           />
           <kbd aria-hidden>/</kbd>
