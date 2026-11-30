@@ -48,7 +48,7 @@ export async function drop(dataset: string, send: Send, every = 2_000, cap = 10 
     const kept = (why: string) => ({gone: false, said: `kept ${dataset}: ${why}`})
     if (!answer) return kept(`Barkpark ${res.status} answered with something that is not JSON: ${body.slice(0, 400)}`)
     if (res.status === 404) return {gone: true, said: `${dataset} was already gone`}
-    if (res.status === 200) return {gone: true, said: `dropped ${dataset} (${answer.documents} documents)`}
+    if (res.status === 200) return {gone: true, said: `dropped ${dataset}${typeof answer.documents === 'number' ? ` (${answer.documents} documents)` : ''}`}
     if (res.status === 202 && !answer.dataset_id) return kept(`Barkpark 202 named no dataset_id, so there is nothing safe to poll: ${body.slice(0, 400)}`)
     if (res.status === 202) run = answer.dataset_id
     const wait = res.status === 202 ? every : busyFor(res, answer)

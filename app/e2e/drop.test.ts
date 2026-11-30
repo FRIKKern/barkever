@@ -4,14 +4,15 @@ import {createServer} from 'node:http'
 import {drop, dropEach, stale, sweep, toDrop, type Clock, type Dropped, type Send} from './drop.ts'
 
 type Call = {path: string; query: string; method: string; at: number}
-type Reply = number | {status: number; reason?: string; code?: string; retryAfter?: number; id?: string | null; html?: boolean}
+type Reply = number | {status: number; reason?: string; code?: string; retryAfter?: number; id?: string | null; html?: boolean; bare?: boolean}
 
 const RUN = 'ds-7f3a'
 
 function reply(r: Reply, name: string) {
-  const {status, reason, code = 'storage_unavailable', retryAfter, id = RUN, html} = typeof r === 'number' ? {status: r} : r
+  const {status, reason, code = 'storage_unavailable', retryAfter, id = RUN, html, bare} = typeof r === 'number' ? {status: r} : r
   const headers: Record<string, string> = {'content-type': 'application/json', ...(retryAfter && {'retry-after': String(retryAfter)})}
   if (html) return {status, headers, body: '<html>502 Bad Gateway</html>'}
+  if (bare) return {status, headers, body: {}}
   if (status === 200) return {status, headers, body: {deleted: true, documents: 3}}
   if (status === 202) return {status, headers, body: {deleting: true, dataset: name, ...(id && {dataset_id: id})}}
   return {status, headers, body: {error: {code, message: 'fake', ...(reason && {details: {reason}})}}}
@@ -46,6 +47,12 @@ test('a 202 is "still deleting": the same DELETE goes again 2 s later until the 
   assert.deepEqual(bp.calls.map((c) => [c.method, c.path]), Array(3).fill(['DELETE', `/v1/datasets/${A}`]))
   assert.deepEqual(bp.calls.map((c) => c.query), ['', `?dataset_id=${RUN}`, `?dataset_id=${RUN}`])
   for (let i = 1; i < bp.calls.length; i++) assert.ok(bp.calls[i]!.at - bp.calls[i - 1]!.at >= 1_900, `poll ${i} waited ${bp.calls[i]!.at - bp.calls[i - 1]!.at} ms`)
+})
+
+test('a 200 with no document count says dropped without a count', async () => {
+  const bp = await fakeBarkpark({[A]: [{status: 200, bare: true}]})
+  assert.deepEqual(await drop(A, bp.send, 10), {gone: true, said: `dropped ${A}`})
+  bp.close()
 })
 
 test('a 404, also on a poll naming the run (its dataset is gone, whatever now holds the name), means gone', async () => {
