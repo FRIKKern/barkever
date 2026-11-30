@@ -50,4 +50,5 @@ test('a needle or a bp token shape in a label is masked, so a failure never prin
   const labels = [...leaks(needles, path, `synthetic-secret-for-the-mask-0001 ${FAKE_TOKEN}`), masked(needles, `${path}: socket hang up at ${path}`)]
   assert.deepEqual(labels, [`${at}: A_SECRET`, `${at}: a bp token shape`, `${at}: socket hang up at ${at}`])
   assert.equal(masked([{name: 'bp CLI token', value: FAKE_TOKEN}], `GET /x/${FAKE_TOKEN}`), 'GET /x/<bp CLI token>')
+  assert.equal(masked([{name: 'A', value: 'synthetic-part-0001'}, {name: 'B', value: 'synthetic-part-0001-and-the-rest'}], 'x synthetic-part-0001-and-the-rest'), 'x <B>')
 })
