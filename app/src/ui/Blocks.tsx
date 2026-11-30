@@ -46,15 +46,18 @@ function BlockView({b, at}: {b: Block; at: At}) {
   if (b.type === 'list' && b.task)
     return (
       <ul className="tasks" data-bp-id={b.id}>
-        {itemsOf(b).map((it, i) => (
-          <li key={i} className={typeof it === 'object' && !Array.isArray(it) && it.checked ? 'done' : ''}>
-            <span className="cb" />
-            <span className="li-t">
-              <Inlines c={itemContent(it)} at={at} />
-            </span>
-            <Nested it={it} at={at} />
-          </li>
-        ))}
+        {itemsOf(b).map((it, i) => {
+          const done = typeof it === 'object' && !Array.isArray(it) && !!it.checked
+          return (
+            <li key={i} className={done ? 'done' : ''}>
+              <span className="cb" role="checkbox" aria-checked={done} aria-disabled="true" />
+              <span className="li-t">
+                <Inlines c={itemContent(it)} at={at} />
+              </span>
+              <Nested it={it} at={at} />
+            </li>
+          )
+        })}
       </ul>
     )
   if (b.type === 'list') {

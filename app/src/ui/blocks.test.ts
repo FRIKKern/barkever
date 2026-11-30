@@ -20,6 +20,7 @@ const blocks = [
   {id: 'a', type: 'image', src: '/assets/x.png', alt: 'Same site'},
   {id: 'n', type: 'code', lang: 7, value: 'odd'},
   {id: 'q', type: 'pullquote', content: [{type: 'text', value: 'Said once'}]},
+  {id: 'l', type: 'list', task: true, items: [{text: 'Bought milk', checked: true}, {text: 'Call home'}]},
 ]
 process.stdout.write(renderToStaticMarkup(createElement(Blocks, {blocks, s: {}, title: () => undefined})))
 `
@@ -36,4 +37,6 @@ test('code, dividers, images and quotes show in the read-only view; images never
   assert.doesNotMatch(html, /javascript:|data:image|evil\.com|assets\/x/)
   assert.match(html, /<pre class="bp-codeblock" style="[^"]*">odd<\/pre>/)
   assert.match(html, /<p class="bp-role-pullquote" style="font-style:italic">Said once<\/p>/)
+  assert.match(html, /<li class="done"><span class="cb" role="checkbox" aria-checked="true" aria-disabled="true"><\/span>/)
+  assert.match(html, /<li class=""><span class="cb" role="checkbox" aria-checked="false" aria-disabled="true"><\/span>/)
 })
