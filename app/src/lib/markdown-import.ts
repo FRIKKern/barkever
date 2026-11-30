@@ -6,9 +6,11 @@ export type Picked = {name: string; size: number; bytes: () => Promise<Uint8Arra
 export type Ready = {id: string; name: string; title: string; tags: string[]; blocks: Block[]}
 export type Skipped = {name: string; why: string}
 
+const untitled = new RegExp(`^${UNTITLED}( \\d+)?$`)
+
 const stem = (name: string) => {
   const s = name.replace(/\.[^.]+$/, '').trim()
-  return s === UNTITLED ? '' : s
+  return untitled.test(s) ? '' : s
 }
 
 const key = (title: string) => title.trim().toLowerCase()

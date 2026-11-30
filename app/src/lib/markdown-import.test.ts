@@ -103,3 +103,8 @@ test('round trips at the edges: tags with commas, image alt with a bracket, a he
   assert.deepEqual(fromMarkdown('---\n---\n# T\nWords', read()).blocks.map((b) => b.type), ['paragraph'])
   assert.equal(fromMarkdown('# \n\nWords', read('From name')).title, 'From name')
 })
+
+test('an exported untitled note comes back untitled, whatever number its file got', async () => {
+  const {ready} = await readImport([file('Untitled.md', utf8('A')), file('Untitled 2.md', utf8('B')), file('Untitled 3.md', utf8('C')), file('Untitled plan.md', utf8('D'))], [], () => 'n')
+  assert.deepEqual(Object.fromEntries(ready.map((r) => [r.name, r.title])), {'Untitled.md': '', 'Untitled 2.md': '', 'Untitled 3.md': '', 'Untitled plan.md': 'Untitled plan'})
+})
