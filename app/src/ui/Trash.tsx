@@ -1,4 +1,4 @@
-import {forwardRef, useEffect, useImperativeHandle, useRef} from 'react'
+import {forwardRef, useEffect, useImperativeHandle, useRef, type KeyboardEvent} from 'react'
 import {Link, useNavigate} from '@tanstack/react-router'
 import {snippet, UNTITLED, type Note} from '../lib/model'
 import {recorded} from '../lib/saver'
@@ -9,12 +9,19 @@ import {deleteForever, restoreNote} from '../replica/local'
 import {Blocks} from './Blocks'
 import type {BackStep} from './history'
 import {Icon} from './icons'
+import {STEP} from './NoteList'
 import type {World} from './world'
 
 const NOTICE_MS = 8000
 
 export type TrashHandle = {menu: () => void}
 type ListProps = {w: World; s: Search; onMenu: () => void}
+
+const stepRow = (e: KeyboardEvent<HTMLDivElement>) => {
+  const row = (e.target as HTMLElement).closest<HTMLElement>('.trash-row')
+  const step = STEP[e.key]
+  if (row && step) (e.preventDefault(), (row[step] as HTMLElement | null)?.querySelector<HTMLElement>('.trash-open')?.focus())
+}
 
 function useTrashActions(w: World, s: Search) {
   const navigate = useNavigate()
@@ -61,7 +68,7 @@ export const TrashList = forwardRef<TrashHandle, ListProps>(function TrashList({
           Empty Trash
         </button>
       </div>
-      <div className="rows" role="list" aria-label="Notes in Trash">
+      <div className="rows" role="list" aria-label="Notes in Trash" onKeyDown={stepRow}>
         {trash.length === 0 && <div className="empty">Trash is empty. Deleted notes wait here until you restore them.</div>}
         {trash.map((n) => (
           <div key={n.id} role="listitem" className={`row trash-row${n.id === s.n ? ' sel' : ''}`} data-testid="trash-row" data-note-id={n.id}>
