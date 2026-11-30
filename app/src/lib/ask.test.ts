@@ -20,6 +20,13 @@ test('question words drop short and common words, in English and Norwegian, and 
   assert.deepEqual(askWords(every), [])
 })
 
+test('question words keep short words written in capitals, like AI and UX', () => {
+  assert.deepEqual(askWords('What about AI?'), ['ai'])
+  assert.deepEqual(askWords('What about AI and UX?'), ['ai', 'ux'])
+  assert.deepEqual(askWords('is it ok'), [])
+  assert.deepEqual(askWords('Is it OK, I wonder'), ['ok', 'wonder'])
+})
+
 test('Ask reads the notes J03 search finds for each question word, typos included', () => {
   assert.deepEqual(titles('What did we decide about the carousel?').sort(), ['Harbor redesign: wireframes', 'Notes: Small Teams', 'Weekly sync, week 41'])
   assert.equal(titles('When is my dentist appointment?')[0], 'Book the dentist')

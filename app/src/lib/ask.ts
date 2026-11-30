@@ -22,7 +22,10 @@ const STOP = new Set(
   ).split(' '),
 )
 
-export const askWords = (question: string) => [...new Set(question.toLowerCase().match(/[\p{L}\p{N}]+/gu))].filter((w) => w.length > 2 && !STOP.has(w))
+const shouted = (w: string) => w.length === 2 && w === w.toUpperCase() && w !== w.toLowerCase()
+
+export const askWords = (question: string) =>
+  [...new Set((question.match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 2 || shouted(w)).map((w) => w.toLowerCase()))].filter((w) => !STOP.has(w))
 
 export const noteText = (n: Note) => n.blocks.map(blockText).join('\n')
 
