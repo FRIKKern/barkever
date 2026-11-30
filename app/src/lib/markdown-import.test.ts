@@ -88,6 +88,11 @@ test('an import reads each file once, skips what is not text or not valid, and l
   )
 })
 
+test('an exported untitled note comes back untitled, whatever number its file name got', async () => {
+  const {ready} = await readImport([file('Untitled 2.md', utf8('Body'))], [], () => 'n')
+  assert.equal(ready[0].title, '')
+})
+
 test('script and data link targets come in as plain words', () => {
   const [p, img] = fromMarkdown('[x](javascript:alert(1)) <javascript:alert(2)> [y](data:text/html,hi) [ok](https://example.com)\n\n![pic](javascript:alert(3))', read()).blocks
   assert.deepEqual(p.content, [text('x javascript:alert(2) y '), {type: 'link', href: 'https://example.com', children: [text('ok')]} as Inline])

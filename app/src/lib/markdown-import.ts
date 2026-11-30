@@ -8,7 +8,7 @@ export type Skipped = {name: string; why: string}
 
 const stem = (name: string) => {
   const s = name.replace(/\.[^.]+$/, '').trim()
-  return s === UNTITLED ? '' : s
+  return new RegExp(`^${UNTITLED}( \\d+)?$`).test(s) ? '' : s
 }
 
 const key = (title: string) => title.trim().toLowerCase()
