@@ -103,12 +103,13 @@ export function toMarkdown(n: Note, {title, notebook}: {title: Title; notebook?:
   return parts.length ? `${parts.join('\n\n')}\n` : ''
 }
 
-const safe = (t: string) =>
-  t
-    .replace(/\s*[/\\:*?"<>|\x00-\x1f]+\s*/g, ' - ')
-    .replace(/^[\s.-]+|[\s-]+$/g, '')
-    .slice(0, 100)
-    .trim() || 'Untitled'
+const edges = (t: string) => t.replace(/^[\s.-]+|[\s.-]+$/g, '')
+const reserved = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
+
+const safe = (t: string) => {
+  const cut = edges(Array.from(edges(t.replace(/\s*[/\\:*?"<>|\x00-\x1f]+\s*/g, ' - '))).slice(0, 100).join('')) || 'Untitled'
+  return reserved.test(cut) ? `${cut} - note` : cut
+}
 
 export function fileNames(titles: string[]): string[] {
   const used = new Set<string>()

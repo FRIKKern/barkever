@@ -236,6 +236,11 @@ test('files: Markdown and text are taken, big or other files are skipped with th
   ])
 })
 
+test('file names drop trailing dots, dodge Windows reserved names and keep emoji whole', () => {
+  const long = `${'x'.repeat(99)}😀😀`
+  assert.deepEqual(fileNames(['Notes.', 'CON', 'nul.txt', 'Com1', 'console', long]), ['Notes.md', 'CON - note.md', 'nul.txt - note.md', 'Com1 - note.md', 'console.md', `${'x'.repeat(99)}😀.md`])
+})
+
 test('notebook files get safe, unique names, unicode kept', () => {
   assert.deepEqual(fileNames(['Plan', 'plan', 'a/b: c?', '', '  ', 'Øl på brygga', '.hidden']), ['Plan.md', 'plan 2.md', 'a - b - c.md', 'Untitled.md', 'Untitled 2.md', 'Øl på brygga.md', 'hidden.md'])
 })
