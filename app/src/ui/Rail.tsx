@@ -1,4 +1,4 @@
-import {useState} from 'react'
+import {useState, type KeyboardEvent} from 'react'
 import {Link} from '@tanstack/react-router'
 import {linkContext, UNTITLED, type Note} from '../lib/model'
 import type {Search} from '../lib/scope'
@@ -9,13 +9,30 @@ import {LinkGraph} from './LinkGraph'
 import type {World} from './world'
 
 type Props = {w: World; s: Search; note: Note; onRail: () => void}
+type Tab = 'links' | 'cluster' | 'ask'
+
+const TABS: {id: Tab; label: string; testid?: string}[] = [
+  {id: 'links', label: 'Connections'},
+  {id: 'cluster', label: 'Cluster', testid: 'cluster-tab'},
+  {id: 'ask', label: '✨ Ask', testid: 'ask-tab'},
+]
+const STEP: Record<string, number> = {ArrowRight: 1, ArrowLeft: -1}
 
 export function Rail({w, s, note, onRail}: Props) {
   const [hover, setHover] = useState<string | null>(null)
-  const [tab, setTab] = useState<'links' | 'cluster' | 'ask'>('links')
+  const [tab, setTab] = useState<Tab>('links')
   const ins = w.links.backs(note.id)
   const outs = w.links.outs(note.id)
   const shared = w.links.sharesTag(note.id, 4)
+
+  const arrowTabs = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = STEP[e.key]
+    if (!step) return
+    e.preventDefault()
+    const i = (TABS.findIndex((t) => t.id === tab) + step + TABS.length) % TABS.length
+    setTab(TABS[i].id)
+    ;(e.currentTarget.children[i] as HTMLElement).focus()
+  }
 
   const row = (id: string, context: string, testid: string) => {
     const m = w.links.byId.get(id)!
@@ -41,16 +58,19 @@ export function Rail({w, s, note, onRail}: Props) {
   return (
     <aside className="rail" aria-label="Connections">
       <div className="bar rail-bar">
-        <div className="seg" role="tablist">
-          <button role="tab" aria-selected={tab === 'links'} onClick={() => setTab('links')}>
-            Connections
-          </button>
-          <button role="tab" aria-selected={tab === 'cluster'} onClick={() => setTab('cluster')} data-testid="cluster-tab">
-            Cluster
-          </button>
-          <button role="tab" aria-selected={tab === 'ask'} onClick={() => setTab('ask')} data-testid="ask-tab">
-            ✨ Ask
-          </button>
+        <div className="seg" role="tablist" onKeyDown={arrowTabs}>
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              role="tab"
+              aria-selected={tab === t.id}
+              tabIndex={tab === t.id ? 0 : -1}
+              onClick={() => setTab(t.id)}
+              data-testid={t.testid}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
         <button className="icon-btn" onClick={onRail} title="Hide connections" aria-label="Hide connections">
           <Icon name="rail" />
