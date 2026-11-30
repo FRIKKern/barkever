@@ -6,9 +6,15 @@ const CLOSE = ")]}";
 const QUOTE = "'\"`";
 const WORD = /[\w$.!]/;
 
+function escaped(s, i) {
+  let n = 0;
+  while (s[i - 1 - n] === "\\") n++;
+  return n % 2 === 1;
+}
+
 function skipQuote(s, i, step) {
   const q = s[i];
-  for (let j = i + step; j >= 0 && j < s.length; j += step) if (s[j] === q && s[j - 1] !== "\\") return j;
+  for (let j = i + step; j >= 0 && j < s.length; j += step) if (s[j] === q && !escaped(s, j)) return j;
   return -1;
 }
 
