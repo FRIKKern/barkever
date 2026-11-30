@@ -48,8 +48,10 @@ const noteTo = ({nb, tag}: Search, n: string): Search => ({...(nb ? {nb} : tag ?
 
 const notePick = (n: Note, here: Search, score: number): Pick => ({key: `note:${n.id}`, kind: 'note', label: n.title, score, to: noteTo(here, n.id), note: n})
 
+const isHere = (c: Command, {nb, tag, q, n, view}: Search) => (c.key === 'map' || c.key === 'tasks' ? view === c.key : c.key === 'all' && !(nb || tag || q || n || view))
+
 function commands(a: Ask): Command[] {
-  return COMMANDS.filter((c) => (c.act === 'new' || c.act === 'today' ? a.canNew : c.key === 'rail' ? !!a.here.n : true)).map((c) => (c.key === 'map' ? {...c, to: {...a.here, view: 'map'}} : c))
+  return COMMANDS.filter((c) => !isHere(c, a.here) && (c.act === 'new' || c.act === 'today' ? a.canNew : c.key === 'rail' ? !!a.here.n : true)).map((c) => (c.key === 'map' ? {...c, to: {...a.here, view: 'map'}} : c))
 }
 
 const commandPick = (c: Command, score: number): Pick => ({key: c.key, kind: 'command', label: c.label, score, ...(c.to ? {to: c.to} : {}), ...(c.act ? {act: c.act} : {})})
