@@ -73,7 +73,7 @@ export async function sweep(listed: Response, now: number, yes: boolean, one: (d
   const old = stale(all, now)
   say(`${all.length} datasets, ${old.length} leftover run datasets older than 2 hours${yes ? '' : ' (dry run; --yes deletes them)'}:`)
   if (!yes) {
-    for (const name of old) say(`  ${name}`)
+    for (const name of old) say(`  ${name} (${Math.floor((now - madeAt(name)) / 3600_000)} h old)`)
     return true
   }
   if (await dropEach(old, one, say)) return true

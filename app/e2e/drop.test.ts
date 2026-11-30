@@ -212,7 +212,7 @@ test('the sweep is a dry run without --yes: it names the old run datasets and de
   const s = sweeper({})
   assert.equal(await sweep(listing([...OLD, 'e2e-20261030113000-3', 'production']), NOW, false, s.one, s.say), true)
   assert.deepEqual(s.tried, [])
-  assert.deepEqual(s.said, ['4 datasets, 2 leftover run datasets older than 2 hours (dry run; --yes deletes them):', ...OLD.map((n) => `  ${n}`)])
+  assert.deepEqual(s.said, ['4 datasets, 2 leftover run datasets older than 2 hours (dry run; --yes deletes them):', `  ${OLD[0]} (4 h old)`, `  ${OLD[1]} (3 h old)`])
 })
 
 test('the sweep with --yes deletes only the old run datasets, one at a time, and stops at one that is not gone', async () => {
