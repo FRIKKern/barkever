@@ -48,3 +48,9 @@ test('link context is the sentence that holds the link; snippet skips headings',
   assert.match(snippet(kickoff, title), /^Goals for the Harbor/)
   assert.equal(snippet({...kickoff, blocks: []}, title), 'No text yet')
 })
+
+test('a note with only a checklist snippets its items', () => {
+  const kickoff = notes.find((n) => n.id === 'fx-note-00')!
+  const blocks = [{id: 'h', type: 'heading', level: 1, content: [{type: 'text', value: 'Trip'}]}, {id: 'c', type: 'list', task: true, items: [{content: [{type: 'text', value: 'Buy rope'}], checked: false}]}]
+  assert.equal(snippet({...kickoff, blocks}, title), 'Buy rope')
+})
