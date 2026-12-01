@@ -275,7 +275,7 @@ test('a star Barkpark refuses for good is dropped and never blocks the next one'
   await expect.poll(() => pendingStars(page)).toEqual({})
   await expect(star).toHaveAttribute('aria-pressed', 'false')
   const notice = page.getByTestId('star-dropped')
-  await expect(notice).toHaveText(`Couldn't star “${STARRED['fx-note-07']}”.×`)
+  await expect(notice).toHaveText(`Couldn’t star “${STARRED['fx-note-07']}”.×`)
   await page.screenshot({path: test.info().outputPath('star-dropped-light-1440.png')})
   await page.emulateMedia({colorScheme: 'dark'})
   await page.screenshot({path: test.info().outputPath('star-dropped-dark-1440.png')})
@@ -323,7 +323,7 @@ test("two tabs: a star refused in the other tab's send loop shows Couldn't star 
   release()
 
   const notice = clicker.getByTestId('star-dropped').filter({hasText: STARRED['fx-note-07']})
-  await expect(notice).toHaveText(`Couldn't star “${STARRED['fx-note-07']}”.×`)
+  await expect(notice).toHaveText(`Couldn’t star “${STARRED['fx-note-07']}”.×`)
   await expect(star).toHaveAttribute('aria-pressed', 'false')
   expect(sentHere, "the other tab's loop sent it").toEqual([])
   await expect(sender.getByTestId('star-dropped').filter({hasText: STARRED['fx-note-07']})).toHaveCount(1)
