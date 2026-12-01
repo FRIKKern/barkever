@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { buildModel, readHeading, readJourneys, readPlan } from "./roadmap/model.mjs";
 import { renderRoute } from "./roadmap/route.mjs";
@@ -353,4 +354,12 @@ test("text that looks like a secret or an email never leaves", () => {
   assert.throws(() => refuseSecrets([{ method: "POST", path: "issues", fields: { title: "the shared phrase" } }], ["shared phrase"]), /looks like a secret/);
   assert.doesNotThrow(() => refuseSecrets([{ method: "POST", path: "issues", fields: { title: "J01 Capture passes", milestone: 1 } }], ["shared phrase"]));
   assert.throws(() => refuseSecrets([{ method: "POST", path: "issues", fields: { title: "ok", body: "mail me@example.com" } }], []));
+});
+
+test("an unknown flag exits 2 with a usage line before reading the board or drawing", () => {
+  const script = new URL("./roadmap.mjs", import.meta.url).pathname;
+  const run = spawnSync(process.execPath, [script, "--publsh"], { encoding: "utf8", env: { PATH: "" } });
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /unknown --publsh; usage: node scripts\/roadmap\.mjs \[--publish \| --sync \| --dry-run\]/);
+  assert.equal(run.stdout, "");
 });

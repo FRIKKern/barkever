@@ -122,6 +122,13 @@ function sync() {
   console.log(`roadmap: GitHub ${JSON.stringify(syncGithub(model, { dryRun: false }))}`);
 }
 
+const KNOWN = ["--publish", "--sync", "--dry-run"];
+const unknown = [...flags].filter((flag) => !KNOWN.includes(flag));
+if (unknown.length) {
+  console.error(`roadmap: unknown ${unknown.join(" ")}; usage: node scripts/roadmap.mjs [${KNOWN.join(" | ")}]`);
+  process.exit(2);
+}
+
 try {
   if (flags.has("--publish")) publish();
   else if (flags.has("--sync")) sync();
