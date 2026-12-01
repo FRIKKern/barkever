@@ -26,7 +26,7 @@ export function truth() {
     author: (part: string, text: string) => versions.get(key(part, text))?.by,
     lost(holders: (NoteDoc | null | undefined)[]): Version[] {
       const size = versions.size + retired.size
-      if (last && last.size === size && last.holders.every((h, i) => h === holders[i])) return last.out
+      if (last && last.size === size && last.holders.length === holders.length && last.holders.every((h, i) => h === holders[i])) return last.out
       const held = new Set(holders.flatMap((n) => (n ? [n, ...(n.conflicts ?? [])] : [])).flatMap((n) => partsOf(n).map(([p, t]) => key(p, t))))
       const out = [...versions].filter(([k]) => !retired.has(k) && !held.has(k)).map(([, v]) => v)
       last = {holders, size, out}

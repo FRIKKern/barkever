@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {replay, report, run, shrink, type Run} from './chaos.ts'
 import {para} from './edits.ts'
 import {unpicked} from './judge.ts'
+import {truth} from './truth.ts'
 import type {NoteDoc} from '../replica/note.ts'
 import type {Kind, Setup} from './plan.ts'
 
@@ -214,4 +215,13 @@ test('my first push carrying a new copy never reaches the server, the next lands
 test('seed 4523: a flaky spell still running at the end heals with the network, so a writer that lost its catch-up still settles', async () => {
   const r = await pinned(healed, 4523)
   assert.equal(r.failure, undefined, r.failure && report(r))
+})
+
+test('the lost-text check counts a holder added after the last call', () => {
+  const t = truth()
+  t.wrote({part: 'title', text: 'kept', by: 'b', step: 1})
+  const a: NoteDoc = {_id: 'n', _type: 'note', title: 'other'}
+  const b: NoteDoc = {_id: 'n', _type: 'note', title: 'kept'}
+  assert.equal(t.lost([a]).length, 1)
+  assert.deepEqual(t.lost([a, b]), [])
 })
