@@ -32,3 +32,12 @@ test('a build newer than every source file is fresh, and one source file newer a
   put('src/ui/a.ts', 201)
   assert.equal(staleDist(dir), `app/dist is older than ${join(dir, 'src/ui/a.ts')}: run pnpm e2e (builds first)`)
 })
+
+test('a build input outside src, like vite.config.ts, newer than the build makes it stale', (t) => {
+  const {dir, put} = app(t)
+  mkdirSync(join(dir, 'dist/server'), {recursive: true})
+  put('dist/server/server.js', 200)
+  put('src/ui/a.ts', 100)
+  put('vite.config.ts', 201)
+  assert.equal(staleDist(dir), `app/dist is older than ${join(dir, 'vite.config.ts')}: run pnpm e2e (builds first)`)
+})
