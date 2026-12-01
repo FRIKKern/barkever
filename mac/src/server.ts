@@ -19,7 +19,8 @@ async function listen(fetch: ServerHandler): Promise<Server> {
     try {
       return await server.ready()
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE' || tries === RETRIES) throw e
+      if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e
+      if (tries === RETRIES) throw new Error(`Port ${port} is used by another app. Quit that app, then open Barkever again.`)
       await sleep(200)
     }
   }
