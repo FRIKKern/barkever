@@ -1,7 +1,13 @@
 import {report, run, shrink, type Run} from './chaos.ts'
 
-const [count = 50_000, from = 1] = process.argv.slice(2).filter((a) => /^\d+$/.test(a)).map(Number)
-const solo = process.argv.includes('--solo')
+const args = process.argv.slice(2)
+const numbers = args.filter((a) => a !== '--solo')
+const [count = 50_000, from = 1] = numbers.map(Number)
+if (numbers.length > 2 || numbers.some((a) => !/^\d+$/.test(a)) || count < 1) {
+  console.error('usage: chaos [count ≥ 1] [first seed] [--solo]')
+  process.exit(2)
+}
+const solo = args.includes('--solo')
 const started = performance.now()
 const failed = new Map<string, Run[]>()
 let copies = 0
