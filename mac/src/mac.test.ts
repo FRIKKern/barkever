@@ -14,7 +14,7 @@ const dir = () => testDir('barkever-mac-test-')
 const box: Box = {encryptString: (s) => Buffer.from(s, 'utf8').reverse(), decryptString: (b) => Buffer.from(b).reverse().toString('utf8')}
 
 test('a sign-in cookie loses its lifetime so it never reaches disk; other cookies pass', () => {
-  const kept = memoryOnly('bk_session=v1.abc.def.ghi; Max-Age=2592000; Path=/; Expires=Fri, 27 Nov 2026 04:00:00 GMT; HttpOnly; Secure; SameSite=Lax')
+  const kept = memoryOnly('bk_session=v1.abc.def.ghi; Max-Age=2592000; Path=/; Expires=Fri, 27 Nov 2026 04:00:00 GMT; HttpOnly; Secure; SameSite=Lax', Date.parse('Thu, 26 Nov 2026 04:00:00 GMT'))
   assert.deepEqual(kept, {header: 'bk_session=v1.abc.def.ghi; Path=/; HttpOnly; Secure; SameSite=Lax', session: 'v1.abc.def.ghi'})
   assert.equal(memoryOnly('theme=dark; Max-Age=60'), undefined)
 })
