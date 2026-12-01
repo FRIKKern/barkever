@@ -38,11 +38,11 @@ function open(origin: string) {
     if (web(url)) void shell.openExternal(url)
   })
   void win.loadURL(origin)
+  return win
 }
 
 async function start() {
   await app.whenReady()
-  installMenu()
   const data = app.getPath('userData')
   const home = app.getPath('home')
   const vault = openVault(join(data, 'vault.bin'), safeStorage)
@@ -61,6 +61,7 @@ async function start() {
   ipcMain.handle('barkever:ask', askHandler(origin, power, ai))
   ipcMain.handle('barkever:edit', editHandler(origin, power, ai))
   await keepSession(origin, vault)
+  installMenu(() => open(origin))
   open(origin)
   app.on('activate', () => BrowserWindow.getAllWindows().length || open(origin))
   app.on('second-instance', () => {
