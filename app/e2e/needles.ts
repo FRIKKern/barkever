@@ -15,8 +15,8 @@ export function secretNeedles(names: string[], env: Record<string, string | unde
 /**
  * `label` with every needle masked: the spans of every needle's every match are found on the original text first, a
  * span inside another is dropped, and spans that overlap are joined, so no part of any needle shows whatever the
- * needles share (one inside another masks as the longer one, <B>; two that overlap mask as one, <A+B>). Then any bp
- * token shape left is masked too.
+ * needles share (one inside another masks as the longer one, <B>; two that overlap mask as one, <A+B>). A bp token
+ * shape is found on the original text in the same pass, so a needle that is a token's start cannot hide the token's rest.
  */
 export function masked(needles: Needle[], label: string) {
   const spans: {start: number; end: number; name: string}[] = []
@@ -24,6 +24,7 @@ export function masked(needles: Needle[], label: string) {
     if (!value) continue
     for (let at = label.indexOf(value); at !== -1; at = label.indexOf(value, at + 1)) spans.push({start: at, end: at + value.length, name})
   }
+  for (const m of label.matchAll(TOKEN_SHAPES)) spans.push({start: m.index, end: m.index + m[0].length, name: 'bp token shape'})
   spans.sort((a, b) => a.start - b.start || b.end - a.end)
   let out = ''
   let from = 0
@@ -37,7 +38,7 @@ export function masked(needles: Needle[], label: string) {
     out += `${label.slice(from, start)}<${names.join('+')}>`
     from = end
   }
-  return (out + label.slice(from)).replace(TOKEN_SHAPES, '<bp token shape>')
+  return out + label.slice(from)
 }
 
 export const exactLeaks = (needles: Needle[], where: string, text: string) => needles.filter((n) => text.includes(n.value)).map((n) => `${masked(needles, where)}: ${n.name}`)
