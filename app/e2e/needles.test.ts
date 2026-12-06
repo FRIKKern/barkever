@@ -59,4 +59,5 @@ test('a needle or a bp token shape in a label is masked, so a failure never prin
   assert.equal(masked([a], `${a.value} and ${a.value}`), '<A> and <A>')
   // A needle that is the start of a bp token shape still leaves the whole token masked.
   assert.equal(masked([{name: 'P', value: `bpcli_${'Z'.repeat(16)}`}], `x bpcli_${'Z'.repeat(43)} y`), 'x <bp token shape> y')
+  assert.equal(masked([], `x bpa_${'q'.repeat(10)}bpb_${'Y'.repeat(43)} y`), 'x <bp token shape> y')
 })

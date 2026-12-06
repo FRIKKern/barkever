@@ -4,6 +4,8 @@ const SHORTEST_SECRET = 16
 const SECRET_NAME = /\b[A-Z][A-Z0-9_]*_(?:TOKEN|SECRET|KEY|PASSWORD)\b/g
 const TOKEN_SHAPE = /bp[a-z]{1,6}_[A-Za-z0-9_-]{43}/
 const TOKEN_SHAPES = new RegExp(TOKEN_SHAPE, 'g')
+// A token shape at each place one starts, overlapping or not; its length is bounded, so the scan is linear.
+const TOKEN_STARTS = new RegExp(`(?=(${TOKEN_SHAPE.source}))`, 'g')
 
 export const secretNames = (sources: string[]) => [...new Set(sources.flatMap((s) => [...s.matchAll(SECRET_NAME)].map(([name]) => name)))].sort()
 
@@ -24,7 +26,8 @@ export function masked(needles: Needle[], label: string) {
     if (!value) continue
     for (let at = label.indexOf(value); at !== -1; at = label.indexOf(value, at + 1)) spans.push({start: at, end: at + value.length, name})
   }
-  for (const m of label.matchAll(TOKEN_SHAPES)) spans.push({start: m.index, end: m.index + m[0].length, name: 'bp token shape'})
+  // Every token shape, overlapping ones too (one starting inside another): a lookahead finds a match at each start.
+  for (const m of label.matchAll(TOKEN_STARTS)) spans.push({start: m.index, end: m.index + m[1].length, name: 'bp token shape'})
   spans.sort((a, b) => a.start - b.start || b.end - a.end)
   let out = ''
   let from = 0
