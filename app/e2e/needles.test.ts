@@ -51,4 +51,10 @@ test('a needle or a bp token shape in a label is masked, so a failure never prin
   assert.deepEqual(labels, [`${at}: A_SECRET`, `${at}: a bp token shape`, `${at}: socket hang up at ${at}`])
   assert.equal(masked([{name: 'bp CLI token', value: FAKE_TOKEN}], `GET /x/${FAKE_TOKEN}`), 'GET /x/<bp CLI token>')
   assert.equal(masked([{name: 'A', value: 'synthetic-part-0001'}, {name: 'B', value: 'synthetic-part-0001-and-the-rest'}], 'x synthetic-part-0001-and-the-rest'), 'x <B>')
+  // Two needles that overlap without one inside the other mask as one span: no part of either shows.
+  const a = {name: 'A', value: 'synthetic-head-0001-overlap'}
+  const b = {name: 'B', value: 'overlap-and-tail-0002-synth'}
+  assert.equal(masked([a, b], 'x synthetic-head-0001-overlap-and-tail-0002-synth y'), 'x <A+B> y')
+  assert.equal(masked([b, a], 'x synthetic-head-0001-overlap-and-tail-0002-synth y'), 'x <A+B> y')
+  assert.equal(masked([a], `${a.value} and ${a.value}`), '<A> and <A>')
 })
