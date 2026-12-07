@@ -91,18 +91,14 @@ export function AiBar({w, s, edit}: {w: World; s: Search; edit: Edit}) {
           </>
         )}
         <span className="grow" />
+        {accepted && <button className="btn sm" onClick={undo} data-testid="ai-undo">Undo AI Edit <kbd>⌘Z</kbd></button>}
         {pending ? (
           <>
             <button className="acc" onClick={() => decide(all, 'accepted')} data-testid="ai-accept-all">Accept all</button>
             <button className="rej" onClick={() => decide(all, 'rejected')} data-testid="ai-reject-all">Reject all</button>
           </>
         ) : (
-          r && (
-            <>
-              {accepted && <button className="btn sm" onClick={undo} data-testid="ai-undo">Undo AI Edit <kbd>⌘Z</kbd></button>}
-              <button className="btn sm primary" onClick={done} data-testid="ai-done">Done</button>
-            </>
-          )
+          r && <button className="btn sm primary" onClick={done} data-testid="ai-done">Done</button>
         )}
       </div>
       {run.old && <div className="aibar warn" data-testid="ai-old-problems"><b>This note already has problems:</b> {run.old}</div>}
