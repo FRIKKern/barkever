@@ -114,6 +114,28 @@ export function mergeNote(base: NoteDoc, mine: NoteDoc, theirs: NoteDoc, at: str
 
 const partsOf = (n: Partial<NoteDoc>) => [...(['title', 'notebook', 'tags'] as const).filter((p) => p in n), ...(n.body?.blocks ?? []).map((b) => `body:${b.id}`)]
 
+export function preserveBlind(previous: NoteDoc, theirs: NoteDoc, next: NoteDoc, at: string, me: string, mine: NoteDoc): NoteDoc {
+  const [remote, local, merged] = [theirs, mine, next].map((n) => new Map(n.body?.blocks?.map((b) => [b.id, b])))
+  const overwritten = (before: unknown, incoming: unknown, edited: unknown, after: unknown) =>
+    !same(before, incoming) && same(before, edited) && !same(before, after)
+  const clash: string[] = (['title', 'notebook', 'tags'] as const).filter((p) => overwritten(previous[p], theirs[p], mine[p], next[p]))
+  for (const block of previous.body?.blocks ?? []) {
+    const {id} = block
+    if (overwritten(block, remote.get(id), local.get(id), merged.get(id))) clash.push(`body:${id}`)
+  }
+  if (!clash.length) return next
+  const copy: Conflict = {
+    _key: `local-blind-${previous.by}~${digest(canon([...clash].sort()))}`,
+    by: me,
+    at,
+    title: previous.title ?? '',
+    body: previous.body,
+    ...organized(previous, clash),
+    clash,
+  }
+  return {...next, conflicts: collapse([...(next.conflicts ?? []), copy], next)}
+}
+
 export function mergeLocal(note: NoteDoc, shown: Partial<NoteDoc>, after: Partial<NoteDoc>, at: string, key: string, me: string, server: NoteDoc | null, picked: string[] = []): NoteDoc {
   const base = {...note, ...shown}
   const typed = {...note, ...after}

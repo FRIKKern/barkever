@@ -56,7 +56,15 @@ export function world(setup: Setup) {
       .catch((e) => e === OFFLINE || (caught ??= {kind: 'crash', step: at, detail: `${w.id}: ${e?.stack ?? e}`}))
     await Promise.race([flow, new Promise<void>((r) => (w.parked = r))])
     const own = (c: Conflict) => server.authors.get(c._key.split('~')[0]) === w.id || (c.clash.length > 0 && c.clash.every((p) => t.author(p, textOf(c, p)) === w.id))
-    const echo = (note(w)?.conflicts ?? []).find((c) => !had.has(c._key) && !shared.has(c._key) && own(c))
+    const n = note(w)
+    const rescued = (c: Conflict) => {
+      const from = /^local-blind-(.+)~/.exec(c._key)?.[1]
+      if (!from || !n || server.authors.get(n._rev ?? '') !== 'raw') return false
+      const replacement = server.events.find((f) => f.rev === n._rev)!
+      const acked = server.events.find((f) => f.eventId < replacement.eventId && f.result.by === from && server.authors.get(f.rev) === w.id)?.result as NoteDoc | undefined
+      return !!acked && c.clash.length > 0 && c.clash.every((p) => textOf(acked, p) === textOf(c, p) && textOf(n, p) !== textOf(c, p))
+    }
+    const echo = (n?.conflicts ?? []).find((c) => !had.has(c._key) && !shared.has(c._key) && own(c) && !rescued(c))
     if (echo) caught ??= {kind: 'echo', step: at, detail: `${w.id} made copy ${echo._key} by ${echo.by} of its own text: ${show(note(w))}`}
   }
 

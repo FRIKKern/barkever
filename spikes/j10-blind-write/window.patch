@@ -1,0 +1,128 @@
+--- /dev/null
++++ b/app/src/replica/blind-window.ts
+@@ -0,0 +1,32 @@
++import {same, sameContent} from './merge.ts'
++import type {Entry} from './db.ts'
++import type {NoteDoc} from './note.ts'
++import {writerOf} from './sign.ts'
++
++export const BLIND_WINDOW_MS = 5000
++
++const ACK_FIELDS = ['title', 'notebook', 'tags', 'body', 'trashed'] as const
++
++export type AckField = (typeof ACK_FIELDS)[number]
++export type AckWindow = Partial<Record<AckField, number>>
++
++export const ackWindowKey = (id: string) => `blind-window:${id}`
++
++export function recordAcked(window: AckWindow, base: NoteDoc | null, landed: NoteDoc | null, at = Date.now()): AckWindow {
++  if (!base || !landed) return window
++  const next = {...window}
++  for (const field of ACK_FIELDS) if (!same(base[field], landed[field])) next[field] = at
++  return next
++}
++
++export function recordEquivalentAck(window: AckWindow, entry: Entry | undefined, landed: NoteDoc | null, me: string, at = Date.now()): AckWindow {
++  if (!entry?.base || !landed || writerOf(landed) !== me || !entry.sent?.some((sent) => sameContent(sent, landed))) return window
++  return recordAcked(window, entry.base, landed, at)
++}
++
++export function recentlyOverwritten(window: AckWindow, previous: NoteDoc, theirs: NoteDoc, at = Date.now()): AckField[] {
++  return ACK_FIELDS.filter((field) => {
++    const ackedAt = window[field]
++    return ackedAt !== undefined && ackedAt <= at && at - ackedAt <= BLIND_WINDOW_MS && !same(previous[field], theirs[field])
++  })
++}
+--- a/app/src/replica/merge.ts
++++ b/app/src/replica/merge.ts
+@@ -114,14 +114,14 @@
+
+ const partsOf = (n: Partial<NoteDoc>) => [...(['title', 'notebook', 'tags'] as const).filter((p) => p in n), ...(n.body?.blocks ?? []).map((b) => `body:${b.id}`)]
+
+-export function preserveBlind(previous: NoteDoc, theirs: NoteDoc, next: NoteDoc, at: string, me: string, mine: NoteDoc): NoteDoc {
++export function preserveBlind(previous: NoteDoc, theirs: NoteDoc, next: NoteDoc, at: string, me: string, mine: NoteDoc, recent: string[]): NoteDoc {
+   const [remote, local, merged] = [theirs, mine, next].map((n) => new Map(n.body?.blocks?.map((b) => [b.id, b])))
+   const overwritten = (before: unknown, incoming: unknown, edited: unknown, after: unknown) =>
+     !same(before, incoming) && same(before, edited) && !same(before, after)
+-  const clash: string[] = (['title', 'notebook', 'tags'] as const).filter((p) => overwritten(previous[p], theirs[p], mine[p], next[p]))
++  const clash: string[] = (['title', 'notebook', 'tags'] as const).filter((p) => recent.includes(p) && overwritten(previous[p], theirs[p], mine[p], next[p]))
+   for (const block of previous.body?.blocks ?? []) {
+     const {id} = block
+-    if (overwritten(block, remote.get(id), local.get(id), merged.get(id))) clash.push(`body:${id}`)
++    if (recent.includes('body') && overwritten(block, remote.get(id), local.get(id), merged.get(id))) clash.push(`body:${id}`)
+   }
+   if (!clash.length) return next
+   const copy: Conflict = {
+--- a/app/src/replica/settle.ts
++++ b/app/src/replica/settle.ts
+@@ -3,8 +3,8 @@
+ import {toRow, type Doc, type DocType, type NoteDoc, type NotebookDoc} from './note'
+ import {notify} from './bus'
+ import {madeKey, touchedByOthers} from './made'
+-import {writerOf} from './sign'
+ import {dayStart} from '../lib/today'
++import {ackWindowKey, recordAcked, recordEquivalentAck, recentlyOverwritten, type AckWindow} from './blind-window'
+
+ type Verdict = 'apply' | 'skip' | 'suspect'
+ export type Decide = (known: string | undefined) => Verdict
+@@ -32,10 +32,14 @@
+
+ async function settleNote(id: string, theirs: NoteDoc | null, decide: Decide, announce: boolean): Promise<Verdict> {
+   const tx = (await db()).transaction([...NOTE_STORES, 'meta'] as const, 'readwrite')
+-  const [notes, rows, outbox] = [tx.objectStore('notes'), tx.objectStore('rows'), tx.objectStore('outbox')]
+-  const [note, entry] = await Promise.all([notes.get(id), outbox.get(id)])
++  const [notes, rows, outbox, meta] = [tx.objectStore('notes'), tx.objectStore('rows'), tx.objectStore('outbox'), tx.objectStore('meta')]
++  const windowKey = ackWindowKey(id)
++  const [note, entry, oldWindow] = await Promise.all([notes.get(id), outbox.get(id), meta.get(windowKey) as Promise<AckWindow | undefined>])
+   const verdict = decide(knownOf(entry, note?._rev))
+   if (verdict !== 'apply') return tx.done.then(() => verdict)
++  const previousWindow = oldWindow ?? {}
++  const window = recordEquivalentAck(previousWindow, entry, theirs, deviceId())
++  if (window !== previousWindow) void meta.put(window, windowKey)
+   const show = (next: NoteDoc | null) => {
+     if (!next) {
+       void notes.delete(id)
+@@ -50,12 +54,12 @@
+   const timestamp = new Date(at).toISOString()
+   const me = deviceId()
+   const mine = note && stored(note)
+-  const landed = theirs?.by !== entry?.base?.by ? entry?.sent?.find((n) => n.by === theirs?.by) : undefined
+-  const previous = landed ?? (entry ? entry.base : mine)
++  const previous = entry ? entry.base : mine
+   const base = entry ? baseFor(entry.base, entry.sent ?? [], theirs) : null
+   const reconciled = entry ? reconcile(base ?? dayStart(id) ?? (entry.home ? {_id: entry.id, _type: 'note', notebook: entry.home} : null), mine ?? null, theirs, timestamp, me) : theirs
+-  const merged = previous && mine && theirs && reconciled && writerOf(previous) === me && !writerOf(theirs)
+-    ? preserveBlind(previous, theirs, reconciled, timestamp, me, mine)
++  const recent = previous && theirs ? recentlyOverwritten(window, previous, theirs, at) : []
++  const merged = previous && mine && theirs && reconciled && recent.length
++    ? preserveBlind(previous, theirs, reconciled, timestamp, me, mine, recent)
+     : reconciled
+   const settled = merged && theirs ? sameContent(merged, theirs) : merged === theirs
+   if (settled) {
+@@ -65,7 +69,7 @@
+     void outbox.put({...(entry ?? {id, v: 1, at}), base: theirs, sent: undefined, delete: merged ? undefined : true})
+     show(merged && {...merged, _id: id, _type: 'note', _rev: theirs?._rev})
+   }
+-  if (touchedByOthers(theirs, me)) void tx.objectStore('meta').delete(madeKey(id))
++  if (touchedByOthers(theirs, deviceId())) void tx.objectStore('meta').delete(madeKey(id))
+   await tx.done
+   if (!settled && merged !== reconciled) notify({kind: 'remote', ids: [id], queued: true})
+   else if (announce) notify({kind: 'remote', ids: [id]})
+@@ -82,10 +86,14 @@
+ }
+
+ export async function ack(sent: Entry, doc: NoteDoc | null): Promise<void> {
+-  const tx = (await db()).transaction(NOTE_STORES, 'readwrite')
+-  const [notes, rows, outbox] = [tx.objectStore('notes'), tx.objectStore('rows'), tx.objectStore('outbox')]
+-  const [note, entry] = await Promise.all([notes.get(sent.id), outbox.get(sent.id)])
++  const tx = (await db()).transaction([...NOTE_STORES, 'meta'] as const, 'readwrite')
++  const [notes, rows, outbox, meta] = [tx.objectStore('notes'), tx.objectStore('rows'), tx.objectStore('outbox'), tx.objectStore('meta')]
++  const windowKey = ackWindowKey(sent.id)
++  const [note, entry, oldWindow] = await Promise.all([notes.get(sent.id), outbox.get(sent.id), meta.get(windowKey) as Promise<AckWindow | undefined>])
+   if (!entry || entry.base?._rev !== sent.base?._rev) return tx.done
++  const previousWindow = oldWindow ?? {}
++  const window = recordAcked(previousWindow, sent.base, doc)
++  if (window !== previousWindow) void meta.put(window, windowKey)
+   if (entry.v !== sent.v) void outbox.put({...entry, base: doc, sent: undefined, failed: undefined})
+   else {
+     void outbox.delete(sent.id)
