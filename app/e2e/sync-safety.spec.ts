@@ -1,7 +1,7 @@
 import {expect, test, type Page} from '@playwright/test'
 import {oldEditor} from './old-editor'
 import {barkpark, DATASET, deleteNotes} from './fixtures-cleanup'
-import {canvas, created, device, deviceOf, errorsOf, everything, leave, newNote, serverNote, status, synced, typeAtEndOf, type ServerNote} from './devices'
+import {canvas, created, deleteFromTrash, device, deviceOf, errorsOf, everything, leave, newNote, serverNote, status, synced, typeAtEndOf, type ServerNote} from './devices'
 import {blockText} from '../src/lib/model.ts'
 import {groups} from '../src/lib/versions.ts'
 import {TYPING_MS} from '../src/lib/typing.ts'
@@ -89,6 +89,7 @@ test('bug 2: a published note edited online deletes, both rows go, and Barkpark 
 
   await page.getByTestId('delete-note').click()
   await expect(page.locator(`[data-testid=note-row][data-note-id="${id}"]`)).toHaveCount(0)
+  await deleteFromTrash(page, id)
   await synced(page)
   await expect.poll(() => serverRows(id), {timeout: 10_000}).toEqual([])
   await expect(page.getByTestId('sync-stuck')).toHaveCount(0)
