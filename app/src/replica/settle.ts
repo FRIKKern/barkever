@@ -1,8 +1,9 @@
 import {db, deviceId, NOTE_STORES, stored, type Entry, type Failure, type LocalNote} from './db'
-import {baseFor, reconcile, sameContent} from './merge'
+import {baseFor, preserveBlind, reconcile, sameContent} from './merge'
 import {toRow, type Doc, type DocType, type NoteDoc, type NotebookDoc} from './note'
 import {notify} from './bus'
 import {madeKey, touchedByOthers} from './made'
+import {writerOf} from './sign'
 import {dayStart} from '../lib/today'
 
 type Verdict = 'apply' | 'skip' | 'suspect'
@@ -45,19 +46,29 @@ async function settleNote(id: string, theirs: NoteDoc | null, decide: Decide, an
     void notes.put({...next, _gen: (note?._gen ?? 0) + (moved ? 1 : 0)})
     void rows.put(toRow(next))
   }
+  const at = Date.now()
+  const timestamp = new Date(at).toISOString()
+  const me = deviceId()
+  const mine = note && stored(note)
+  const landed = theirs?.by !== entry?.base?.by ? entry?.sent?.find((n) => n.by === theirs?.by) : undefined
+  const previous = landed ?? (entry ? entry.base : mine)
   const base = entry ? baseFor(entry.base, entry.sent ?? [], theirs) : null
-  const merged = entry ? reconcile(base ?? dayStart(id) ?? (entry.home ? {_id: entry.id, _type: 'note', notebook: entry.home} : null), note ? stored(note) : null, theirs, new Date().toISOString(), deviceId()) : theirs
-  const settled = !entry || (merged && theirs ? sameContent(merged, theirs) : merged === theirs)
+  const reconciled = entry ? reconcile(base ?? dayStart(id) ?? (entry.home ? {_id: entry.id, _type: 'note', notebook: entry.home} : null), mine ?? null, theirs, timestamp, me) : theirs
+  const merged = previous && mine && theirs && reconciled && writerOf(previous) === me && !writerOf(theirs)
+    ? preserveBlind(previous, theirs, reconciled, timestamp, me, mine)
+    : reconciled
+  const settled = merged && theirs ? sameContent(merged, theirs) : merged === theirs
   if (settled) {
     if (entry) void outbox.delete(id)
     show(theirs)
   } else {
-    void outbox.put({...entry, base: theirs, sent: undefined, delete: merged ? undefined : true})
+    void outbox.put({...(entry ?? {id, v: 1, at}), base: theirs, sent: undefined, delete: merged ? undefined : true})
     show(merged && {...merged, _id: id, _type: 'note', _rev: theirs?._rev})
   }
-  if (touchedByOthers(theirs, deviceId())) void tx.objectStore('meta').delete(madeKey(id))
+  if (touchedByOthers(theirs, me)) void tx.objectStore('meta').delete(madeKey(id))
   await tx.done
-  if (announce) notify({kind: 'remote', ids: [id]})
+  if (!settled && merged !== reconciled) notify({kind: 'remote', ids: [id], queued: true})
+  else if (announce) notify({kind: 'remote', ids: [id]})
   return verdict
 }
 

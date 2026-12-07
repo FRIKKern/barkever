@@ -86,7 +86,7 @@ async function session(lost: AbortSignal) {
   const stop = () => stream.close()
   window.addEventListener('offline', stop)
   lost.addEventListener('abort', stop)
-  const offLocal = onChange((c) => c.kind === 'local' && answered && run('push', pushing))
+  const offLocal = onChange((c) => (c.kind === 'local' || c.queued) && answered && run('push', pushing))
   const timer = setInterval(() => run('check', () => check({onlyIfCountsDiffer: true})), CHECK_EVERY_MS)
   try {
     if (!(await stream.opened)) return

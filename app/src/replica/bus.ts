@@ -1,4 +1,4 @@
-export type Change = {kind: 'local' | 'remote'; ids: string[]; tab?: true}
+export type Change = {kind: 'local' | 'remote'; ids: string[]; tab?: true; queued?: true}
 
 const listeners = new Set<(c: Change) => void>()
 let channel: BroadcastChannel | undefined
