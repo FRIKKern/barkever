@@ -2,15 +2,15 @@
   "renderer": "barkever-blocks",
   "compare": "dom",
   "pack_stamp": "9843db5662d693c66bd24b46db8c13fdcba3c6479378460a1fc0cb4f8f1ab64f",
-  "ran_at_sha": "440a1c629bdf928c857f2f17ace9de3da45275a4",
+  "ran_at_sha": "853d18513f6a852c4c94fd49553ec21b1115e541",
   "rows": [
     {
       "type": "action",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "api-endpoint",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "arrayOf",
@@ -18,66 +18,63 @@
     },
     {
       "type": "asciicast",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "bar-chart",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "blockquote",
-      "status": "fail",
-      "diff": [
-        "root > blockquote.bp-blockquote[0]: <p> != <blockquote>"
-      ]
+      "status": "pass"
     },
     {
       "type": "byline",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "callout",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "card",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "cards",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "chart",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "chat-approval",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "chat-plan",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "chat-question",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "chat-thinking",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "chat-todo",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "chat-tool-diff",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "code-tabs",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "code",
@@ -89,7 +86,7 @@
     },
     {
       "type": "columns",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "composite",
@@ -97,15 +94,15 @@
     },
     {
       "type": "criteria-progress",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "diagram",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "diff",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "divider",
@@ -113,7 +110,7 @@
     },
     {
       "type": "duel",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "embed",
@@ -121,15 +118,15 @@
     },
     {
       "type": "equation",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "expandable",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "eyebrow",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "field-boolean",
@@ -149,7 +146,7 @@
     },
     {
       "type": "field-number",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "field-reference",
@@ -173,23 +170,23 @@
     },
     {
       "type": "figure",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "filetree",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "footnote",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "form",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "gauge-list",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "heading",
@@ -197,7 +194,7 @@
     },
     {
       "type": "heatmap",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "image",
@@ -208,19 +205,15 @@
     },
     {
       "type": "ingress",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "lineage",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "list",
-      "status": "fail",
-      "diff": [
-        "root > ul[0] > li[0] > span[0]: \"First point\" != <span>",
-        "root > ul[0] > li[1] > span[0]: \"Second point\" != <span>"
-      ]
+      "status": "pass"
     },
     {
       "type": "localizedText",
@@ -228,31 +221,27 @@
     },
     {
       "type": "note",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "notes",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "paper-links",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "paragraph",
-      "status": "fail",
-      "diff": [
-        "root > p[0]: 1 children [#text] != 7 [#text,span,#text,a,#text,a,#text]",
-        "root > p[0] > #text[0]: \"A body paragraph with bold emphasis inside it, a marked link and a link node.\" != \"A body paragraph with \""
-      ]
+      "status": "pass"
     },
     {
       "type": "pipeline",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "pre-gate-badge",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "pullquote",
@@ -260,83 +249,83 @@
     },
     {
       "type": "questionnaire",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "roadmap",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "route",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "section",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "sheet",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "stage",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "stat-grid",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "stat",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "stats",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "status-legend",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "steps",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "table",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "tabs",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "task-board",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "task-detail",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "task-list",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "tasks",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "terminal",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "toc",
-      "status": "missing"
+      "status": "pass"
     },
     {
       "type": "video",
-      "status": "missing"
+      "status": "pass"
     }
   ]
 }

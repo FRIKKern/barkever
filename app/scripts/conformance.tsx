@@ -1,14 +1,14 @@
+import {PortableDoc} from '@portable-doc/react'
 import {createElement} from 'react'
 import {renderToStaticMarkup} from 'react-dom/server'
 import {Window} from 'happy-dom'
-import {Blocks} from '../src/ui/Blocks'
 import {join} from 'node:path'
 import {MISSING, PACK_PATH, conform, counts, diffShapes, modeFromEnv, settle, shapeOf} from '../../scripts/pack-door.mjs'
+import type {Block} from '../src/lib/model'
+import {noteDocumentProps} from '../src/ui/note-document'
 
 const PACK = join(PACK_PATH, 'goldens')
 const REPORT = new URL('../../conformance/barkever-blocks.json', import.meta.url).pathname
-const KNOWN = new Set(['blockquote', 'code', 'divider', 'heading', 'image', 'list', 'paragraph', 'pullquote'])
-const search = {n: undefined, q: undefined, b: undefined, t: undefined, conflict: undefined}
 
 function nodesOf(html: string): NodeList {
   const document = new Window().document
@@ -17,11 +17,12 @@ function nodesOf(html: string): NodeList {
   return (wrapper?.classList.contains('blocks') ? wrapper.childNodes : document.body.childNodes) as unknown as NodeList
 }
 
-function judge(golden: {type: string; input: unknown; expectedHtml: string}) {
-  if (!KNOWN.has(golden.type)) return MISSING
-  const block = {...(golden.input as object), id: 'conformance'}
-  const actual = renderToStaticMarkup(createElement(Blocks, {blocks: [block], s: search, title: () => undefined} as never))
-  return diffShapes(shapeOf(nodesOf(actual)), shapeOf(nodesOf(golden.expectedHtml)))
+function judge(golden: {input: unknown; expectedHtml: string}) {
+  const block = {...(golden.input as Block), id: 'conformance'}
+  const html = renderToStaticMarkup(createElement(PortableDoc, noteDocumentProps([block])))
+  const nodes = nodesOf(html)
+  if (nodes.length === 1 && (nodes[0] as Element).classList?.contains('bp-unknown-block')) return MISSING
+  return diffShapes(shapeOf(nodes), shapeOf(nodesOf(golden.expectedHtml)))
 }
 
 async function main() {

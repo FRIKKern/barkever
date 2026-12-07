@@ -1,3 +1,4 @@
+@import "@portable-doc/react/paper-surface.css" layer(portable-doc);
 @import "./base.css";
 @import "./shell.css";
 @import "./sidebar.css";

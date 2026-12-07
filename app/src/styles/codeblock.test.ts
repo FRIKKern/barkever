@@ -47,7 +47,7 @@ test('a code block has the same frame read and edited', () => {
 
 test('the code block frame is set once, where both views inherit it, and the profile lists it as used', () => {
   for (const token of Object.keys(FRAME)) assert.equal(editorCss.split(`${token}:`).length - 1, 1, `${token} is set more than once`)
-  assert.match(editorCss, /^\.doc-body \{[^}]*--bp-codeblock-radius:/m)
+  assert.match(editorCss, /^\.doc-body, \.doc-body \.blocks \{[^}]*--bp-codeblock-radius:/m)
   const used = profile.uses.css.token
   assert.deepEqual(Object.keys(FRAME).filter((token) => !used.includes(token)), [])
 })

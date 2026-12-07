@@ -4,7 +4,7 @@ import type {Edited} from '../lib/ai-edit'
 import type {Block} from '../lib/model'
 import type {Search} from '../lib/scope'
 import {wordDiff} from '../lib/word-diff'
-import {Blocks} from './Blocks'
+import {NoteDocument} from './NoteDocument'
 import type {AiEditing, Item, Run} from './use-ai-edit'
 import type {World} from './world'
 
@@ -114,7 +114,7 @@ export function AiBody({s, edit, title}: {s: Search; edit: Edit; title: (id?: st
   const at = new Map(edit.run.items.map((x, i) => [x.block, i]))
   const one = (b: Block) => {
     const i = at.get(b.id)
-    return i === undefined ? <Blocks key={b.id} blocks={[b]} s={s} title={title} /> : <Change key={b.id} x={edit.run.items[i]} i={i} decide={edit.decide} />
+    return i === undefined ? <NoteDocument key={b.id} blocks={[b]} s={s} title={title} /> : <Change key={b.id} x={edit.run.items[i]} i={i} decide={edit.decide} />
   }
   return <div className="doc-body ai-body">{edit.run.pre.map(one)}</div>
 }
