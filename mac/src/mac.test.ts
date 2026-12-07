@@ -2,6 +2,7 @@ import {strict as assert} from 'node:assert'
 import {readFileSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {test} from 'node:test'
+import {barkparkConfig} from '../../app/src/server/config.ts'
 import {installPort, savedPort} from './port.ts'
 import {serverEnv} from './server-env.ts'
 import {memoryOnly} from './session-cookie.ts'
@@ -74,4 +75,9 @@ test('the Mac server keeps the E2E guard and the test target across the process 
   }
   const env = serverEnv({...testTarget, BARKEVER_E2E_BARKPARK_TOKEN: 'fixture-credential'}, 's'.repeat(43), '/usr/bin')
   assert.deepEqual(env, {NODE_ENV: 'production', PATH: '/usr/bin', BARKEVER_SESSION_SECRET: 's'.repeat(43), ...testTarget})
+})
+
+test('the Mac server refuses to sync with the guerrilla workspace', () => {
+  const env = serverEnv({BARKPARK_WORKSPACE: 'guerrilla'}, 's'.repeat(43), '/usr/bin')
+  assert.throws(() => barkparkConfig(env), /barkever/)
 })
