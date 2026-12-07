@@ -4,9 +4,16 @@ const PRESS_NEW = `dispatchEvent(new KeyboardEvent('keydown', {key: 'n', metaKey
 
 export function newNote(open: () => BrowserWindow) {
   const focused = BrowserWindow.getFocusedWindow()
-  if (focused) return void focused.webContents.executeJavaScript(PRESS_NEW)
-  const win = open()
-  win.webContents.once('did-finish-load', () => void win.webContents.executeJavaScript(PRESS_NEW))
+  const win = focused ?? BrowserWindow.getAllWindows()[0]
+  if (win) {
+    if (!focused) {
+      if (win.isMinimized()) win.restore()
+      win.focus()
+    }
+    return void win.webContents.executeJavaScript(PRESS_NEW)
+  }
+  const opened = open()
+  opened.webContents.once('did-finish-load', () => void opened.webContents.executeJavaScript(PRESS_NEW))
 }
 
 export function installMenu(open: () => BrowserWindow) {
