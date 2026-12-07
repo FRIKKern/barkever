@@ -143,6 +143,35 @@ test('Ask requires a source for each sentence in a found answer', () => {
   assert.throws(() => checked({found: true, answer: 'We agreed to drop the carousel [1]. Round two removed it.', citations}, NOTES), /A sentence.*has no citation/)
 })
 
+test('a citation after a period does not cover the next sentence', () => {
+  const citations = [{id: 'fx-note-2', quote: 'Decision: drop the carousel.'}]
+  for (const marker of ['.[1]', '. [1]']) {
+    const answer = `We agreed to drop the carousel${marker} Round two removed it.`
+    assert.throws(() => checked({found: true, answer, citations}, NOTES), /A sentence.*has no citation/, answer)
+  }
+})
+
+test('Ask accepts citation groups after closing punctuation', async (t) => {
+  const citations = [
+    {id: 'fx-note-2', quote: 'Decision: drop the carousel.'},
+    {id: 'fx-note-1', quote: 'Round two dropped the carousel.'},
+  ]
+  for (const first of [
+    'We agreed to drop the carousel.[1][2]',
+    'Did we agree to drop the carousel?[1]',
+    'Did we agree to drop the carousel? [1]',
+    'We agreed to drop the carousel![1]',
+    'We agreed to drop the carousel! [1]',
+    'We agreed at 9 a.m. [1].',
+    'We dropped the carousel in version 3.14.\n[1]',
+  ]) {
+    await t.test(first, () => {
+      const data = {found: true, answer: `${first} Round two removed it [2].  `, citations}
+      assert.deepEqual(checked(data, NOTES), data)
+    })
+  }
+})
+
 test('an Ask quote comes from one field of its note, even when the whole field is short', () => {
   const notes = [{id: 'fx-note-1', title: 'Dentist', text: '9 a.m.'}]
   const answer = (quote: string) => ({found: true, answer: 'The dentist appointment is at 9 a.m. [1].', citations: [{id: 'fx-note-1', quote}]})

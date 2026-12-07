@@ -70,7 +70,9 @@ export function checked(data: unknown, notes: AskNote[]): Answer {
   if ([...marks].some((n) => n < 1 || n > citations.length)) throw new Error('the answer points at a citation it does not have')
   if (found && !marks.size) throw new Error('the answer cites no note')
   if (marks.size !== citations.length) throw new Error('The answer did not link to every source.')
-  const citationText = answer.replace(/\.\s*(?=\[\d+\])/g, ' ')
+  const citationText = answer.replace(/([.!?]+)((?:\s*\[\d+\])+)/g, (_, punctuation, markers: string) =>
+    `${markers.replace(/\s+/g, '')}${punctuation}`,
+  )
   if (found && [...sentences.segment(citationText)].some(({segment}) => segment.trim() && !MARK.test(segment))) {
     throw new Error('A sentence in the answer has no citation.')
   }
