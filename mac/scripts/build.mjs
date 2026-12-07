@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import {execFileSync, spawnSync} from 'node:child_process'
-import {cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {createHash} from 'node:crypto'
+import {cpSync, createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -66,3 +67,13 @@ const shown = spawnSync('codesign', ['-dv', '--verbose=2', built], {encoding: 'u
 assertSigned(signedBy(shown.stderr), sign.signer)
 if (sign.signer) run('xcrun', ['stapler', 'validate', built])
 console.log(`Built ${built}\nBuilt ${dmg}`)
+if (sign.signer) {
+  const name = `Barkever-${mac.version}-${process.arch}.zip`
+  const archive = join(OUT, name)
+  const manifest = join(OUT, `update-${process.arch}.json`)
+  run('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', built, archive])
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(archive)) hash.update(chunk)
+  writeFileSync(manifest, `${JSON.stringify({version: mac.version, url: `./${name}`, sha256: hash.digest('hex')}, null, 2)}\n`)
+  console.log(`Built ${archive}\nBuilt ${manifest}`)
+}

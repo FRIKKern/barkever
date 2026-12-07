@@ -1,4 +1,4 @@
-import {app, BrowserWindow, dialog, ipcMain, safeStorage, shell, utilityProcess, type UtilityProcess} from 'electron'
+import {app, autoUpdater, BrowserWindow, dialog, ipcMain, safeStorage, shell, utilityProcess, type UtilityProcess} from 'electron'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {budget, DAILY_TOKENS} from './ai/budget.ts'
@@ -10,6 +10,8 @@ import {HOST, installPort} from './port.ts'
 import {serverEnv} from './server-env.ts'
 import {keepSession} from './keep-session.ts'
 import {knownPath, loginShellPath, mergePath} from './shell-path.ts'
+import {hasDeveloperSignature, squirrelInstaller} from './update-install.ts'
+import {createUpdater} from './updater.ts'
 import {openVault} from './vault.ts'
 
 const DIST = fileURLToPath(new URL('../../app/dist', import.meta.url))
@@ -60,9 +62,27 @@ async function start() {
   const ai = () => ({providers: installed(tools), budget: spend, env: childEnv(process.env, tools)})
   ipcMain.handle('barkever:ask', askHandler(origin, power, ai))
   ipcMain.handle('barkever:edit', editHandler(origin, power, ai))
+  const feedOverride = process.env.BARKEVER_UPDATE_FEED
+  const testMode = Boolean(process.env.BARKEVER_E2E || process.env.NODE_ENV === 'test' || app.commandLine.hasSwitch('use-mock-keychain'))
+  const signed = !feedOverride && process.platform === 'darwin' && app.isPackaged && !testMode && hasDeveloperSignature(app.getPath('exe'))
   await keepSession(origin, vault)
-  installMenu(() => open(origin))
+  const updates = createUpdater({
+    platform: process.platform,
+    packaged: app.isPackaged,
+    signed: await signed,
+    testMode,
+    version: app.getVersion(),
+    feed: `https://github.com/FRIKKern/barkever/releases/latest/download/update-${process.arch}.json`,
+    feedOverride,
+    temp: app.getPath('temp'),
+    installer: squirrelInstaller(autoUpdater),
+    report: () => installMenu(() => open(origin), updates),
+  })
+  installMenu(() => open(origin), updates)
   open(origin)
+  if (updates.state.status === 'idle') setTimeout(() => {
+    if (updates.state.status === 'idle') void updates.check()
+  }, feedOverride ? 0 : 15_000).unref()
   app.on('activate', () => BrowserWindow.getAllWindows().length || open(origin))
   app.on('second-instance', () => {
     const win = BrowserWindow.getAllWindows()[0]
