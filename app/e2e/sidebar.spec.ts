@@ -1,4 +1,4 @@
-import {expect, test, type Page} from '@playwright/test'
+import {expect, test, type Page, type Request} from '@playwright/test'
 import {userToken} from './account'
 import {prefIds, readPrefs, writePrefs} from './fixtures-cleanup'
 
@@ -84,6 +84,49 @@ test('a starred note sits in Shortcuts and an opened note in Recent, both kept i
   await page.getByTestId('star').click()
   await expect(shortcut).toHaveCount(wasStarred ? 1 : 0)
   await page.waitForTimeout(1_500)
+})
+
+test('J04: an older Recent write arriving late leaves the newest note first', async ({page}) => {
+  await writePrefs(userToken(), {...kept, recents: []})
+  const recent = page.getByTestId('side-recent')
+  const old = 'fx-note-07'
+  const newest = 'fx-note-02'
+  const recentCall = (r: Request, id: string) => {
+    const body = r.postData() ?? ''
+    return r.method() === 'POST' && body.includes(JSON.stringify(id)) && !body.includes('"ids"') && !body.includes('"on"')
+  }
+  let releaseOld!: () => void
+  let releaseNew!: () => void
+  const holdOld = new Promise<void>((done) => (releaseOld = done))
+  const holdNew = new Promise<void>((done) => (releaseNew = done))
+  let started!: () => void
+  const sent = new Promise<void>((done) => (started = done))
+  await page.route('**/_serverFn/**', async (route) => {
+    if (recentCall(route.request(), old)) {
+      started()
+      await holdOld
+    }
+    if (recentCall(route.request(), newest)) await holdNew
+    await route.continue()
+  })
+  try {
+    await openNote(page, old)
+    await sent
+    const olderAnswer = page.waitForResponse((r) => recentCall(r.request(), old))
+    await page.getByTestId('note-row').filter({hasText: STARRED[newest]}).click()
+    await expect(recent.first()).toHaveText(STARRED[newest])
+    releaseOld()
+    await (await olderAnswer).finished()
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+    await expect(recent.first()).toHaveText(STARRED[newest])
+  } finally {
+    releaseOld()
+    releaseNew()
+  }
+  await expect.poll(() => prefIds(userToken(), 'recents')).toEqual([newest, old])
+  await page.unrouteAll({behavior: 'wait'})
+  await page.reload()
+  await expect(recent.first()).toHaveText(STARRED[newest])
 })
 
 test('a star set offline survives reconnect and reload; a star whose answer was lost replays once, to the same state', async ({page, context}) => {

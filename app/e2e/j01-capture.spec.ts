@@ -81,6 +81,23 @@ test('J01: Shift+N and Caps Lock N capture outside the editor; Cmd/Ctrl-N captur
   expect(new Set([a, b, c]).size).toBe(3)
 })
 
+test('J01: Enter commits composed title text before moving the caret into the canvas', async ({page, context}) => {
+  await page.goto('/')
+  await expect(page.getByTestId('new-note')).toBeEnabled()
+  await capture(page, 'n')
+  const title = page.getByTestId('title')
+  const body = page.getByTestId('canvas').locator('[contenteditable="true"]')
+  await expect(body).toBeVisible()
+  const ime = await context.newCDPSession(page)
+  await ime.send('Input.imeSetComposition', {text: 'かな', selectionStart: 2, selectionEnd: 2})
+  await title.dispatchEvent('keydown', {key: 'Enter', isComposing: true, bubbles: true, cancelable: true})
+  await expect(title).toBeFocused()
+  await ime.send('Input.insertText', {text: '仮名'})
+  await expect(title).toHaveValue('仮名')
+  await page.keyboard.press('Enter')
+  await expect(body).toBeFocused()
+})
+
 test('J01: N lands where you are: under a tag it carries the tag, under an unknown notebook it opens Inbox', async ({page}) => {
   await page.goto('/?tag=harbor')
   await expect(page.getByTestId('new-note')).toBeEnabled()

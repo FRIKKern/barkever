@@ -141,7 +141,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
             placeholder="Untitled"
             value={title}
             onChange={(e) => onTitle(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), body.current?.focus())}
+            onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && (e.preventDefault(), body.current?.focus())}
             spellCheck={false}
             aria-label="Title"
             data-testid="title"
