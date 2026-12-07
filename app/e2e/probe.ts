@@ -1,10 +1,8 @@
-import {execFileSync} from 'node:child_process'
-import {fileURLToPath} from 'node:url'
-import {cli} from './account.ts'
+import {bp} from './backend.ts'
+import {seed} from './seed.ts'
 import {bulkNotes} from './bulk.ts'
 import {DATASET} from './fixtures-cleanup.ts'
 
-const SEED = fileURLToPath(new URL('../../scripts/seed-fixtures.mjs', import.meta.url))
 const FIXTURE_NOTES = 50
 const BATCH = 100
 
@@ -18,11 +16,6 @@ export const ORGANIZE = probeName(process.env.P3G_DATASET, DATASET.replace(/^e2e
 export const FIND = probeName(process.env.P3G_FIND_DATASET, 'probe-p3g-5k-20261029')
 export const FIND_NOTES = 5000
 
-function bp(path: string, init: RequestInit = {}): Promise<Response> {
-  const {server, token} = cli()
-  return fetch(`${server}/w/barkever/p/default${path}`, {...init, headers: {authorization: `Bearer ${token}`, 'content-type': 'application/json'}})
-}
-
 async function count(dataset: string): Promise<number> {
   const res = await bp(`/v1/data/query/${dataset}/note?perspective=drafts&limit=1&fields=_none&count=true`)
   if (res.status === 404) return 0
@@ -32,7 +25,7 @@ async function count(dataset: string): Promise<number> {
 
 export async function seedProbe(dataset: string, notes = FIXTURE_NOTES): Promise<void> {
   if ((await count(dataset)) >= notes) return
-  execFileSync(process.execPath, [SEED, dataset], {stdio: 'pipe'})
+  await seed(dataset)
   const bulk = bulkNotes(notes - FIXTURE_NOTES).map(({_updatedAt, ...d}) => d)
   for (let i = 0; i < bulk.length; i += BATCH) {
     const mutations = bulk.slice(i, i + BATCH).flatMap((d) => [{createOrReplace: d}, {publish: {id: d._id, type: 'note'}}])

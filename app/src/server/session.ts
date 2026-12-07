@@ -2,6 +2,8 @@ import '@tanstack/react-start/server-only'
 import {randomBytes} from 'node:crypto'
 import {deleteCookie, getCookie, setCookie} from '@tanstack/react-start/server'
 import {seal, unseal} from './seal'
+import {barkparkConfig} from './config.ts'
+import {requireProductionDenial} from './e2e-isolation.ts'
 
 export const COOKIE = 'bk_session'
 const MAX_AGE = 60 * 60 * 24 * 30
@@ -11,7 +13,7 @@ export type Me = {email: string | null} | null
 export type SignIn = {email: string; password: string; code?: string}
 type SignInResult = {ok: true} | {ok: false; mfa: boolean; message: string}
 
-export const sharedToken = () => import.meta.env.DEV && process.env.BARKEVER_SHARED_TOKEN === '1'
+export const sharedToken = () => import.meta.env.DEV && process.env.BARKEVER_E2E !== '1' && process.env.BARKEVER_SHARED_TOKEN === '1'
 
 let secret: string | undefined
 function sessionSecret(): string {
@@ -44,6 +46,8 @@ export async function whoAmI(): Promise<Me> {
 }
 
 export async function signIn({email, password, code}: SignIn): Promise<SignInResult> {
+  const e2e = process.env.BARKEVER_E2E === '1'
+  if (e2e) barkparkConfig()
   const res = await auth('/login', {
     method: 'POST',
     headers: {'content-type': 'application/json'},
@@ -51,6 +55,14 @@ export async function signIn({email, password, code}: SignIn): Promise<SignInRes
   })
   const body = (await res.json().catch(() => ({}))) as {token?: string; user?: {email?: string}; error?: {code?: string}}
   if (res.ok && body.token) {
+    if (e2e) {
+      try {
+        await requireProductionDenial(barkparkConfig().origin, body.token)
+      } catch {
+        await endSession(body.token)
+        return {ok: false, mfa: false, message: 'E2E sign-in requires Barkpark to refuse access to barkever/production.'}
+      }
+    }
     const session: Session = {email: body.user?.email ?? email.trim().toLowerCase(), token: body.token, exp: Math.floor(Date.now() / 1000) + MAX_AGE}
     setCookie(COOKIE, seal(session, sessionSecret()), {httpOnly: true, sameSite: 'lax', secure: import.meta.env.PROD, path: '/', maxAge: MAX_AGE})
     return {ok: true}
@@ -61,8 +73,10 @@ export async function signIn({email, password, code}: SignIn): Promise<SignInRes
   return {ok: false, mfa: false, message: `Barkpark could not sign you in (${res.status}).`}
 }
 
+const endSession = (token: string) => auth('/logout', {method: 'DELETE', headers: {authorization: `Bearer ${token}`}}).catch(() => undefined)
+
 export async function signOut() {
   const s = readSession()
   deleteCookie(COOKIE, {path: '/'})
-  if (s) await auth('/logout', {method: 'DELETE', headers: {authorization: `Bearer ${s.token}`}}).catch(() => undefined)
+  if (s) await endSession(s.token)
 }

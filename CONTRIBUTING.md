@@ -13,10 +13,22 @@ The full rules are in [AGENTS.md](AGENTS.md).
 ```sh
 npm run check     # repo guard: doc sizes, pictures, deps, secrets, Barkpark boundary
 pnpm -r test      # unit tests, chaos bot included
-pnpm e2e          # production build in Chrome; needs BARKEVER_E2E_* (app/.env.example)
+pnpm e2e          # Barkever build in Chrome
+pnpm j10          # multi-device sync in Chrome
 pnpm e2e:mac      # the Mac app
 npm run prepush   # guard, tests, e2e + a secret scan; no longer part of a land
 ```
+
+### E2E credentials
+
+| Path | Credential | Scope |
+|---|---|---|
+| Browser sign-in | `BARKEVER_E2E_EMAIL` and `BARKEVER_E2E_PASSWORD` | Synthetic account seated only in `barkever-test` |
+| Seed, probes and cleanup | `BARKEVER_E2E_BARKPARK_TOKEN` | `barkever-test/default` with schema, fixture and dataset management access |
+
+Set `BARKPARK_URL` and the three E2E variables in `app/.env.local` or the runner environment. The suites select `barkever-test/default` and a synthetic dataset. Leave `BARKPARK_WORKSPACE`, `BARKPARK_PROJECT` and `BARKPARK_DATASET` unset in the shell to let the suites choose them. Dev can still set them in `app/.env.local`.
+
+Barkpark must return HTTP 403 to a header-only query on `barkever/production` for both credentials. The harness checks the fixture token before seeding. Barkever checks the session token from the real sign-in form before setting a cookie.
 
 ## Land it
 

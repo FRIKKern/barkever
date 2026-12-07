@@ -1,12 +1,11 @@
 import {defineConfig} from '@playwright/test'
-import {fillFromBarkparkCli} from '../../scripts/local-env.ts'
+import {j10Dataset} from './server.ts'
 import {SECRET} from '../account.ts'
 import {appServer, portFor, runName} from '../run.ts'
 
 const PORT = await portFor('J10_PORT')
-const DATASET = (process.env.J10_DATASET ||= runName('j10'))
-process.env.BARKPARK_DATASET = DATASET
-fillFromBarkparkCli()
+process.env.J10_DATASET ||= runName('j10')
+const DATASET = j10Dataset()
 
 export default defineConfig({
   testDir: '.',

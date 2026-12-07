@@ -1,5 +1,4 @@
-import {loadServerEnv} from '../scripts/local-env.ts'
-import {barkparkConfig} from '../src/server/config.ts'
+import {bp as barkpark} from './backend.ts'
 import {runName} from './run.ts'
 
 process.env.E2E_DATASET ||= runName('e2e')
@@ -9,11 +8,7 @@ if (!/^e2e-[\d-]+$/.test(DATASET)) throw new Error(`e2e only writes to an e2e-<s
 type Prefs = {shortcuts: string[]; recents: string[]}
 const PREF_KEYS = ['shortcuts', 'recents'] as const
 
-export function barkpark(path: string, init: RequestInit = {}, token?: string): Promise<Response> {
-  loadServerEnv('production', true)
-  const cfg = barkparkConfig()
-  return fetch(`${cfg.base}${path}`, {...init, headers: {authorization: `Bearer ${token ?? cfg.token()}`, 'content-type': 'application/json', 'x-requested-with': 'barkever'}})
-}
+export {barkpark}
 
 export async function deleteNotes(ids: string[]): Promise<void> {
   for (const id of ids) {

@@ -4,6 +4,7 @@ import {createRequire} from 'node:module'
 import {fileURLToPath} from 'node:url'
 import {ACCOUNT} from '../../app/e2e/account.ts'
 import {DATASET} from '../../app/e2e/fixtures-cleanup.ts'
+import {e2eAppEnv} from '../../app/e2e/environment.ts'
 import {watched} from './failure-shot.ts'
 
 const ELECTRON = createRequire(import.meta.url)('electron') as string
@@ -12,7 +13,10 @@ const MAC = fileURLToPath(new URL('..', import.meta.url))
 export type Keychain = 'mock' | 'real'
 export type Run = {page: Page; browser: Browser; quit(): Promise<void>}
 
-const appEnv = (data: string, env: Record<string, string>) => ({...(process.env as Record<string, string>), BARKEVER_USER_DATA: data, BARKPARK_DATASET: DATASET, ...env})
+function appEnv(data: string, overrides: Record<string, string>) {
+  const env = {...(process.env as Record<string, string>), ...overrides}
+  return {...env, ...e2eAppEnv(DATASET, env), BARKEVER_USER_DATA: data}
+}
 
 const running = new Set<() => Promise<void>>()
 

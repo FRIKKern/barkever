@@ -1,7 +1,7 @@
 import {readdirSync, readFileSync} from 'node:fs'
 import {extname, join, relative} from 'node:path'
 import type {Page, Request, Response} from '@playwright/test'
-import {loadServerEnv} from '../scripts/local-env.ts'
+import {e2eAppEnv} from './environment.ts'
 import {untilWelcome} from './event-stream'
 import {secretNames, secretNeedles} from './needles'
 import {DATASET} from './fixtures-cleanup'
@@ -15,8 +15,7 @@ type Seen = {where: string; text: string}
 
 export function serverSecrets() {
   const sources = (readdirSync(SERVER, {recursive: true}) as string[]).filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts')).map((f) => readFileSync(join(SERVER, f), 'utf8'))
-  const env = {...process.env}
-  loadServerEnv('production', true, env)
+  const env = {...process.env, ...e2eAppEnv(DATASET)}
   return secretNeedles(secretNames(sources), env)
 }
 
