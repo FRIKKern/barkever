@@ -26,7 +26,7 @@ npm run prepush   # guard, tests, e2e + a secret scan; no longer part of a land
 | Browser sign-in | `BARKEVER_E2E_EMAIL` and `BARKEVER_E2E_PASSWORD` | Synthetic account seated only in `barkever-test` |
 | Seed, probes and cleanup | `BARKEVER_E2E_BARKPARK_TOKEN` | `barkever-test/default` with schema, fixture and dataset management access |
 
-Set `BARKPARK_URL` and the three E2E variables in `app/.env.local` or the runner environment. The suites select `barkever-test/default` and a synthetic dataset. Leave `BARKPARK_WORKSPACE`, `BARKPARK_PROJECT` and `BARKPARK_DATASET` unset in the shell to let the suites choose them. Dev can still set them in `app/.env.local`.
+Set `BARKPARK_URL` and the three E2E variables in `app/.env.local` or the runner environment. The suites select `barkever-test/default` and a synthetic dataset. Leave `BARKPARK_WORKSPACE`, `BARKPARK_PROJECT` and `BARKPARK_DATASET` unset in the shell to let the suites choose them. For dev, set `BARKPARK_DATASET` in `app/.env.local` to choose a dataset in `barkever/default`.
 
 Barkpark must return HTTP 403 to a header-only query on `barkever/production` for both credentials. The harness checks the fixture token before seeding. Barkever checks the session token from the real sign-in form before setting a cookie.
 

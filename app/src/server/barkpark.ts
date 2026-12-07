@@ -8,8 +8,11 @@ export const dataset = () => config().dataset
 export const origin = () => config().origin
 
 export class BarkparkError extends Error {
-  constructor(readonly status: number, message: string) {
+  readonly status: number
+
+  constructor(status: number, message: string) {
     super(message)
+    this.status = status
   }
 }
 
@@ -24,7 +27,7 @@ export function bpFetch(path: string, init: RequestInit = {}): Promise<Response>
   headers.set('authorization', `Bearer ${token()}`)
   headers.set('x-requested-with', 'barkever')
   if (init.body) headers.set('content-type', 'application/json')
-  return fetch(`${config().base}${path}`, {...init, headers})
+  return fetch(`${config().base}${path}`, {...init, headers, redirect: 'error'})
 }
 
 export async function bpJson<T>(path: string, method = 'GET', body?: unknown): Promise<T> {

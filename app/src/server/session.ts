@@ -32,8 +32,8 @@ function readSession(): Session | undefined {
 
 export const sessionToken = () => readSession()?.token
 
-const auth = (path: string, init: RequestInit = {}) =>
-  fetch(`${process.env.BARKPARK_URL}/v1/auth${path}`, {...init, signal: AbortSignal.timeout(10_000)})
+const auth = async (path: string, init: RequestInit = {}) =>
+  fetch(`${barkparkConfig().origin}/v1/auth${path}`, {...init, redirect: 'error', signal: AbortSignal.timeout(10_000)})
 
 export async function whoAmI(): Promise<Me> {
   if (sharedToken()) return {email: null}
@@ -47,7 +47,6 @@ export async function whoAmI(): Promise<Me> {
 
 export async function signIn({email, password, code}: SignIn): Promise<SignInResult> {
   const e2e = process.env.BARKEVER_E2E === '1'
-  if (e2e) barkparkConfig()
   const res = await auth('/login', {
     method: 'POST',
     headers: {'content-type': 'application/json'},
