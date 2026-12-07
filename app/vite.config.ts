@@ -5,7 +5,7 @@ import {loadServerEnv} from './scripts/local-env.ts'
 import {buildStamp, serviceWorker} from './scripts/service-worker.ts'
 
 export default defineConfig(({command, mode}) => {
-  loadServerEnv(mode, command === 'serve')
+  loadServerEnv(mode, command === 'serve' && process.env.BARKEVER_E2E !== '1')
   const build = buildStamp()
   return {
     server: {port: 3000},

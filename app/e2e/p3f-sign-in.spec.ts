@@ -1,5 +1,6 @@
 import {expect, test, type BrowserContext, type Page} from '@playwright/test'
-import {ACCOUNT, cli, sessionToken} from './account'
+import {ACCOUNT, sessionToken} from './account'
+import {fixtureToken} from './backend.ts'
 import {prefIds as ids} from './fixtures-cleanup'
 import {capture, servedFiles, serverSecrets} from './leaks'
 import {exactLeaks, leaks, masked} from './needles'
@@ -45,8 +46,8 @@ test.describe('signed out', () => {
     const token = sessionToken(cookie!.value)
     expect(typeof token === 'string' && token.length > 0, 'the cookie unseals only with the server secret').toBe(true)
     const secrets = serverSecrets()
-    const needles = [{name: 'session token', value: token!}, {name: 'bp CLI token', value: cli().token}, ...secrets.needles]
-    expect(needles.map(({name}) => name)).toEqual(expect.arrayContaining(['BARKEVER_SESSION_SECRET', 'BARKPARK_TOKEN']))
+    const needles = [{name: 'session token', value: token!}, {name: 'fixture token', value: fixtureToken()}, ...secrets.needles]
+    expect(secrets.needles.map(({name}) => name)).toContain('BARKEVER_SESSION_SECRET')
 
     const pageCookie = await page.evaluate(() => document.cookie)
     expect(pageCookie.includes('bk_session')).toBe(false)
@@ -84,11 +85,11 @@ test.describe('signed out', () => {
   })
 })
 
-test('P3f: prefs read and write as the signed-in user, not as the CLI token', async ({page, context}) => {
+test('P3f: prefs read and write as the signed-in user, not as the fixture token', async ({page, context}) => {
   const token = sessionToken((await session(context))!.value)!
-  const owner = cli().token
-  const ownerPrefs = () => Promise.all([ids(owner, 'shortcuts'), ids(owner, 'recents')])
-  const ownerBefore = await ownerPrefs()
+  const fixture = fixtureToken()
+  const fixturePrefs = () => Promise.all([ids(fixture, 'shortcuts'), ids(fixture, 'recents')])
+  const fixtureBefore = await fixturePrefs()
 
   await page.goto('/?n=fx-note-03')
   await expect(page.getByTestId('title')).toHaveValue('Harbor redesign: content plan')
@@ -99,7 +100,7 @@ test('P3f: prefs read and write as the signed-in user, not as the CLI token', as
   await star.click()
   await expect.poll(async () => (await ids(token, 'shortcuts')).includes('fx-note-03')).toBe(!was)
   await expect.poll(async () => (await ids(token, 'recents'))[0]).toBe('fx-note-03')
-  expect(await ownerPrefs()).toEqual(ownerBefore)
+  expect(await fixturePrefs()).toEqual(fixtureBefore)
 
   await star.click()
   await expect.poll(async () => (await ids(token, 'shortcuts')).includes('fx-note-03')).toBe(was)

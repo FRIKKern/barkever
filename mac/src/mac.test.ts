@@ -63,3 +63,15 @@ test('the server gets Barkpark defaults, the secret and no tokens', () => {
   const env = serverEnv({BARKPARK_TOKEN: 't', BARKPARK_DATASET: 'fixtures', ANTHROPIC_API_KEY: 'k', HOME: '/Users/x'}, 's'.repeat(43), '/usr/bin')
   assert.deepEqual(env, {NODE_ENV: 'production', PATH: '/usr/bin', BARKPARK_URL: 'https://guerrilla.barkpark.cloud', BARKEVER_SESSION_SECRET: 's'.repeat(43), BARKPARK_DATASET: 'fixtures', HOME: '/Users/x'})
 })
+
+test('the Mac server keeps the E2E guard and the test target across the process boundary', () => {
+  const testTarget = {
+    BARKEVER_E2E: '1',
+    BARKPARK_URL: 'http://127.0.0.1:8123',
+    BARKPARK_WORKSPACE: 'barkever-test',
+    BARKPARK_PROJECT: 'default',
+    BARKPARK_DATASET: 'e2e-20261207000000-111',
+  }
+  const env = serverEnv({...testTarget, BARKEVER_E2E_BARKPARK_TOKEN: 'fixture-credential'}, 's'.repeat(43), '/usr/bin')
+  assert.deepEqual(env, {NODE_ENV: 'production', PATH: '/usr/bin', BARKEVER_SESSION_SECRET: 's'.repeat(43), ...testTarget})
+})

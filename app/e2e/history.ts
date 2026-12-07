@@ -1,4 +1,5 @@
-import {bp, fixtures, seed} from './seed.ts'
+import {bp} from './backend.ts'
+import {fixtures, seed} from './seed.ts'
 
 export const HISTORY = process.env.HISTORY_DATASET || 'probe-history-20261029'
 export const HISTORY_EVENTS = Number(process.env.HISTORY_EVENTS || 20_000)

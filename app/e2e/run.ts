@@ -1,7 +1,7 @@
 import {createServer} from 'node:net'
-import {fileURLToPath} from 'node:url'
+import {APP, e2eAppEnv} from './environment.ts'
 
-export const APP = fileURLToPath(new URL('..', import.meta.url))
+export {APP}
 
 export const runName = (kind: string) => `${kind}-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}-${process.pid}`
 
@@ -23,6 +23,7 @@ export async function portFor(key: string): Promise<number> {
 }
 
 export function appServer(dataset: string, port: number, secret: string) {
+  const env = e2eAppEnv(dataset)
   const out = buildDir(dataset, 'app')
   return {
     command: `pnpm build --outDir ${out} && pnpm exec vite preview --outDir ${out} --port ${port} --strictPort`,
@@ -31,6 +32,6 @@ export function appServer(dataset: string, port: number, secret: string) {
     reuseExistingServer: false,
     timeout: 120_000,
     stdout: 'pipe' as const,
-    env: {BARKPARK_DATASET: dataset, BARKEVER_SESSION_SECRET: secret},
+    env: {...env, BARKEVER_SESSION_SECRET: secret},
   }
 }

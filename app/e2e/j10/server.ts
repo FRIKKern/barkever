@@ -1,4 +1,4 @@
-import {bp} from '../seed.ts'
+import {bp} from '../backend.ts'
 import type {Block} from '../../src/lib/model.ts'
 import {fromServer, type Doc, type NoteDoc as Note} from '../../src/replica/note.ts'
 import type {Draft, Made, Op, Writer} from './writer.ts'

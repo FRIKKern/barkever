@@ -3,7 +3,7 @@ import {join} from 'node:path'
 import type {FullResult, Reporter} from '@playwright/test/reporter'
 import {APP} from './run.ts'
 import {drop, dropEach, toDrop} from './drop.ts'
-import {bp} from './seed.ts'
+import {bp} from './backend.ts'
 
 const REPORTER_CAP_MS = 2 * 60_000
 
