@@ -58,7 +58,7 @@ try {
     barkever = await electron.launch({
       executablePath: join(app, 'Contents/MacOS/Barkever'),
       args: ['--use-mock-keychain'],
-      env: {HOME: process.env.HOME, USER: process.env.USER, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', TMPDIR: '/tmp/', BARKEVER_USER_DATA: join(home, 'data')},
+      env: {HOME: process.env.HOME, USER: process.env.USER, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', TMPDIR: '/tmp/', BARKEVER_USER_DATA: join(home, 'data'), BARKEVER_TEST_AI_BIN: ''},
     })
     child = barkever.process()
     return `pid ${child.pid}`

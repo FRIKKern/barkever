@@ -57,7 +57,7 @@ async function start() {
   const spend = budget(join(data, 'ai-budget.json'), DAILY_TOKENS)
   const power = aiSwitch(join(data, 'ai-switch.json'))
   ipcMain.handle('barkever:ai', switchHandler(origin, power))
-  const ai = () => ({providers: installed(tools), budget: spend, env: childEnv(process.env, tools)})
+  const ai = () => ({providers: installed(tools, process.env), budget: spend, env: childEnv(process.env, tools)})
   ipcMain.handle('barkever:ask', askHandler(origin, power, ai))
   ipcMain.handle('barkever:edit', editHandler(origin, power, ai))
   await keepSession(origin, vault)

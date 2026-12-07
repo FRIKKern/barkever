@@ -1,6 +1,7 @@
 import {_electron as electron, chromium, expect, type Browser, type Page} from '@playwright/test'
 import {spawn} from 'node:child_process'
 import {createRequire} from 'node:module'
+import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {ACCOUNT} from '../../app/e2e/account.ts'
 import {DATASET} from '../../app/e2e/fixtures-cleanup.ts'
@@ -12,10 +13,17 @@ const MAC = fileURLToPath(new URL('..', import.meta.url))
 
 export type Keychain = 'mock' | 'real'
 export type Run = {page: Page; browser: Browser; quit(): Promise<void>}
+type LaunchEnvironment = {overrides?: Record<string, string>; fake?: {dir: string; home: string}}
 
-function appEnv(data: string, overrides: Record<string, string>) {
+function appEnv(data: string, {overrides, fake}: LaunchEnvironment = {}) {
   const env = {...(process.env as Record<string, string>), ...overrides}
-  return {...env, ...e2eAppEnv(DATASET, env), BARKEVER_USER_DATA: data}
+  return {
+    ...env,
+    ...e2eAppEnv(DATASET, env),
+    BARKEVER_USER_DATA: data,
+    BARKEVER_TEST_AI_BIN: '',
+    ...(fake && {BARKEVER_TEST_AI_BIN: fake.dir, CLAUDE_CONFIG_DIR: join(fake.home, '.claude'), CODEX_HOME: join(fake.home, '.codex')}),
+  }
 }
 
 const running = new Set<() => Promise<void>>()
@@ -25,7 +33,7 @@ export async function quitAll() {
 }
 
 export async function launchDriven(data: string) {
-  const app = await electron.launch({args: [MAC], env: appEnv(data, {})})
+  const app = await electron.launch({args: [MAC], env: appEnv(data)})
   const stop = () => app.close()
   running.add(stop)
   app.once('close', () => running.delete(stop))
@@ -48,7 +56,7 @@ async function devtools(child: ReturnType<typeof spawn>): Promise<string> {
 const loaded = async (http: string) =>
   ((await (await fetch(`${http}/json/list`)).json()) as {type: string; url: string}[]).some((t) => t.type === 'page' && t.url.startsWith('http://127.0.0.1:'))
 
-export async function launchPlain(data: string, keychain: Keychain, env: Record<string, string> = {}): Promise<Run> {
+export async function launchPlain(data: string, keychain: Keychain, env: LaunchEnvironment = {}): Promise<Run> {
   const child = spawn(ELECTRON, [MAC, '--remote-debugging-port=0', ...(keychain === 'mock' ? ['--use-mock-keychain'] : [])], {env: appEnv(data, env), stdio: ['ignore', 'ignore', 'pipe']})
   const exited = new Promise((done) => child.once('exit', done))
   const stop = async () => {

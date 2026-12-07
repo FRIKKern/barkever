@@ -1,5 +1,4 @@
 import {expect, test} from '@playwright/test'
-import {join} from 'node:path'
 import {deleteNotes} from '../../app/e2e/fixtures-cleanup.ts'
 import {block, content, copyKickoff, runEdit, selectBlocks, settled, stored, withText} from '../../app/e2e/j08-edit.ts'
 import {NO_IDENTITY} from '../src/ai/ask.ts'
@@ -20,7 +19,7 @@ test('J08 in the Mac app: AI Edit runs fake claude on the selection, writes only
   const data = profile()
   const id = await copyKickoff('mac')
   created.push(id)
-  const run = await launchPlain(data, 'mock', {PATH: `${fake.dir}:${process.env.PATH}`, CODEX_HOME: join(fake.home, '.codex'), ANTHROPIC_API_KEY: 'e2e-not-a-key', CLAUDECODE: '1'})
+  const run = await launchPlain(data, 'mock', {fake, overrides: {ANTHROPIC_API_KEY: 'e2e-not-a-key', CLAUDECODE: '1'}})
   const {page} = run
   await signIn(page)
   await page.goto(`${new URL(page.url()).origin}/?n=${id}`)
@@ -66,7 +65,7 @@ test('J08 in the Mac app: an AI edit that signs itself with an email the note an
   const data = profile()
   const id = await copyKickoff('mac')
   created.push(id)
-  const run = await launchPlain(data, 'mock', {PATH: `${fake.dir}:${process.env.PATH}`, CODEX_HOME: join(fake.home, '.codex')})
+  const run = await launchPlain(data, 'mock', {fake})
   const {page} = run
   await signIn(page)
   await page.goto(`${new URL(page.url()).origin}/?n=${id}`)

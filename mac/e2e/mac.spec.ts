@@ -101,7 +101,7 @@ test('criterion 0 + 2: the app serves itself; sign in, list, open, edit; Cmd-N a
 })
 
 test('criterion 1: quit, go offline, relaunch: same origin, the notes show from the replica', async ({}, info) => {
-  const run = await launchPlain(DATA, 'mock', {BARKPARK_URL: `http://127.0.0.1:${await freePort()}`})
+  const run = await launchPlain(DATA, 'mock', {overrides: {BARKPARK_URL: `http://127.0.0.1:${await freePort()}`}})
   const {page} = run
   await expect(rows(page).first()).toBeVisible({timeout: 30_000})
   expect(new URL(page.url()).origin).toBe(origin)

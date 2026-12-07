@@ -1,12 +1,20 @@
 #!/usr/bin/env node
 const {readdirSync, readFileSync, writeFileSync} = require('node:fs')
 const {join, relative} = require('node:path')
-const {behavior, hangs, record, refusal, reply} = require('./answer.cjs')
-const hang = hangs('codex')
+const {behavior, credentialRefusal, hangs, record, refusal, reply} = require('./answer.cjs')
 
 const args = process.argv.slice(2)
-const joined = args.join(' ')
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
+const fail = (why) => out({type: 'turn.failed', error: {message: why}})
+const credential = credentialRefusal('codex', args)
+if (credential) {
+  fail(credential)
+  process.exitCode = 1
+  return
+}
+
+const hang = hangs('codex')
+const joined = args.join(' ')
 const OFF = ['shell_tool', 'unified_exec', 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'multi_agent', 'hooks', 'view_image', 'skill_search', 'tool_suggest', 'goals', 'sleep_tool']
 const need = [
   'exec --json',
@@ -31,7 +39,7 @@ if (hang) return
 const wrong = refusal('codex', args, flags, ['schema.json'])
 out({type: 'thread.started', thread_id: 'fake'})
 if (wrong) {
-  out({type: 'turn.failed', error: {message: wrong}})
+  fail(wrong)
   process.exit(1)
 }
 JSON.parse(readFileSync('schema.json', 'utf8'))

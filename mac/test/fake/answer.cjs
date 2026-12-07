@@ -3,7 +3,22 @@ const {basename, join} = require('node:path')
 
 const HERE = __dirname
 require('./parent-watch.cjs')
-const FORBIDDEN = /API_KEY|AUTH_TOKEN|OAUTH_TOKEN|^CLAUDECODE$|^CLAUDE_CODE_SSE_PORT$|^OPENAI_|^CODEX_(?!HOME$)/
+const CREDENTIAL = /API[-_]?KEY|(?:API|AUTH|OAUTH|BEARER)[-_]?TOKEN|^HF_TOKEN$|^HUGGING_FACE_HUB_TOKEN$/i
+const FORBIDDEN_ENV = /^CLAUDECODE$|^CLAUDE_CODE_SSE_PORT$|^OPENAI_|^CODEX_(?!HOME$)/i
+const CREDENTIAL_FLAG = /^--(?:key|token|authorization)$/i
+const CREDENTIAL_HEADER = /^(?:--headers?=)?\s*(?:x-api-key|authorization)\s*:/i
+const ASSIGNMENT = /(?:^|[={,])\s*["']?([\w.-]+)["']?\s*(?=[:=])/g
+
+function credentialRefusal(cli, args) {
+  const keys = Object.keys(process.env).filter((key) => CREDENTIAL.test(key) || FORBIDDEN_ENV.test(key))
+  if (keys.length) return `fake ${cli}: refused, the environment carries ${keys.join(', ')}`
+  const hasCredential = args.some((arg) => {
+    const [name] = arg.split(/[=:]/, 1)
+    return CREDENTIAL.test(name) || CREDENTIAL_FLAG.test(name) || CREDENTIAL_HEADER.test(arg) ||
+      Array.from(arg.matchAll(ASSIGNMENT), ([, field]) => field).some((field) => CREDENTIAL.test(field))
+  })
+  if (hasCredential) return `fake ${cli}: refused, the arguments carry an API key`
+}
 
 function behavior(cli) {
   const file = join(HERE, 'behavior.json')
@@ -48,8 +63,6 @@ function record(cli, call) {
 }
 
 function refusal(cli, args, flags, own = []) {
-  const keys = Object.keys(process.env).filter((k) => FORBIDDEN.test(k))
-  if (keys.length) return `fake ${cli}: refused, the environment carries ${keys.join(', ')}`
   if (!basename(process.cwd()).startsWith('barkever-ai-') || readdirSync(process.cwd()).some((f) => !own.includes(f))) return `fake ${cli}: refused, not run in a fresh empty folder`
   const missing = flags.filter((f) => !f.ok)
   if (missing.length) return `fake ${cli}: refused, ${missing.map((f) => f.name).join(', ')}`
@@ -89,4 +102,4 @@ function reply(cli, prompt) {
   return prompt.startsWith('Edit: ') ? editFor(prompt, b.sign) : answerFor(prompt)
 }
 
-module.exports = {behavior, hangs, record, refusal, reply}
+module.exports = {behavior, credentialRefusal, hangs, record, refusal, reply}

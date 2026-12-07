@@ -7,11 +7,14 @@ import {AI_OFF, type AiSwitch} from './switch.ts'
 
 const MAKERS = {claude, codex}
 
-export const installed = (path: string): Provider[] =>
-  Object.entries(MAKERS).flatMap(([name, make]) => {
-    const bin = findTool(name, path)
+export function installed(path: string, env: NodeJS.ProcessEnv = {}): Provider[] {
+  const testBin = env.BARKEVER_TEST_AI_BIN ?? (env.BARKEVER_E2E === '1' ? '' : undefined)
+  if (testBin === '') return []
+  return Object.entries(MAKERS).flatMap(([name, make]) => {
+    const bin = findTool(name, testBin === undefined ? path : [testBin])
     return bin ? [make(bin)] : []
   })
+}
 
 type Sender = {senderFrame: {url: string} | null}
 

@@ -22,4 +22,5 @@ function runnable(file: string): boolean {
   }
 }
 
-export const findTool = (name: string, path: string) => path.split(':').map((dir) => join(dir, name)).find(runnable)
+export const findTool = (name: string, path: string | string[]) =>
+  (typeof path === 'string' ? path.split(':') : path).map((dir) => join(dir, name)).find(runnable)
