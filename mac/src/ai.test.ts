@@ -1,4 +1,5 @@
 import {strict as assert} from 'node:assert'
+import {spawnSync} from 'node:child_process'
 import {existsSync, mkdirSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {test} from 'node:test'
@@ -54,6 +55,59 @@ test('the fake refuses a call that carries an API key', async () => {
   const run = claude(join(fake.dir, 'claude')).run({system: '', prompt: 'Question: x', schema: {}, cwd: testDir('barkever-ai-'), env: {...env(fake), ANTHROPIC_API_KEY: 'k'}, timeoutMs: 30_000})
   await assert.rejects(run, /refused, the environment carries ANTHROPIC_API_KEY/)
 })
+
+for (const cli of ['claude', 'codex'] as const) {
+  test(`fake ${cli} refuses credentials before reading stdin or recording a call`, () => {
+    const fake = fakeBin({[cli]: 'hang'})
+    const cwd = testDir('barkever-ai-')
+    const secret = 'synthetic-credential'
+    const names = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'CODEX_API_KEY', 'OPENROUTER_API_KEY', 'ANTHROPIC_AUTH_TOKEN']
+    const flags = [
+      ['--api-key', secret],
+      [`--api-key=${secret}`],
+      ['--api-key='],
+      ['--api-key'],
+      [`--gemini-api-key=${secret}`],
+      [`--apiKey=${secret}`],
+      ['--token', secret],
+      ['-c', `model_providers.custom.experimental_bearer_token="${secret}"`],
+      ['--header', `x-api-key: ${secret}`],
+      [`--header=Authorization: Bearer ${secret}`],
+      [`${names[1]}=${secret}`],
+      [`--env=${names[1]}=${secret}`],
+      ['--settings', JSON.stringify({env: {GEMINI_API_KEY: secret}})],
+    ]
+    const refusals = [
+      ...names.map((name) => ({args: [], extra: {[name]: secret}, reason: `the environment carries ${name}`})),
+      {args: [], extra: {GEMINI_API_KEY: ''}, reason: 'the environment carries GEMINI_API_KEY'},
+      ...flags.map((args) => ({args, extra: {}, reason: 'the arguments carry an API key'})),
+    ]
+    for (const {args, extra, reason} of refusals) {
+      const run = spawnSync(join(fake.dir, cli), args, {
+        cwd,
+        env: {...env(fake), ...extra},
+        encoding: 'utf8',
+        timeout: 2000,
+        killSignal: 'SIGKILL',
+      })
+      assert.ifError(run.error)
+      assert.equal(run.status, 1, reason)
+      assert.ok(`${run.stdout}${run.stderr}`.includes(`fake ${cli}: refused, ${reason}`))
+      assert.ok(!`${run.stdout}${run.stderr}`.includes(secret))
+    }
+    assert.deepEqual(fake.calls(), [])
+    assert.deepEqual(fake.trapped(), {})
+    assert.equal(existsSync(join(cwd, 'answer.json')), false)
+  })
+
+  test(`fake ${cli} answers when no credential is supplied`, async () => {
+    const fake = fakeBin()
+    const provider = {claude, codex}[cli](join(fake.dir, cli))
+    const run = await provider.run({system: '', prompt: 'Question: x', schema: {}, cwd: testDir('barkever-ai-'), env: env(fake), timeoutMs: 30_000})
+    assert.deepEqual(run.data, {found: false, answer: 'No note says this.', citations: []})
+    assert.deepEqual(fake.calls().map((call) => call.cli), [cli])
+  })
+}
 
 test('the fake refuses a folder that is not fresh', async () => {
   const fake = fakeBin()
@@ -209,6 +263,16 @@ test('installed lists claude then codex, whichever are on the path', () => {
   const only = testDir('barkever-path-')
   writeFileSync(join(only, 'codex'), '', {mode: 0o755})
   assert.deepEqual(installed(only).map((p) => p.name), ['codex'])
+})
+
+test('test launches use only the selected fake directory, even if it has no provider', () => {
+  const ambient = fakeBin().dir
+  const only = testDir('barkever-path-')
+  writeFileSync(join(only, 'codex'), '', {mode: 0o755})
+  assert.deepEqual(installed(ambient, {BARKEVER_E2E: '1', BARKEVER_TEST_AI_BIN: only}).map((p) => p.name), ['codex'])
+  assert.deepEqual(installed(ambient, {BARKEVER_E2E: '1', BARKEVER_TEST_AI_BIN: join(only, 'missing')}), [])
+  assert.deepEqual(installed(ambient, {BARKEVER_E2E: '1'}), [])
+  assert.deepEqual(installed(ambient, {BARKEVER_TEST_AI_BIN: ''}), [])
 })
 
 test('the ask handler answers its own origin, turns failures into an error, and ignores other origins', async () => {

@@ -1,10 +1,19 @@
 #!/usr/bin/env node
 const {createInterface} = require('node:readline')
-const {behavior, hangs, record, refusal, reply} = require('./answer.cjs')
-const hang = hangs('claude')
+const {behavior, credentialRefusal, hangs, record, refusal, reply} = require('./answer.cjs')
 
 const args = process.argv.slice(2)
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
+const base = () => ({session_id: 's', uuid: 'u', duration_ms: 1, duration_api_ms: 1, num_turns: 1})
+const fail = (why) => out({...base(), type: 'result', subtype: 'error_during_execution', is_error: true, errors: [why], total_cost_usd: 0, usage: {}})
+const credential = credentialRefusal('claude', args)
+if (credential) {
+  fail(credential)
+  process.exitCode = 1
+  return
+}
+
+const hang = hangs('claude')
 const after = (flag) => args[args.indexOf(flag) + 1]
 const flags = [
   {name: 'settings are read', ok: args.includes('--setting-sources=')},
@@ -14,7 +23,6 @@ const flags = [
   {name: 'the session is kept', ok: args.includes('--no-session-persistence')},
 ]
 let system = ''
-const base = () => ({session_id: 's', uuid: 'u', duration_ms: 1, duration_api_ms: 1, num_turns: 1})
 
 createInterface({input: process.stdin}).on('line', (line) => {
   const m = JSON.parse(line)
@@ -33,7 +41,7 @@ createInterface({input: process.stdin}).on('line', (line) => {
   }
   const wrong = refusal('claude', args, flags)
   if (wrong) {
-    out({...base(), type: 'result', subtype: 'error_during_execution', is_error: true, errors: [wrong], total_cost_usd: 0, usage: {}})
+    fail(wrong)
     process.exit(1)
   }
   out({type: 'system', subtype: 'init', model: 'fake-sonnet', session_id: 's', uuid: 'u', tools: [], mcp_servers: []})
