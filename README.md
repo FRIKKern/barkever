@@ -64,6 +64,8 @@ pnpm dev        # http://localhost:3000
 pnpm mac        # same app in the Mac shell
 ```
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/park-dark.svg"><img alt="Barkever's Cultural World Park in the Scottish Highlands with a loch and Celtic knotwork." src="docs/img/park-light.svg"></picture></p>
+
 ## Barkpark ecosystem
 
 [barkpark](https://github.com/FRIKKern/barkpark), [agility-editor](https://github.com/FRIKKern/agility-editor), [portable-doc](https://github.com/FRIKKern/portable-doc), [barkpark-studio](https://github.com/FRIKKern/barkpark-studio), [fluid-editor](https://github.com/FRIKKern/fluid-editor), [barkever](https://github.com/FRIKKern/barkever), [barkbot](https://github.com/FRIKKern/barkbot), [barkdown](https://github.com/FRIKKern/barkdown), [minmacs](https://github.com/FRIKKern/minmacs), [barkpark-supervision](https://github.com/FRIKKern/barkpark-supervision)
