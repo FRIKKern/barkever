@@ -10,7 +10,7 @@ import {ANSWERED, answersHeard} from '../lib/online'
 import {markDirty, markSaved, recorded, savePoint} from '../lib/saver'
 import {editBody} from '../replica/local'
 import type {Search} from '../lib/scope'
-import {Blocks} from './Blocks'
+import {NoteDocument} from './NoteDocument'
 
 export type BodyHandle = {focus: () => void; blocks: () => Block[]; show: (blocks: Block[]) => void; selected: () => string[]}
 type Props = {note: Note; s: Search; handle: Ref<BodyHandle>; linker: Linker; toTitle: () => void}
@@ -230,7 +230,7 @@ export function BodyCanvas({note, s, handle, linker, toTitle}: Props) {
           }}
         />
       )}
-      <Blocks blocks={note.blocks} s={s} title={linker.title} />
+      <NoteDocument blocks={note.blocks} s={s} title={linker.title} />
     </div>
   )
 }

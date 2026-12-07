@@ -6,7 +6,7 @@ import {scopeName, type Search} from '../lib/scope'
 import {emptyAsk, foreverAsk, linkedFrom} from '../lib/trash'
 import {when} from '../lib/when'
 import {deleteForever, restoreNote} from '../replica/local'
-import {Blocks} from './Blocks'
+import {NoteDocument} from './NoteDocument'
 import type {BackStep} from './history'
 import {Icon} from './icons'
 import type {World} from './world'
@@ -133,7 +133,7 @@ export function TrashedNote({w, s, note, back}: {w: World; s: Search; note: Note
             <span>Edited {when(note.updatedAt)}</span>
           </div>
           <div className="doc-body">
-            <Blocks blocks={note.blocks} s={{...s, view: undefined}} title={w.links.title} />
+            <NoteDocument blocks={note.blocks} s={{...s, view: undefined}} title={w.links.title} />
           </div>
         </article>
       </div>

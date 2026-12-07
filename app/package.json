@@ -16,6 +16,7 @@
     "chaos": "node --experimental-strip-types --no-warnings src/chaos/cli.ts"
   },
   "dependencies": {
+    "@portable-doc/react": "0.1.0-alpha.1",
     "@tanstack/react-query": "5.104.1",
     "@tanstack/react-router": "1.170.41",
     "@tanstack/react-router-ssr-query": "1.167.3",

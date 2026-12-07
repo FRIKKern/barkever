@@ -14,6 +14,9 @@ importers:
 
   app:
     dependencies:
+      '@portable-doc/react':
+        specifier: 0.1.0-alpha.1
+        version: 0.1.0-alpha.1(react@19.3.0)
       '@tanstack/react-query':
         specifier: 5.104.1
         version: 5.104.1(react@19.3.0)
@@ -516,6 +519,12 @@ packages:
     resolution: {integrity: sha512-oxMK4vllB9RK5NQ2l1pq1IfOf2AvnEuj/vYGDj0H2nMtmtZpKtCwt/l00GEO6xjGfpBNAvjovvYdCm50dRQkpQ==}
     engines: {node: '>=20'}
     hasBin: true
+
+  '@portable-doc/react@0.1.0-alpha.1':
+    resolution: {integrity: sha512-PDDqiV2YiinNPjd/+hrIpPYoKeR5COZS3QAOF1/y4oEXsCmv27AH2RKg3cl1/z2VfdHxuUytqp2gzVOFSZruDQ==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      react: '>=19'
 
   '@rolldown/binding-android-arm-eabi@1.2.15':
     resolution: {integrity: sha512-aLcgK9gIJ3YRvrrtfSBbRa27F5WrpiTaPulnFpsHPxpUHgFlSgnU4854MHwoRGEBhfRJDWCS2WQ7lIjskE9Olw==}
@@ -2958,6 +2967,10 @@ snapshots:
   '@playwright/test@1.63.0':
     dependencies:
       playwright: 1.63.0
+
+  '@portable-doc/react@0.1.0-alpha.1(react@19.3.0)':
+    dependencies:
+      react: 19.3.0
 
   '@rolldown/binding-android-arm-eabi@1.2.15':
     optional: true
