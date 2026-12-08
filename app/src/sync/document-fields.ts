@@ -23,10 +23,20 @@ function inline(value: unknown): boolean {
     && (value.children === undefined || inlines(value.children))
 }
 
+function decodeListItem(value: string): unknown[] | undefined {
+  try {
+    const parsed: unknown = JSON.parse(value)
+    return Array.isArray(parsed) && isRecord(parsed[0]) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
 function listItem(value: unknown): boolean {
-  if (Array.isArray(value)) return recordsIn(value, inline)
-  return !isRecord(value) || (optionalStrings(value.text) && recordsIn(value.content, inline)
-    && recordsIn(value.children, (child) => optional(child.id, nonemptyString) && blockFields(child, true)))
+  const item = isString(value) ? decodeListItem(value) : value
+  if (Array.isArray(item)) return recordsIn(item, inline)
+  return !isRecord(item) || (optionalStrings(item.text) && recordsIn(item.content, inline)
+    && recordsIn(item.children, (child) => optional(child.id, nonemptyString) && blockFields(child, true)))
 }
 
 function block(value: unknown): boolean {

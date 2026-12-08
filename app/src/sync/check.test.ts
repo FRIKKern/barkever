@@ -92,6 +92,9 @@ test('a malformed note rejects the entire refetch batch and keeps an uncertain d
     listInlineChildren: {body: {blocks: [{
       id: 'list1', type: 'list', task: true, items: [{content: [{type: 'strong', children: 'old'}]}],
     }]}},
+    encodedListInlineChildren: {body: {blocks: [{
+      id: 'list1', type: 'list', task: true, items: ['[{"type":"strong","children":"old"}]'],
+    }]}},
     nestedInlineChildren: {body: {blocks: [{
       id: 'list1', type: 'list', items: [[{type: 'strong', children: [{type: 'link', children: {legacy: 'keep'}}]}]],
     }]}},
@@ -210,6 +213,9 @@ test('refetch preserves the legacy list shapes the editor reads or skips', async
       {text: 'Fallback', content: 'old', checked: 'yes', children},
       {content: [{type: 'strong', children: [{type: 'text', value: 'Bold'}]}, null, {type: 'text', value: 'Kept'}]},
       [null, {type: 'text', value: 'Inline item'}], 'Plain item', null, 5, true,
+      '[{"type":"strong","children":[{"type":"text","value":"Bold"}]}]',
+      '[]', '[["draft"],{"type":"strong","children":"old"}]', '{"line":"Harbor"}',
+      {text: '[{"type":"strong","children":"old"}]', checked: true},
     ],
   }
   const lists = ['old', {legacy: 'keep'}, 5, true, null, undefined].map((items, i): ServerDoc[string] => ({

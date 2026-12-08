@@ -132,7 +132,11 @@ for (const stale of [false, true]) {
     const d = newDevice('dev-me')
     use(d)
     const item = {text: 'Check the tide', checked: false, children: {legacy: 'keep'}}
-    const checklist = {id: 'l1', type: 'list', task: true, items: [item]}
+    const otherItems = [
+      'Plain item', '[Draft checklist', '[null,{"type":"strong","children":"old"}]',
+      ' [{"type":"strong","children":[{"type":"text","value":"Bold"}]},null]',
+    ]
+    const checklist = {id: 'l1', type: 'list', task: true, items: [item, ...otherItems]}
     const healthy = {...written('n1', 'r1'), title: 'Old', tags: [], links: [], body: {blocks: []}}
     const legacy = {...written('n2', 'r1'), title: 'Checklist', tags: [], links: [], body: {blocks: [checklist]}}
     for (const doc of [healthy, legacy]) {
@@ -142,7 +146,7 @@ for (const stale of [false, true]) {
     const {box} = board([toNote(legacy as unknown as NoteDoc)], shelve([]), () => undefined).columns[0].cards[0].tasks[0]
     await editTitle(healthy._id, healthy.title, 'Queued')
     await tick(legacy._id, box)
-    const tickedBody = {blocks: [{...checklist, items: [{...item, checked: true}]}]}
+    const tickedBody = {blocks: [{...checklist, items: [{...item, checked: true}, ...otherItems]}]}
 
     const remote = stale ? [{...healthy, _rev: 'r2', tags: ['harbor']}, {...legacy, _rev: 'r2', title: 'Remote title'}] : [healthy, legacy]
     const rev = stale ? 'r3' : 'r2'
@@ -204,6 +208,9 @@ test('an invalid write reply acknowledges none of the batch', async (t) => {
     ['unreadable checklist line', [written('n1'), {...written('n2'), body: {blocks: [{id: 'l1', type: 'list', task: true, items: [{text: 42}]}]}}]],
     ['malformed checklist inline children', [written('n1'), {...written('n2'), body: {blocks: [{
       id: 'l1', type: 'list', task: true, items: [{content: [{type: 'strong', children: 'old'}]}],
+    }]}}]],
+    ['malformed encoded checklist inline children', [written('n1'), {...written('n2'), body: {blocks: [{
+      id: 'l1', type: 'list', task: true, items: ['[{"type":"strong","children":"old"}]'],
     }]}}]],
   ]
   for (const [name, docs] of replies) {
