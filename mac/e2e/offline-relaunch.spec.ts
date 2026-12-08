@@ -82,11 +82,11 @@ async function quitApp(child: ChildProcess, inspector: string) {
   const signal = AbortSignal.timeout(6_000)
   const socket = new WebSocket(inspector)
   try {
-    const closed = once(socket, 'close', {signal})
-    await Promise.race([once(socket, 'open', {signal}), closed])
-    if (socket.readyState === WebSocket.OPEN) {
+    const disconnected = [once(socket, 'close', {signal}), once(socket, 'error', {signal})]
+    const [connection] = await Promise.race([once(socket, 'open', {signal}), ...disconnected])
+    if (connection.type === 'open' && socket.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify({id: 1, method: 'Runtime.evaluate', params: {expression: "require('electron').app.quit()", includeCommandLineAPI: true}}))
-      await Promise.race([once(socket, 'message', {signal}), closed])
+      await Promise.race([once(socket, 'message', {signal}), ...disconnected])
     }
   } finally {
     socket.close()
