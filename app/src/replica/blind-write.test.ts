@@ -6,9 +6,9 @@ import {answer} from '../chaos/fake-remote.ts'
 import {barkpark} from '../chaos/server.ts'
 import {para} from '../chaos/edits.ts'
 import type {NoteDoc} from './note.ts'
-import {sign} from './sign.ts'
+import {sign, UNSIGNED} from './sign.ts'
 
-const {editTitle, editBody, moveNote, retag} = await import('./local.ts')
+const {dismissVersion, editTitle, editBody, moveNote, retag} = await import('./local.ts')
 const {push} = await import('../sync/push.ts')
 const {refetch} = await import('../sync/check.ts')
 const {casOn, settle} = await import('./settle.ts')
@@ -79,6 +79,40 @@ test('refetch preserves an acked title during a pending edit to another field', 
   assert.deepEqual([local().title, local().tags, local().conflicts?.map((c) => c.title)], ['Remote title', ['queued'], ['My title']])
   await push()
   assert.deepEqual([server.doc.title, server.doc.tags, server.doc.conflicts?.map((c) => c.title)], ['Remote title', ['queued'], ['My title']])
+})
+
+test('saving a kept copy leaves an unsigned title attributed to the remote writer', async () => {
+  const {server, local, sync} = desk()
+  await sync()
+  await editTitle(ID, 'Base', 'My title')
+  await push()
+
+  server.raw((n) => ({...n, title: 'First remote title'}))
+  await sync()
+  await push()
+  await editTitle(ID, 'My title', 'My title continues')
+
+  server.raw((n) => ({...n, title: 'Second remote title'}))
+  await refetch(new Map([[ID, 'note']]))
+  assert.equal(local().title, 'My title continues')
+  assert.deepEqual(local().conflicts?.map(({title, by}) => [title, by]), [
+    ['First remote title', UNSIGNED],
+    ['Second remote title', UNSIGNED],
+  ])
+})
+
+test('dismissing a copy keeps the main title protected against the next blind write', async () => {
+  const {server, local, sync} = desk(sign({
+    ...start,
+    title: 'My title',
+    conflicts: [{_key: 'old', by: UNSIGNED, at: '2026-10-29T12:00:00.000Z', title: 'Old remote title', clash: ['title']}],
+  }, ME))
+  await sync()
+  await dismissVersion(ID, 'old')
+  await push()
+  server.raw((n) => ({...n, title: 'New remote title'}))
+  await sync()
+  assert.deepEqual(local().conflicts?.map(({title, by}) => [title, by]), [['My title', ME]])
 })
 
 test('a valid signed successor or unsigned non-overlap needs no copy', async () => {

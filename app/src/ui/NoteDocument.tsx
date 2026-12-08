@@ -1,4 +1,4 @@
-import {PortableDoc} from '@portable-doc/react'
+import {PortableDoc, type PortableDocProps} from '@portable-doc/react'
 import {useRouter} from '@tanstack/react-router'
 import type {MouseEvent} from 'react'
 import {linkWords, type Block, type Inline, type Title} from '../lib/model'
@@ -8,7 +8,9 @@ import {noteDocumentProps} from './note-document'
 const entities: Record<string, string> = {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (character) => entities[character])
 
-export function NoteDocument({blocks, s, title}: {blocks: Block[]; s: Search; title: Title}) {
+type Props = {blocks: Block[]; s: Search; title: Title; blockAttributes?: PortableDocProps['blockAttributes']}
+
+export function NoteDocument({blocks, s, title, blockAttributes}: Props) {
   const router = useRouter()
   const toNote = (n: string) => ({to: '/' as const, search: {...s, n}})
 
@@ -30,5 +32,5 @@ export function NoteDocument({blocks, s, title}: {blocks: Block[]; s: Search; ti
     void router.navigate(toNote(id))
   }
 
-  return <div onClick={follow}><PortableDoc {...noteDocumentProps(blocks)} wikilink={wikilink} /></div>
+  return <div onClick={follow}><PortableDoc {...noteDocumentProps(blocks, blockAttributes)} wikilink={wikilink} /></div>
 }
