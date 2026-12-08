@@ -1,7 +1,7 @@
 import {db, deviceId, stored, type Entry} from '../replica/db'
 import {ack, fail} from '../replica/settle'
 import {same, sameContent} from '../replica/merge'
-import {sign} from '../replica/sign'
+import {sign, writerOf} from '../replica/sign'
 import {content, fromServer, NOTE_FIELDS, type NoteDoc} from '../replica/note'
 import {pushMutations} from './remote'
 import {refetch} from './check'
@@ -15,12 +15,20 @@ type Planned = {e: Entry; m: object | null}
 
 export const remember = (sent: NoteDoc[], note: NoteDoc) => (sent.some((x) => sameContent(x, note)) ? sent : [...sent, note].slice(-SENT))
 
+const changedFields = (e: Entry, base: NoteDoc, note: NoteDoc) => NOTE_FIELDS.filter((f) => [base, ...(e.sent ?? [])].some((x) => !same(note[f], x[f])))
+
+function forPush(e: Entry, note: NoteDoc): NoteDoc {
+  const base = e.base
+  if (base && !writerOf(base) && changedFields(e, base, note).every((f) => f === 'conflicts')) return {...note, by: base.by}
+  return sign(note, deviceId())
+}
+
 export function mutationFor(e: Entry, note: NoteDoc | undefined): object | null {
   if (e.delete) return e.base ? {delete: {id: e.id, type: 'note', force: true, ifRevisionID: e.base._rev}} : null
   if (!note) return null
   if (!e.base) return {create: {...content(note), _id: e.id, _type: 'note'}}
   const base = e.base
-  const changed = NOTE_FIELDS.filter((f) => [base, ...(e.sent ?? [])].some((x) => !same(note[f], x[f])))
+  const changed = changedFields(e, base, note)
   const unset = changed.filter((f) => note[f] === undefined)
   const set = Object.fromEntries(changed.filter((f) => note[f] !== undefined).map((f) => [f, note[f]]))
   return changed.length ? {patch: {id: e.id, type: 'note', set: {...set, by: note.by}, ...(unset.length && {unset}), ifRevisionID: base._rev}} : null
@@ -33,7 +41,7 @@ async function prepare(ids: string[]): Promise<Planned[]> {
   for (const id of ids) {
     const [e, local] = await Promise.all([outbox.get(id), notes.get(id)])
     if (!e) continue
-    const note = local && sign(stored(local), deviceId())
+    const note = local && forPush(e, stored(local))
     const m = mutationFor(e, note)
     const sent = m && note && !e.delete ? {...e, sent: remember(e.sent ?? [], note)} : e
     if (sent !== e) void outbox.put(sent)

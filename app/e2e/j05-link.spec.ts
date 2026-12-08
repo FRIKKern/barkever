@@ -1,5 +1,6 @@
 import {expect, test, type Page} from '@playwright/test'
 import {barkpark, DATASET, deleteNotes} from './fixtures-cleanup'
+import {trashRow} from './devices'
 
 test.describe.configure({mode: 'serial', timeout: 120_000})
 
@@ -157,17 +158,21 @@ test('J05 delete: a link to a deleted note reads as dead, its card says so and h
   await page.goto(`/?n=${target}`)
   await expect(page.getByTestId('title')).toHaveValue(TARGET, {timeout: 30_000})
   await synced(page)
+  await page.getByTestId('delete-note').click()
+  await expect.poll(() => opened(page)).toBeNull()
+  await page.getByTestId('side-trash').click()
+  const trashed = trashRow(page, target)
   const asked: string[] = []
   page.once('dialog', (d) => {
     asked.push(d.message())
     void d.dismiss()
   })
-  await page.getByTestId('delete-note').click()
-  await expect.poll(() => asked).toEqual(['2 notes link here; their links will show as gone. Delete this note?'])
-  expect(opened(page)).toBe(target)
+  await trashed.getByTestId('trash-forever').click()
+  await expect.poll(() => asked).toEqual([`Delete “${TARGET}” forever? 2 notes link here; their links will show as gone. This can’t be undone.`])
+  await expect(trashed).toBeVisible()
   page.once('dialog', (d) => void d.accept())
-  await page.getByTestId('delete-note').click()
-  await expect.poll(() => opened(page)).toBeNull()
+  await trashed.getByTestId('trash-forever').click()
+  await expect(trashed).toHaveCount(0)
 
   await page.goto(`/?n=${source}`)
   await expect(link(page)).toHaveAttribute('data-missing')
@@ -186,7 +191,7 @@ test('J05 delete: a link to a deleted note reads as dead, its card says so and h
   expect(errors).toEqual([])
 })
 
-test('J05 delete: a note nothing links to goes in one click, with no question', async ({page}) => {
+test('J05 delete: a note nothing links to moves to Trash in one click, with no question', async ({page}) => {
   const lone = `note-lone-${Date.now()}`
   created.push(lone)
   const doc = {_id: lone, _type: 'note', title: 'Nothing links here', notebook: {_ref: 'fx-nb-inbox'}, tags: [], links: [], body: {blocks: [{id: 'p', type: 'paragraph', content: [{type: 'text', value: 'Alone.'}]}]}}
@@ -202,5 +207,7 @@ test('J05 delete: a note nothing links to goes in one click, with no question', 
   await synced(page)
   await page.getByTestId('delete-note').click()
   await expect.poll(() => opened(page)).toBeNull()
+  await page.getByTestId('side-trash').click()
+  await expect(trashRow(page, lone)).toBeVisible()
   expect(asked).toEqual([])
 })
