@@ -85,8 +85,11 @@ test('a malformed note rejects the entire refetch batch and keeps an uncertain d
     body: {body: []},
     blocks: {body: {blocks: 'harbor'}},
     block: {body: {blocks: [null]}},
+    blockId: {body: {blocks: [{type: 'list', items: []}]}},
     inline: {body: {blocks: [{id: 'p1', type: 'paragraph', content: [{type: 'text', value: 42}]}]}},
-    listItem: {body: {blocks: [{id: 'list1', type: 'bulletList', items: [{children: [null]}]}]}},
+    listItem: {body: {blocks: [{id: 'list1', type: 'bulletList', items: [{text: 42}]}]}},
+    listInline: {body: {blocks: [{id: 'list1', type: 'list', items: [{content: [{type: 'text', value: 42}]}]}]}},
+    nestedList: {body: {blocks: [{id: 'list1', type: 'list', items: [{children: [{type: 'list', items: [{text: 42}]}]}]}]}},
     listTask: {body: {blocks: [{id: 'list1', type: 'list', task: 'true', items: []}]}},
     updatedAt: {_updatedAt: 42},
     trashed: {trashed: 42},
@@ -182,6 +185,35 @@ test('refetch applies a note with a blank title and a rich text body', async () 
   await refetch([['n1', 'note']])
   assert.deepEqual(d.stores.notes.get('n1'), {...doc, _gen: 1})
   assert.deepEqual(d.stores.rows.get('n1'), {id: 'n1', rev: 'r2'})
+})
+
+test('refetch preserves the legacy list shapes the editor reads or skips', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  const spellings = ['list', 'bulletList', 'bullet_list', 'bulleted-list', 'bulleted_list', 'ordered-list', 'numbered_list']
+  const children: ServerDoc[string] = [
+    null, 'old', [], 5,
+    ...spellings.map((type) => ({type, items: ['Nested']})),
+    {id: 'paragraph', type: 'paragraph', text: 'Fallback', content: 'old'},
+    {id: 'unknown', type: 5, items: ['Kept']},
+  ]
+  const checklist: ServerDoc[string] = {
+    id: 'checklist', type: 'list', task: true,
+    items: [
+      ...[null, {legacy: 'keep'}, 'old', 5].map((children) => ({text: 'Kept', children})),
+      {text: 'Fallback', content: 'old', checked: 'yes', children},
+      {content: [{type: 'strong', children: 'old'}, null, {type: 'text', value: 'Kept'}]},
+      [null, {type: 'text', value: 'Inline item'}], 'Plain item', null, 5, true,
+    ],
+  }
+  const lists = ['old', {legacy: 'keep'}, 5, true, null, undefined].map((items, i): ServerDoc[string] => ({
+    id: `list-${i}`, type: 'list', ordered: 'true', start: '5', ...(items === undefined ? {} : {items}),
+  }))
+  const doc: ServerDoc = {...row('note', 'n1'), _updatedAt: '2026-12-08T00:00:00Z', body: {blocks: [checklist, ...lists]}}
+  answer({...idle, docs: async () => [doc]})
+
+  await refetch([['n1', 'note']])
+  assert.deepEqual(d.stores.notes.get('n1'), {...doc, _gen: 1})
 })
 
 test('a check refetches a missing synced note and leaves a never-sent create queued', async () => {

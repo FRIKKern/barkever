@@ -8,6 +8,8 @@ const isBoolean = (value: unknown) => typeof value === 'boolean'
 const optional = (value: unknown, valid: (value: unknown) => boolean) => value == null || valid(value)
 const optionalStrings = (...values: unknown[]) => values.every((value) => optional(value, isString))
 const arrayOf = (value: unknown, valid: (value: unknown) => boolean) => Array.isArray(value) && value.every(valid)
+const whenArray = (value: unknown, valid: (value: unknown) => boolean) => !Array.isArray(value) || value.every(valid)
+const recordsIn = (value: unknown, valid: (value: Record<string, unknown>) => boolean) => whenArray(value, (entry) => !isRecord(entry) || valid(entry))
 const strings = (value: unknown) => arrayOf(value, isString)
 const ref = (value: unknown) => isRecord(value) && nonemptyString(value._ref) && optionalStrings(value._type, value._key)
 
@@ -15,24 +17,34 @@ const inlines = (value: unknown) => arrayOf(value, inline)
 const blocks = (value: unknown) => arrayOf(value, block)
 const body = (value: unknown) => isRecord(value) && blocks(value.blocks)
 
+const inlineFields = (value: Record<string, unknown>) => nonemptyString(value.type)
+  && optionalStrings(value.value, value.text, value.docId, value.target, value.alias)
+
 function inline(value: unknown): boolean {
-  return isRecord(value) && nonemptyString(value.type)
-    && optionalStrings(value.value, value.text, value.docId, value.target, value.alias)
-    && optional(value.children, inlines)
+  return isRecord(value) && inlineFields(value) && optional(value.children, inlines)
+}
+
+function listInline(value: Record<string, unknown>): boolean {
+  return inlineFields(value) && recordsIn(value.children, listInline)
 }
 
 function listItem(value: unknown): boolean {
-  return isString(value) || inlines(value) || (isRecord(value) && optionalStrings(value.text)
-    && optional(value.content, inlines) && optional(value.checked, isBoolean) && optional(value.children, blocks))
+  if (Array.isArray(value)) return recordsIn(value, listInline)
+  return !isRecord(value) || (optionalStrings(value.text) && recordsIn(value.content, listInline)
+    && recordsIn(value.children, (child) => optional(child.id, nonemptyString) && blockFields(child, true)))
 }
 
 function block(value: unknown): boolean {
-  return isRecord(value) && nonemptyString(value.id) && nonemptyString(value.type)
-    && optionalStrings(value.text, value.caption, value.lang, value.src, value.alt)
-    && optional(value.level, Number.isFinite) && optional(value.content, inlines)
+  return isRecord(value) && nonemptyString(value.id) && nonemptyString(value.type) && blockFields(value)
+}
+
+function blockFields(value: Record<string, unknown>, nested = false): boolean {
+  const list = isString(value.type) && isListType(value.type)
+  return optionalStrings(value.text, value.caption, value.lang, value.src, value.alt)
+    && optional(value.level, Number.isFinite)
+    && (nested || list ? recordsIn(value.content, listInline) : optional(value.content, inlines))
     && optional(value.width, dimension) && optional(value.height, dimension)
-    && (!isListType(value.type) || (optional(value.items, (items) => arrayOf(items, listItem))
-      && optional(value.task, isBoolean) && optional(value.ordered, isBoolean) && optional(value.start, Number.isFinite)))
+    && (!list || (optional(value.task, isBoolean) && whenArray(value.items, listItem)))
 }
 
 const dimension = (value: unknown) => isString(value) || Number.isFinite(value)

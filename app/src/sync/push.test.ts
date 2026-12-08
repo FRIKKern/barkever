@@ -2,7 +2,10 @@ import '../chaos/hooks.ts'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {baseFor, reconcile} from '../replica/merge.ts'
+import {board} from '../lib/board.ts'
 import {blockText, type Block} from '../lib/model.ts'
+import {toNote} from '../lib/note-docs.ts'
+import {shelve} from '../lib/notebooks.ts'
 import type {NoteDoc} from '../replica/note.ts'
 import type {Pushed, ServerDoc} from '../server/sync.ts'
 import type {Entry} from '../replica/db.ts'
@@ -10,7 +13,7 @@ import {newDevice, use} from '../chaos/fake-db.ts'
 import {answer} from '../chaos/fake-remote.ts'
 
 const {mutationFor, push, remember} = await import('./push.ts')
-const {deleteNote} = await import('../replica/local.ts')
+const {deleteNote, editTitle, tick} = await import('../replica/local.ts')
 
 const AT = '2026-10-29T12:00:00.000Z'
 const p = (id: string, text: string): Block => ({id, type: 'paragraph', content: [{type: 'text', value: text}]})
@@ -124,6 +127,54 @@ function pending(ids: string[]) {
 const written = (_id: string, _rev = 'r2'): ServerDoc => ({_id, _rev, _type: 'note', title: 'Queued'})
 const quiet = {docs: async () => [], manifest: async () => ({note: [], notebook: []})}
 
+for (const stale of [false, true]) {
+  test(stale ? 'a stale batch refetches and retries a legacy checklist tick and a healthy write' : 'a write reply acknowledges a legacy checklist tick and a healthy write together', async () => {
+    const d = newDevice('dev-me')
+    use(d)
+    const item = {text: 'Check the tide', checked: false, children: {legacy: 'keep'}}
+    const checklist = {id: 'l1', type: 'list', task: true, items: [item]}
+    const healthy = {...written('n1', 'r1'), title: 'Old', tags: [], links: [], body: {blocks: []}}
+    const legacy = {...written('n2', 'r1'), title: 'Checklist', tags: [], links: [], body: {blocks: [checklist]}}
+    for (const doc of [healthy, legacy]) {
+      d.stores.notes.set(doc._id, doc)
+      d.stores.rows.set(doc._id, {id: doc._id, rev: doc._rev})
+    }
+    const {box} = board([toNote(legacy as unknown as NoteDoc)], shelve([]), () => undefined).columns[0].cards[0].tasks[0]
+    await editTitle(healthy._id, healthy.title, 'Queued')
+    await tick(legacy._id, box)
+    const tickedBody = {blocks: [{...checklist, items: [{...item, checked: true}]}]}
+
+    const remote = stale ? [{...healthy, _rev: 'r2', tags: ['harbor']}, {...legacy, _rev: 'r2', title: 'Remote title'}] : [healthy, legacy]
+    const rev = stale ? 'r3' : 'r2'
+    const batches: string[][] = []
+    let reads = 0
+    answer({...quiet, docs: async (type, ids) => {
+      assert.deepEqual([type, ids], ['note', ['n1', 'n2']])
+      reads++
+      return remote
+    }, mutate: async (ms) => {
+      const patches = ms.map((m) => (m as {patch: {id: string; ifRevisionID: string; set: Record<string, ServerDoc[string]>}}).patch)
+      assert.deepEqual(patches.map((patch) => patch.id), ['n1', 'n2'])
+      assert.equal(patches[0].set.title, 'Queued')
+      assert.deepEqual(patches[1].set.body, tickedBody)
+      batches.push(patches.map((patch) => patch.ifRevisionID))
+      if (stale && batches.length === 1) return {status: 409, docs: []}
+      return {status: 200, docs: remote.map((doc, i) => ({...doc, ...patches[i].set, _rev: rev}))}
+    }})
+
+    assert.equal(await push(), undefined)
+    assert.equal(reads, stale ? 1 : 0)
+    assert.deepEqual(batches, stale ? [['r1', 'r1'], ['r2', 'r2']] : [['r1', 'r1']])
+    assert.equal(d.stores.outbox.size, 0)
+    assert.deepEqual(d.stores.rows.get('n1'), {id: 'n1', rev})
+    assert.deepEqual(d.stores.rows.get('n2'), {id: 'n2', rev})
+    assert.deepEqual(toNote(d.stores.notes.get('n1') as NoteDoc).tags, remote[0].tags)
+    assert.equal(toNote(d.stores.notes.get('n1') as NoteDoc).title, 'Queued')
+    assert.equal(toNote(d.stores.notes.get('n2') as NoteDoc).title, remote[1].title)
+    assert.deepEqual((d.stores.notes.get('n2') as NoteDoc).body, tickedBody)
+  })
+}
+
 test('an empty string refetch reply keeps the delete queued after an uncertain create', async () => {
   const d = newDevice('dev-me')
   use(d)
@@ -150,6 +201,7 @@ test('an invalid write reply acknowledges none of the batch', async (t) => {
     ['wrong type', [written('n1'), {...written('n2'), _type: 'notebook'}]],
     ['numeric title', [written('n1'), {...written('n2'), title: 42}]],
     ['invalid blocks', [written('n1'), {...written('n2'), body: {blocks: [null]}}]],
+    ['unreadable checklist line', [written('n1'), {...written('n2'), body: {blocks: [{id: 'l1', type: 'list', task: true, items: [{text: 42}]}]}}]],
   ]
   for (const [name, docs] of replies) {
     await t.test(name, async () => {
