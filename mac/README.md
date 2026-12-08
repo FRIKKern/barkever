@@ -15,6 +15,7 @@ The data folder is Electron's `userData` (`~/Library/Application Support/<app na
 | `ai-budget.json` | Today's date and the tokens spent on it; the daily limit is `DAILY_TOKENS` in `mac/src/ai/budget.ts` |
 
 AI finds `claude` and `codex` on the login shell's `PATH`, plus `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` (`mac/src/shell-path.ts`).
+Sign in with `claude` or `codex login` before using Ask. Barkever uses Codex's file-based ChatGPT login in `~/.codex/auth.json` (or `$CODEX_HOME/auth.json`).
 
 ## Package, sign, notarize
 
@@ -41,10 +42,11 @@ node mac/scripts/build.mjs
 
 node mac/scripts/rehearse.mjs ─► mount DMG ─► copy to a temp Applications ─► codesign --verify --deep --strict
                                  ─► runtime flag ─► [Developer ID: spctl --assess, stapler validate]
-                                 ─► launch ─► Sign in, client ran (service worker ready), no request at 0 or >= 400 ─► quit ─► detach, delete temp
+                                 ─► empty HOME + Finder PATH ─► Sign in, service worker, mock-keychain vault
+                                 ─► install synthetic logins ─► Ask via Claude and Codex ─► quit ─► detach, delete temp
 ```
 
-The build's first line names the path it took. Prepush never runs the rehearsal, so run it by hand after a build. It uses its own empty profile and a mock keychain, and saves `mac/dist/rehearsal.png`.
+Run the rehearsal after a build. It uses a temporary profile, starts with no shell dotfiles, and saves `mac/dist/rehearsal.png`.
 
 ### Owner steps: switch on real signing
 

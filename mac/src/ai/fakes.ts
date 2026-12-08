@@ -27,7 +27,7 @@ const DOORS = [
 ]
 
 type FakeCall = {cli: string; pid: number; cwd: string; env: string[]; home: string; codexHome?: string; links?: string[]; args: string[]; system: string; prompt: string}
-type Behavior = 'answer' | 'fail' | 'hang' | 'quiet' | 'limit' | 'no-turn' | {reply: unknown} | {sign: string}
+type Behavior = 'answer' | 'fail' | 'hang' | 'quiet' | 'limit' | 'no-turn' | 'login' | {reply: unknown} | {sign: string}
 
 const UNIT = !!process.env.NODE_TEST_CONTEXT
 
@@ -72,8 +72,8 @@ export const PARENT_WATCH = join(FAKES, 'parent-watch.cjs')
 
 if (UNIT) createRequire(import.meta.url)(PARENT_WATCH)
 
-export function fakeBin(behavior: Partial<Record<'claude' | 'codex', Behavior>> = {}) {
-  const dir = testDir('barkever-fake-bin-', reap)
+export function fakeBin(behavior: Partial<Record<'claude' | 'codex', Behavior>> = {}, {dir = testDir('barkever-fake-bin-', reap), home = ownerHome()} = {}) {
+  mkdirSync(dir, {recursive: true})
   for (const f of readdirSync(FAKES)) copyFileSync(join(FAKES, f), join(dir, f))
   for (const f of ['claude', 'codex']) chmodSync(join(dir, f), 0o755)
   const behave = (b: typeof behavior) => writeFileSync(join(dir, 'behavior.json'), JSON.stringify(b))
@@ -82,5 +82,5 @@ export function fakeBin(behavior: Partial<Record<'claude' | 'codex', Behavior>> 
   const calls = (): FakeCall[] => read('calls.jsonl').map((l) => JSON.parse(l))
   const termed = () => Object.fromEntries(read('sigterm').map((l) => l.split(' ').map(Number)))
   const trapped = (): Record<string, number> => Object.fromEntries(read('trapped').map((l) => l.split(' ')).map(([cli, pid]) => [cli, Number(pid)]))
-  return {dir, home: ownerHome(), behave, calls, termed, trapped}
+  return {dir, home, behave, calls, termed, trapped}
 }

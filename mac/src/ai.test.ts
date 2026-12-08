@@ -1,6 +1,7 @@
 import {strict as assert} from 'node:assert'
 import {spawnSync} from 'node:child_process'
 import {existsSync, mkdirSync, writeFileSync} from 'node:fs'
+import {homedir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
 import {MAX_REQUEST, NO_IDENTITY, ask, checked, type AskNote} from './ai/ask.ts'
@@ -265,12 +266,18 @@ test('installed lists claude then codex, whichever are on the path', () => {
   assert.deepEqual(installed(only).map((p) => p.name), ['codex'])
 })
 
+test('a GUI launch without HOME still gives both CLIs the same account home used for discovery', () => {
+  for (const env of [{}, {HOME: ''}]) assert.deepEqual(childEnv(env, '/usr/bin'), {PATH: '/usr/bin', HOME: homedir()})
+})
+
 test('test launches use only the selected fake directory, even if it has no provider', () => {
   const ambient = fakeBin().dir
   const only = testDir('barkever-path-')
   writeFileSync(join(only, 'codex'), '', {mode: 0o755})
-  assert.deepEqual(installed(ambient, {BARKEVER_E2E: '1', BARKEVER_TEST_AI_BIN: only}).map((p) => p.name), ['codex'])
-  assert.deepEqual(installed(ambient, {BARKEVER_E2E: '1', BARKEVER_TEST_AI_BIN: join(only, 'missing')}), [])
+  const fakeOnly = {BARKEVER_E2E: '1', BARKEVER_TEST_AI_BIN: only}
+  assert.deepEqual(installed(`${ambient}:${only}`, fakeOnly).map((p) => p.name), ['codex'])
+  assert.deepEqual(installed(ambient, fakeOnly), [])
+  assert.deepEqual(installed(`${ambient}:${only}`, {...fakeOnly, BARKEVER_TEST_AI_BIN: join(only, 'missing')}), [])
   assert.deepEqual(installed(ambient, {BARKEVER_E2E: '1'}), [])
   assert.deepEqual(installed(ambient, {BARKEVER_TEST_AI_BIN: ''}), [])
 })

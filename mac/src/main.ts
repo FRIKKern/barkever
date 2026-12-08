@@ -1,4 +1,5 @@
 import {app, BrowserWindow, dialog, ipcMain, safeStorage, shell, utilityProcess, type UtilityProcess} from 'electron'
+import {homedir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {budget, DAILY_TOKENS} from './ai/budget.ts'
@@ -44,7 +45,7 @@ function open(origin: string) {
 async function start() {
   await app.whenReady()
   const data = app.getPath('userData')
-  const home = app.getPath('home')
+  const home = homedir()
   const vault = openVault(join(data, 'vault.bin'), safeStorage)
   const port = await installPort(join(data, 'port'))
   const origin = `http://${HOST}:${port}`
