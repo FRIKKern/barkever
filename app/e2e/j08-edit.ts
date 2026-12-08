@@ -1,8 +1,12 @@
 import {expect, type Page} from '@playwright/test'
 import {readFileSync} from 'node:fs'
+import type {Block, Conflict} from '../src/lib/model.ts'
 import {barkpark, DATASET} from './fixtures-cleanup.ts'
 
-export type Stored = {_id: string; _rev: string; title: string; tags: string[]; links: {_ref: string}[]; body: {blocks: {id: string; content?: {type: string; value?: string}[]}[]}}
+export type Stored = {
+  _id: string; _rev: string; title: string; notebook?: {_ref: string}; tags: string[]; links: {_ref: string}[]
+  body: {blocks: Block[]}; conflicts?: Conflict[]; trashed?: string
+}
 
 export const block = (id: string, n: 'p0' | 'p1') => `${id}-${n}`
 
@@ -22,7 +26,7 @@ export async function stored(id: string): Promise<Stored> {
   return docs.find((d) => d._id.startsWith('drafts.')) ?? docs[0]
 }
 
-export const content = (d: Stored) => JSON.stringify({title: d.title, tags: d.tags, links: d.links, body: d.body})
+export const content = ({title, notebook, tags, links, body, conflicts, trashed}: Stored) => JSON.stringify({title, notebook, tags, links, body, conflicts, trashed})
 
 export function withText(d: Stored, blockId: string, value: string): string {
   const next = structuredClone(d)

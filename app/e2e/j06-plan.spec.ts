@@ -1,11 +1,12 @@
 import {expect, test, type Locator, type Page} from '@playwright/test'
 import {lineKey, lineOf, type Spot} from '../src/lib/board'
+import type {Block, Item} from '../src/lib/model'
 import {barkpark, DATASET, deleteNotes} from './fixtures-cleanup'
 import {serverNote} from './devices'
 import {focusSettled, lineAtCaret} from './caret'
 import {printWatchOnFail, watchEditor} from './editor-watch'
 
-test.describe.configure({mode: 'serial', timeout: 120_000})
+test.describe.configure({timeout: 120_000})
 
 const KICKOFF = 'fx-note-00'
 const KICKOFF_LINE = lineKey('fx-note-00-t', 3, {text: 'Share the timeline'}, 0)
@@ -17,7 +18,6 @@ const REMOTE = 'Parcel to Bergen'
 const NESTED = 'Buy packing tape'
 const FILLER = 40
 const created: string[] = []
-let made = {id: '', line: ''}
 test.afterAll(() => deleteNotes(created))
 test.afterEach(({}, info) => printWatchOnFail(info))
 
@@ -29,6 +29,16 @@ const rowOf = (page: Page, text: string) => task(page, text).locator('..')
 const box = (page: Page, text: string) => page.getByRole('checkbox', {name: text, exact: true})
 const synced = (page: Page) => expect(page.getByTestId('sync-status')).toHaveText('Synced', {timeout: 30_000})
 const editable = (page: Page) => page.getByTestId('canvas').locator('[contenteditable="true"]')
+const text = (value: string) => ({type: 'text', value})
+const item = (value: string) => ({content: [text(value)], checked: false})
+const filler = (id: string): Block[] => Array.from({length: FILLER}, (_, i) => ({id: `${id}-p${i + 1}`, type: 'paragraph', content: [text(`Filler line ${i + 1}`)]}))
+const checklist = (id: string, items: Item[]): Block => ({id, type: 'list', task: true, items})
+const write = async (mutations: unknown[]) => expect((await barkpark(`/v1/data/mutate/${DATASET}`, {method: 'POST', body: JSON.stringify({mutations})})).ok).toBe(true)
+
+async function seedNote(id: string, title: string, body: {blocks: Block[]}) {
+  created.push(id)
+  await write([{createOrReplace: {_id: id, _type: 'note', title, notebook: {_type: 'reference', _ref: 'fx-nb-inbox'}, tags: [], links: [], body}}, {publish: {id, type: 'note'}}])
+}
 
 const tally = async (page: Page) => {
   const [, open, done, lists] = (await head(page).innerText()).match(/(\d+) open · (\d+) done · from (\d+) checklist/)!
@@ -66,7 +76,7 @@ async function checklistOnServer(id: string) {
   return (doc?.body?.blocks ?? []).filter((b) => b.type === 'list' && b.task).flatMap((b) => (b.items ?? []).map((it) => `${it.checked ? 'x' : 'o'} ${(it.content ?? []).map((c) => c.value).join('')}`))
 }
 
-test('J06 plan: checklist lines are cards on the Tasks board; a card opens its note at that line; ticks and deletes reach the board', async ({page}) => {
+test('J06 plan: checklist lines form a card, open their note at the marked line, and reflect ticks from the note', async ({page}) => {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   await page.emulateMedia({colorScheme: 'dark'})
@@ -138,7 +148,6 @@ test('J06 plan: checklist lines are cards on the Tasks board; a card opens its n
   expect(opened(page)).toBe(id)
   const line = search(page).line
   expect(line).toMatch(/.:0:[0-9a-z]+:0$/)
-  made = {id, line}
   await atLine(page, line)
   await page.screenshot({path: test.info().outputPath('j06-at-line-dark-1440.png')})
 
@@ -182,46 +191,60 @@ test('J06 plan: checklist lines are cards on the Tasks board; a card opens its n
 test.describe('with the editor blocked', () => {
   test.use({serviceWorkers: 'block'})
 
-  test('J06 with no editor: a line opens marked in the read-only body; deleting the note takes its card off the board', async ({page}) => {
+  test('J06 with no editor: the marked line in an untitled note comes into view before the editor loads', async ({page}) => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
-    await page.route('**/editor-files', (r) => r.fulfill({status: 503, body: 'unavailable'}))
+    const id = `j06-read-only-${Date.now()}`
+    const block = `${id}-check`
+    await seedNote(id, '', {blocks: [...filler(id), checklist(block, [item(TASK)])]})
+    let failEditor!: () => void
+    const loading = new Promise<void>((release) => (failEditor = release))
+    await page.route('**/editor-files', async (r) => {
+      await loading
+      await r.fulfill({status: 503, body: 'unavailable'})
+    })
     await page.emulateMedia({colorScheme: 'dark'})
     await page.goto('/?view=tasks')
-    await expect(task(page, TASK)).toBeVisible({timeout: 30_000})
+    const card = page.getByTestId('task-card').filter({has: page.locator(`a.card-t[href*="n=${id}"]`)})
+    const task = card.getByTestId('task')
+    await expect(task).toHaveAccessibleName(TASK, {timeout: 30_000})
     const before = await tally(page)
-    const card = page.getByTestId('task-card').filter({hasText: TITLE})
-    const [cardDone, cardAll] = [await card.locator('.tk.done').count(), await card.getByTestId('task').count()]
-    const fresh = await linkOf(task(page, TASK))
+    const line = lineKey(block, 0, item(TASK), 0)
 
-    await task(page, TASK).click()
-    expect(search(page)).toEqual({n: made.id, line: fresh})
+    try {
+      await task.click()
+      expect(search(page)).toEqual({n: id, line})
+      await expect(page.getByTestId('canvas')).toHaveCount(0)
+      await atLine(page, line, false)
+      await page.screenshot({path: test.info().outputPath('j06-line-before-editor.png')})
+    } finally {
+      failEditor()
+    }
     await expect(page.getByTestId('body')).toContainText('Read only: the editor could not load')
-    await expect(page.getByTestId('canvas')).toHaveCount(0)
-    await atLine(page, fresh, false)
-    await expect(lineAt(page, fresh, false).locator(':scope > .li-t')).toHaveText(TASK)
+    await atLine(page, line, false)
+    await expect(lineAt(page, line, false).locator(':scope > .li-t')).toHaveText(TASK)
 
     await page.getByTestId('delete-note').click()
     await expect.poll(() => opened(page)).toBeUndefined()
     await page.getByTestId('side-tasks').click()
-    await tallied(page, {open: before.open - (cardAll - cardDone), done: before.done - cardDone, lists: before.lists - 1})
-    await expect(task(page, TASK)).toHaveCount(0)
+    await tallied(page, {open: before.open - 1, done: before.done, lists: before.lists - 1})
+    await expect(card).toHaveCount(0)
     expect(errors).toEqual([])
   })
 })
 
-test('J06 remote: a line added above moves the mark with its own line, twins and a bold line too; a checklist deleted while the board is open takes its card, and its old link says the line is gone', async ({page}) => {
+test('J06 remote: the open link follows a moved line into view, and a deleted checklist leaves the board', async ({page}) => {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   await page.emulateMedia({colorScheme: 'dark'})
   const id = `j06-remote-${Date.now()}`
-  created.push(id)
   const block = 'rl"] , body { display: none } [a="'
-  const item = (value: string) => ({content: [{type: 'text', value}], checked: false})
-  const pack = {content: [{type: 'strong', children: [{type: 'text', value: 'Pack'}]}, {type: 'text', value: ' the box'}], checked: false}
-  const body = (items?: unknown[]) => ({blocks: [{id: `${id}-p0`, type: 'paragraph', content: [{type: 'text', value: 'Ship it Friday.'}]}, ...(items ? [{id: block, type: 'list', task: true, items}] : [])]})
-  const write = async (mutations: unknown[]) => expect((await barkpark(`/v1/data/mutate/${DATASET}`, {method: 'POST', body: JSON.stringify({mutations})})).ok).toBe(true)
-  await write([{createOrReplace: {_id: id, _type: 'note', title: REMOTE, notebook: {_type: 'reference', _ref: 'fx-nb-inbox'}, tags: [], links: [], body: body([item('Print the label'), pack, item('Print the label')])}}, {publish: {id, type: 'note'}}])
+  const lower = `${id}-lower`
+  const pack = {content: [{type: 'strong', children: [text('Pack')]}, text(' the box')], checked: false}
+  const body = (...blocks: Block[]) => ({blocks: [{id: `${id}-p0`, type: 'paragraph', content: [text('Ship it Friday.')]}, ...blocks]})
+  const twins = [item('Print the label'), pack, item('Print the label')]
+  const update = (next: ReturnType<typeof body>) => write([{patch: {id, type: 'note', set: {body: next}}}])
+  await seedNote(id, REMOTE, body(checklist(block, twins)))
 
   await page.goto('/?view=tasks')
   await expect(task(page, 'Print the label')).toHaveCount(2, {timeout: 30_000})
@@ -232,7 +255,7 @@ test('J06 remote: a line added above moves the mark with its own line, twins and
   await atLine(page, old)
   await expect(page.locator('body')).toBeVisible()
 
-  await write([{patch: {id, type: 'note', set: {body: body([item('Find the address'), item('Print the label'), pack, item('Print the label')])}}}])
+  await update(body(checklist(block, [item('Find the address'), ...twins])))
   await expect(page.getByTestId('canvas').locator('[data-type="taskList"] li p')).toHaveText(['Find the address', 'Print the label', 'Pack the box', 'Print the label'], {timeout: 15_000})
   expect(search(page).line).toBe(old)
   await atLine(page, {block, item: 3})
@@ -245,11 +268,21 @@ test('J06 remote: a line added above moves the mark with its own line, twins and
   await task(page, 'Pack the box').click()
   await atLine(page, bold)
   await expect(lineAt(page, bold).locator('p strong')).toHaveText('Pack')
+
+  await update(body(checklist(block, [item('Find the address'), twins[0], twins[2]]), ...filler(id), checklist(lower, [pack])))
+  const moved = {block: lower, item: 0}
+  await expect(lineAt(page, moved).locator('p strong')).toHaveText('Pack')
+  await atLine(page, moved)
+  expect(search(page).line).toBe(bold)
+  await page.screenshot({path: test.info().outputPath('j06-line-moved.png')})
+
   await page.goBack()
+  const cards = page.getByTestId('task-card').filter({hasText: REMOTE})
+  await expect(cards).toHaveCount(2)
   const before = await tally(page)
-  await write([{patch: {id, type: 'note', set: {body: body()}}}])
-  await expect(page.getByTestId('task-card').filter({hasText: REMOTE})).toHaveCount(0, {timeout: 15_000})
-  await tallied(page, {open: before.open - 4, done: before.done, lists: before.lists - 1})
+  await update(body())
+  await expect(cards).toHaveCount(0, {timeout: 15_000})
+  await tallied(page, {open: before.open - 4, done: before.done, lists: before.lists - 2})
 
   await page.goto(`/?n=${id}&line=${encodeURIComponent(old)}`)
   await expect(page.getByTestId('title')).toHaveValue(REMOTE, {timeout: 30_000})

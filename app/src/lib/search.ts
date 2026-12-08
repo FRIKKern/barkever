@@ -1,10 +1,10 @@
 import {blockText, type Note} from './model.ts'
 
-type Entry = {title: string; text: string; words: string[]}
+type Entry = {title: string; titleWords: Set<string>; text: string; words: string[]}
 type Hit = {note: Note; score: number}
 export type Found = {notes: Note[]; marks: string[]}
 
-const WORD = /[\p{L}\p{N}]+/gu
+const WORD = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu
 const ONE_TYPO_FROM = 5
 const TWO_TYPOS_FROM = 9
 const TITLE = 4
@@ -19,7 +19,7 @@ function entry(n: Note): Entry {
   if (!e) {
     const title = n.title.toLowerCase()
     const text = `${title} ${n.blocks.map(blockText).join(' ')} ${n.tags.join(' ')}`.toLowerCase()
-    e = {title, text, words: [...new Set(text.match(WORD))]}
+    e = {title, titleWords: new Set(title.match(WORD)), text, words: [...new Set(text.match(WORD))]}
     entries.set(n, e)
   }
   return e
@@ -67,7 +67,10 @@ export function prepare(notes: Note[]) {
     const until = performance.now() + Math.min(d?.timeRemaining() ?? SLICE_MS, SLICE_MS)
     while (i < notes.length && performance.now() < until) {
       const n = notes[i++]
-      if (!indexed.has(n)) add(n)
+      if (!indexed.has(n)) {
+        add(n)
+        last = undefined
+      }
     }
     if (i < notes.length) later(step)
     else follow(notes)
@@ -113,7 +116,7 @@ function matcher(term: string) {
     if (e.title.includes(term)) return TITLE
     if (e.text.includes(term)) return BODY
     if (!loose.has(n)) return 0
-    return near.some((w) => e.title.includes(w)) ? TYPO_TITLE : TYPO
+    return near.some((w) => e.titleWords.has(w)) ? TYPO_TITLE : TYPO
   }
   return {score, marks: [term, ...near]}
 }

@@ -6,6 +6,8 @@ import {fileURLToPath} from 'node:url'
 import {ACCOUNT} from '../../app/e2e/account.ts'
 import {DATASET} from '../../app/e2e/fixtures-cleanup.ts'
 import {e2eAppEnv} from '../../app/e2e/environment.ts'
+import {childEnv} from '../src/ai/provider.ts'
+import {mergePath} from '../src/shell-path.ts'
 import {watched} from './failure-shot.ts'
 
 const ELECTRON = createRequire(import.meta.url)('electron') as string
@@ -16,9 +18,12 @@ export type Run = {page: Page; browser: Browser; quit(): Promise<void>}
 type LaunchEnvironment = {overrides?: Record<string, string>; fake?: {dir: string; home: string}}
 
 function appEnv(data: string, {overrides, fake}: LaunchEnvironment = {}) {
-  const env = {...(process.env as Record<string, string>), ...overrides}
+  const env = {...process.env, ...overrides}
+  const path = mergePath(fake?.dir, env.PATH)
   return {
-    ...env,
+    ...childEnv(process.env, path),
+    ...overrides,
+    PATH: path,
     ...e2eAppEnv(DATASET, env),
     BARKEVER_USER_DATA: data,
     BARKEVER_TEST_AI_BIN: '',

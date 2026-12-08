@@ -96,6 +96,16 @@ test('J03 find: words in the title or only in the body, typos too, ranked in the
   expect(errors).toEqual([])
 })
 
+test('J03: a numeric query in a search URL survives opening a result and Back', async ({page}) => {
+  await page.goto(`${ORIGIN}/?q=42`)
+  await expect(search(page)).toHaveValue('42')
+  await rows(page).filter({hasText: 'Weekly sync, week 42'}).click()
+  await expect(page.getByTestId('title')).toHaveValue('Weekly sync, week 42')
+  await page.goBack()
+  await expect(search(page)).toHaveValue('42')
+  await expect(rows(page).filter({hasText: 'Weekly sync, week 42'}).locator('.row-title mark')).toHaveText('42')
+})
+
 async function timed(page: Page, queries: string[], what: string) {
   await firstResults(page, 'warm')
   const ms: Record<string, number> = {}

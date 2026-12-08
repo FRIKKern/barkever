@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import {execFileSync, spawnSync} from 'node:child_process'
-import {cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {createHash} from 'node:crypto'
+import {cpSync, createReadStream, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -27,15 +28,7 @@ console.log(sign.says)
 run('pnpm', ['--filter', '@barkever/app', 'build'])
 const mac = json(join(MAC, 'package.json'))
 const stage = mkdtempSync(join(tmpdir(), 'barkever-stage-'))
-for (const part of ['client', 'server']) cpSync(join(APP, 'dist', part), join(stage, 'app/dist', part), {recursive: true})
-cpSync(join(MAC, 'src'), join(stage, 'mac/src'), {recursive: true, filter: (f) => !f.endsWith('.test.ts')})
-
-const roots = [...bundlePackages(join(APP, 'dist/server')).map((name) => [name, APP]), ...Object.keys(mac.dependencies).map((name) => [name, MAC])]
-const modules = installedClosure(roots)
-for (const [name, {dir}] of modules) cpSync(dir, join(stage, 'node_modules', name), {recursive: true, dereference: true})
-const dependencies = Object.fromEntries(roots.map(([name]) => [name, modules.get(name).version]))
-writeFileSync(join(stage, 'package.json'), JSON.stringify({name: 'barkever', productName: 'Barkever', version: mac.version, type: 'module', main: 'mac/src/main.ts', dependencies}, null, 2))
-
+const configFile = `${stage}.json`
 const config = {
   appId: 'no.guerrilla.barkever',
   productName: 'Barkever',
@@ -43,15 +36,20 @@ const config = {
   npmRebuild: false,
   directories: {output: OUT},
   files: ['package.json', 'mac/src/**', 'app/dist/**'],
+  extraResources: [{from: 'runtime/node_modules', to: 'node_modules'}],
   artifactName: 'Barkever-${version}-${arch}.${ext}',
   ...sign.config,
   mac: {target: ['dmg'], category: 'public.app-category.productivity', ...sign.config.mac},
   dmg: {sign: false},
 }
-const configFile = `${stage}.json`
-writeFileSync(configFile, JSON.stringify(config, null, 2))
-rmSync(OUT, {recursive: true, force: true})
 try {
+  for (const part of ['client', 'server']) cpSync(join(APP, 'dist', part), join(stage, 'app/dist', part), {recursive: true})
+  cpSync(join(MAC, 'src'), join(stage, 'mac/src'), {recursive: true, filter: (f) => !f.endsWith('.test.ts')})
+  const roots = [...bundlePackages(join(APP, 'dist/server')).map((name) => [name, APP]), ...Object.keys(mac.dependencies).map((name) => [name, MAC])]
+  for (const [path, dir] of installedClosure(roots)) cpSync(dir, join(stage, 'runtime', path), {recursive: true, dereference: true})
+  writeFileSync(join(stage, 'package.json'), JSON.stringify({name: 'barkever', productName: 'Barkever', version: mac.version, type: 'module', main: 'mac/src/main.ts'}, null, 2))
+  writeFileSync(configFile, JSON.stringify(config, null, 2))
+  rmSync(OUT, {recursive: true, force: true})
   run(join(MAC, 'node_modules/.bin/electron-builder'), ['--mac', `--${process.arch}`, '--publish', 'never', '--projectDir', stage, '--config', configFile], sign.env)
 } finally {
   rmSync(stage, {recursive: true, force: true})
@@ -66,3 +64,13 @@ const shown = spawnSync('codesign', ['-dv', '--verbose=2', built], {encoding: 'u
 assertSigned(signedBy(shown.stderr), sign.signer)
 if (sign.signer) run('xcrun', ['stapler', 'validate', built])
 console.log(`Built ${built}\nBuilt ${dmg}`)
+if (sign.signer) {
+  const name = `Barkever-${mac.version}-${process.arch}.zip`
+  const archive = join(OUT, name)
+  const manifest = join(OUT, `update-${process.arch}.json`)
+  run('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', built, archive])
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(archive)) hash.update(chunk)
+  writeFileSync(manifest, `${JSON.stringify({version: mac.version, url: `./${name}`, sha256: hash.digest('hex')}, null, 2)}\n`)
+  console.log(`Built ${archive}\nBuilt ${manifest}`)
+}
