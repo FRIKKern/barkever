@@ -12,8 +12,10 @@ async function settleFresh(type: DocType, ids: string[], applied: Set<string>, p
   if (!ids.length) return
   const known = await knownRevs(type)
   const requested = new Set(ids)
+  const rows = await withSyncDeadline(parent, (signal) => pullDocs({data: {type, ids}, signal}))
+  if (!Array.isArray(rows)) throw new Error('Barkpark returned unexpected documents')
   const docs = new Map<string, Doc>()
-  for (const raw of await withSyncDeadline(parent, (signal) => pullDocs({data: {type, ids}, signal}))) {
+  for (const raw of rows) {
     const doc = fromServer(raw)
     if (doc._type !== type || !doc._rev || !requested.has(doc._id) || docs.has(doc._id)) throw new Error('Barkpark returned unexpected documents')
     docs.set(doc._id, doc)

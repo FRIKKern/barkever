@@ -124,6 +124,21 @@ function pending(ids: string[]) {
 const written = (_id: string, _rev = 'r2'): ServerDoc => ({_id, _rev, _type: 'note', title: 'Queued'})
 const quiet = {docs: async () => [], manifest: async () => ({note: [], notebook: []})}
 
+test('an empty string refetch reply keeps the delete queued after an uncertain create', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  const created: NoteDoc = {_id: 'n1', _type: 'note', title: 'Made offline'}
+  const entry: Entry = {id: 'n1', base: null, v: 2, at: 0, delete: true, sent: [created]}
+  d.stores.outbox.set('n1', entry)
+  answer({...quiet, docs: async () => '' as unknown as ServerDoc[], mutate: async () => {
+    throw new Error('unexpected mutation request')
+  }})
+
+  await assert.rejects(push(), /document/)
+  assert.deepEqual(d.stores.outbox.get('n1'), entry)
+  assert.equal(d.stores.notes.size, 0)
+})
+
 test('an incomplete or mismatched write reply acknowledges none of the batch', async (t) => {
   const replies: [string, unknown][] = [
     ['short', [written('n1')]],

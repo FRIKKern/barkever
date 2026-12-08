@@ -46,16 +46,31 @@ test('a mismatched reply leaves a local note in place', async () => {
   const note = row('note', 'n1', 'r1')
   d.stores.notes.set('n1', note)
   d.stores.rows.set('n1', {id: 'n1', rev: 'r1'})
-  for (const wrong of [
+  const replies: unknown[] = [
     [row('notebook', 'n1')], [row('note', 'n2')], [row('note', 'n1', '')],
-    [{_id: 'n1', _type: 'note'} as ServerDoc],
+    [{_id: 'n1', _type: 'note'}], [row('note', 'n1'), null],
     [row('note', 'n1'), row('note', 'drafts.n1')],
-  ]) {
-    answer({...idle, docs: async () => wrong})
+  ]
+  for (const reply of replies) {
+    answer({...idle, docs: async () => reply as ServerDoc[]})
     await assert.rejects(refetch(new Map([['n1', 'note']])), /document/)
     assert.equal(d.stores.notes.get('n1'), note)
     assert.equal(d.stores.notes.size, 1)
   }
+})
+
+test('an empty string refetch reply leaves the synced note and its revision in place', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  const note = row('note', 'n1', 'r1')
+  const revision = {id: 'n1', rev: 'r1'}
+  d.stores.notes.set('n1', note)
+  d.stores.rows.set('n1', revision)
+  answer({...idle, docs: async () => '' as unknown as ServerDoc[]})
+
+  await assert.rejects(check(), /document/)
+  assert.deepEqual(d.stores.notes.get('n1'), note)
+  assert.deepEqual(d.stores.rows.get('n1'), revision)
 })
 
 test('a check refetches a missing synced note and leaves a never-sent create queued', async () => {
