@@ -165,9 +165,14 @@ export function baseFor(base: NoteDoc | null, sent: NoteDoc[], theirs: NoteDoc |
   const first = (p: string, i: number) => !was.has(p) && now.has(p) && !sent.slice(0, i).some((y) => made(y).has(p))
   const proven = signed.length ? signed : sent.filter((x, i) => [...made(x)].some((p) => first(p, i)))
   const pushes = proven.length ? proven : sent
+  const byId = (n: NoteDoc) => new Map((n.body?.blocks ?? []).map((x) => [x.id, x]))
+  const [B, T, S, A] = [byId(base), byId(theirs), pushes.map(byId), sent.map(byId)]
+  const blockEchoes = proven.length ? [] : sent.filter((n) =>
+    n.body?.blocks.some((b) => !B.has(b.id) && same(b, T.get(b.id))),
+  )
   const incoming = idsOf(theirs.body?.blocks ?? [])
   const incomingIds = new Set(incoming)
-  const attempts = pushes.map((n) => idsOf(n.body?.blocks ?? []))
+  const attempts = (blockEchoes.length ? blockEchoes : pushes).map((n) => idsOf(n.body?.blocks ?? []))
   const exact = attempts.some((ids) => same(ids, incoming))
   if (echo && exact) return theirs
   const echoed = exact ? incoming : attempts.reverse().find((ids) => {
@@ -175,9 +180,7 @@ export function baseFor(base: NoteDoc | null, sent: NoteDoc[], theirs: NoteDoc |
     const shared = ids.filter((id) => incomingIds.has(id))
     return shared.length > 1 && same(shared, incoming.filter((id) => attemptIds.has(id)))
   })
-  const ordered = echoed ?? idsOf((proven.at(-1) ?? base).body?.blocks ?? [])
-  const byId = (n: NoteDoc) => new Map((n.body?.blocks ?? []).map((x) => [x.id, x]))
-  const [B, T, S, A] = [byId(base), byId(theirs), pushes.map(byId), sent.map(byId)]
+  const ordered = echoed ?? idsOf((proven.at(-1) ?? blockEchoes[0] ?? base).body?.blocks ?? [])
   const pick = <V>(b: V, s: V[], t: V, a: V[]) => (a.some((x) => same(x, t)) ? t : proven.length && s.every((x) => same(x, s[0])) ? s[0] : landed(b, s, t))
   const ids = withMissing(ordered, incoming)
   const blocks = ids.flatMap((id) => pick(B.get(id), S.map((m) => m.get(id)), T.get(id), A.map((m) => m.get(id))) ?? [])
