@@ -4,6 +4,8 @@ import assert from 'node:assert/strict'
 import {baseFor, reconcile} from '../replica/merge.ts'
 import {blockText, type Block} from '../lib/model.ts'
 import type {NoteDoc} from '../replica/note.ts'
+import type {Pushed, ServerDoc} from '../server/sync.ts'
+import type {Entry} from '../replica/db.ts'
 import {newDevice, use} from '../chaos/fake-db.ts'
 import {answer} from '../chaos/fake-remote.ts'
 
@@ -106,4 +108,95 @@ test('two pushes whose replies were lost, the last one back to the base: the fie
   const [first, back] = [note('r1', 'A1', [], 'dev-me'), note('r1', 'T0 B1', [], 'dev-me')]
   const m = mutationFor({id: 'n1', base, v: 3, at: 0, sent: [first, back]}, note('r1', 'T0 B1', [], 'dev-me')) as {patch: {set: {title?: string}}}
   assert.equal(m.patch.set.title, 'T0 B1')
+})
+
+function pending(ids: string[]) {
+  const d = newDevice('dev-me')
+  use(d)
+  for (const _id of ids) {
+    const base = {...note('r1', 'Old', []), _id}
+    d.stores.notes.set(_id, {...base, title: 'Queued'})
+    d.stores.outbox.set(_id, {id: _id, base, v: 1, at: 0})
+  }
+  return d
+}
+
+const written = (_id: string, _rev = 'r2'): ServerDoc => ({_id, _rev, _type: 'note', title: 'Queued'})
+const quiet = {docs: async () => [], manifest: async () => ({note: [], notebook: []})}
+
+test('an incomplete or mismatched write reply acknowledges none of the batch', async (t) => {
+  const replies: [string, unknown][] = [
+    ['short', [written('n1')]],
+    ['extra', [written('n1'), written('n2'), written('n3')]],
+    ['missing docs', undefined],
+    ['swapped', [written('n2'), written('n1')]],
+    ['null patch', [written('n1'), null]],
+    ['missing revision', [written('n1'), written('n2', '')]],
+    ['wrong type', [written('n1'), {...written('n2'), _type: 'notebook'}]],
+  ]
+  for (const [name, docs] of replies) {
+    await t.test(name, async () => {
+      const d = pending(['n1', 'n2'])
+      answer({...quiet, mutate: async () => ({status: 200, docs: docs as Pushed['docs']})})
+      await assert.rejects(push(), /mutation reply/)
+      for (const id of ['n1', 'n2']) {
+        const entry = d.stores.outbox.get(id) as Entry
+        assert.deepEqual([entry.base?._rev, entry.sent?.[0].title, (d.stores.notes.get(id) as NoteDoc).title], ['r1', 'Queued', 'Queued'])
+      }
+      answer({...quiet, mutate: async () => ({status: 200, docs: [written('drafts.n1'), written('n2')]})})
+      await push()
+      assert.equal(d.stores.outbox.size, 0)
+      assert.equal(d.stores.notes.size, 2)
+    })
+  }
+})
+
+test('transient errors retry the batch without splitting it into individual requests', async () => {
+  for (const status of [408, 429, 500, 503]) {
+    const d = pending(['n1', 'n2'])
+    const sizes: number[] = []
+    answer({...quiet, mutate: async (ms) => {
+      sizes.push(ms.length)
+      return {status, docs: []}
+    }})
+    await assert.rejects(push(), new RegExp(String(status)))
+    assert.deepEqual(sizes, [2])
+    assert.ok([...d.stores.outbox.values()].every((e) => !(e as Entry).failed))
+  }
+})
+
+test('a delete stays queued until the reply confirms it with null', async () => {
+  const d = pending(['n1'])
+  const entry = d.stores.outbox.get('n1') as Entry
+  d.stores.outbox.set('n1', {...entry, delete: true})
+  d.stores.notes.delete('n1')
+  answer({...quiet, mutate: async () => ({status: 200, docs: [written('n1')]})})
+  await assert.rejects(push(), /mutation reply/)
+  assert.equal(d.stores.outbox.size, 1)
+  assert.equal(d.stores.notes.size, 0)
+  answer({...quiet, mutate: async () => ({status: 200, docs: [null]})})
+  assert.equal(await push(), undefined)
+  assert.equal(d.stores.outbox.size, 0)
+})
+
+test('edits arriving during every send get a wakeup when the round budget runs out', async () => {
+  const d = pending(['n1'])
+  let sends = 0
+  answer({...quiet, mutate: async () => {
+    const e = d.stores.outbox.get('n1') as Entry
+    const local = d.stores.notes.get('n1') as NoteDoc
+    sends++
+    if (sends <= 5) {
+      d.stores.outbox.set('n1', {...e, v: e.v + 1})
+      d.stores.notes.set('n1', {...local, title: `Edit ${sends}`})
+    }
+    return {status: 200, docs: [{...written('n1', `new-${sends}`), title: local.title ?? ''}]}
+  }})
+  assert.equal(await push(), 0)
+  assert.equal(sends, 5)
+  assert.equal(d.stores.outbox.size, 1)
+  assert.equal(await push(), undefined)
+  assert.equal(sends, 6)
+  assert.equal(d.stores.outbox.size, 0)
+  assert.equal((d.stores.notes.get('n1') as NoteDoc).title, 'Edit 5')
 })

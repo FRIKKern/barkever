@@ -1,0 +1,78 @@
+import '../chaos/hooks.ts'
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {newDevice, use} from '../chaos/fake-db.ts'
+import {answer} from '../chaos/fake-remote.ts'
+import {onChange, type Change} from '../replica/bus.ts'
+import type {DocType} from '../replica/note.ts'
+import type {ServerDoc} from '../server/sync.ts'
+
+const {check, refetch} = await import('./check.ts')
+const row = (_type: DocType, _id: string, _rev = 'r2') => ({_type, _id, _rev})
+const idle = {mutate: async () => ({status: 200, docs: []}), manifest: async () => ({note: [], notebook: []})}
+
+test('applying notebooks still notifies listeners when the note read fails', async (t) => {
+  const d = newDevice('dev-me')
+  use(d)
+  const changes: Change[] = []
+  t.after(onChange((c) => { changes.push(c) }))
+  answer({...idle, docs: async (type) => {
+    if (type === 'note') throw new Error('read failed')
+    return [row('notebook', 'work')]
+  }})
+  await assert.rejects(refetch(new Map([['work', 'notebook'], ['n1', 'note']])), /read failed/)
+  assert.equal(d.stores.notebooks.size, 1)
+  assert.deepEqual(changes, [{kind: 'remote', ids: ['work']}])
+})
+
+test('a check visits both document types when their IDs match', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  const requests: string[] = []
+  answer({...idle, manifest: async () => ({note: [{id: 'shared', rev: 'r2'}], notebook: [{id: 'shared', rev: 'r2'}]}), docs: async (type, ids) => {
+    requests.push(type)
+    assert.deepEqual(ids, ['shared'])
+    return [row(type as DocType, 'shared')]
+  }})
+  await check()
+  assert.deepEqual(requests, ['notebook', 'note'])
+  assert.ok(d.stores.notes.has('shared'))
+  assert.ok(d.stores.notebooks.has('shared'))
+})
+
+test('a mismatched reply leaves a local note in place', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  const note = row('note', 'n1', 'r1')
+  d.stores.notes.set('n1', note)
+  d.stores.rows.set('n1', {id: 'n1', rev: 'r1'})
+  for (const wrong of [
+    [row('notebook', 'n1')], [row('note', 'n2')], [row('note', 'n1', '')],
+    [{_id: 'n1', _type: 'note'} as ServerDoc],
+    [row('note', 'n1'), row('note', 'drafts.n1')],
+  ]) {
+    answer({...idle, docs: async () => wrong})
+    await assert.rejects(refetch(new Map([['n1', 'note']])), /document/)
+    assert.equal(d.stores.notes.get('n1'), note)
+    assert.equal(d.stores.notes.size, 1)
+  }
+})
+
+test('a check refetches a missing synced note and leaves a never-sent create queued', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  d.stores.notes.set('n1', row('note', 'n1', 'r1'))
+  d.stores.rows.set('n1', {id: 'n1', rev: 'r1'})
+  d.stores.notes.set('n2', {_id: 'n2', _type: 'note', title: 'Queued'})
+  d.stores.outbox.set('n2', {id: 'n2', base: null, v: 1, at: 0})
+  const requested: string[] = []
+  answer({...idle, docs: async (_type, ids) => {
+    requested.push(...ids)
+    return []
+  }})
+  await check()
+  assert.deepEqual(requested, ['n1'])
+  assert.equal(d.stores.notes.has('n1'), false)
+  assert.ok(d.stores.notes.has('n2'))
+  assert.ok(d.stores.outbox.has('n2'))
+})

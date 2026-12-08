@@ -2,7 +2,7 @@ import {db, deviceId, stored, type Entry} from '../replica/db'
 import {ack, fail} from '../replica/settle'
 import {same, sameContent} from '../replica/merge'
 import {sign} from '../replica/sign'
-import {content, fromServer, NOTE_FIELDS, type NoteDoc} from '../replica/note'
+import {bare, content, fromServer, NOTE_FIELDS, type NoteDoc} from '../replica/note'
 import {pushMutations} from './remote'
 import {refetch} from './check'
 
@@ -59,12 +59,19 @@ async function send(ids: string[]): Promise<boolean> {
   if (!out.length) return plan.length > 0
   const res = await pushMutations({data: {mutations: out.map((p) => p.m)}})
   if (res.status === 200) {
-    for (const [j, {e}] of out.entries()) {
+    const invalid = () => new Error('Barkpark returned an invalid mutation reply')
+    if (!Array.isArray(res.docs) || res.docs.length !== out.length) throw invalid()
+    const accepted = out.map(({e}, j) => {
       const doc = res.docs[j]
-      await ack(e, doc && (fromServer(doc) as NoteDoc))
-    }
+      if (e.delete && doc === null) return null
+      if (e.delete || doc?._type !== 'note' || typeof doc._rev !== 'string' || !doc._rev
+        || typeof doc._id !== 'string' || bare(doc._id) !== e.id) throw invalid()
+      return fromServer(doc) as NoteDoc
+    })
+    for (const [j, {e}] of out.entries()) await ack(e, accepted[j])
     return true
   }
+  if (res.status === 408 || res.status === 429 || res.status >= 500) throw new Error(`Barkpark ${res.status} on sync write`)
   if (STALE.has(res.status) && (await healed(out.map((p) => p.e)))) return true
   if (out.length > 1) {
     const half = Math.ceil(out.length / 2)
@@ -86,6 +93,8 @@ export async function push(): Promise<number | undefined> {
     for (let i = 0; i < ids.length; i += BATCH) moved = (await send(ids.slice(i, i + BATCH))) || moved
     if (!moved) break
   }
-  const waits = (await d.getAll('outbox')).flatMap((e) => (e.failed ? [e.failed.retryAt - Date.now()] : []))
-  return waits.length ? Math.max(0, Math.min(...waits)) : undefined
+  const now = Date.now()
+  let wake = Infinity
+  for (const e of await d.getAll('outbox')) wake = Math.min(wake, e.failed?.retryAt ?? now)
+  return wake === Infinity ? undefined : Math.max(0, wake - now)
 }

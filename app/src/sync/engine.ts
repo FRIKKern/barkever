@@ -17,16 +17,20 @@ let started = false
 export function startSync() {
   if (started || typeof navigator === 'undefined' || !navigator.locks) return
   started = true
-  void db().then(() => hold(`${replicaKey()}-sync`))
+  void hold()
 }
 
-async function hold(name: string): Promise<never> {
+async function hold(): Promise<never> {
   for (;;) {
     const lost = new AbortController()
-    await navigator.locks
-      .request(name, {ifAvailable: true}, (lock) => lock && forever(lost.signal))
-      .catch((e) => console.warn('sync lock lost', e))
-      .finally(() => lost.abort())
+    try {
+      await db()
+      await navigator.locks.request(`${replicaKey()}-sync`, {ifAvailable: true}, (lock) => lock && forever(lost.signal))
+    } catch (e) {
+      console.warn('sync lock lost', e)
+    } finally {
+      lost.abort()
+    }
     await sleep(RETRY_MS)
   }
 }
@@ -58,7 +62,7 @@ function lane(alive: () => boolean) {
         })
     }, delay)
   }
-  return run
+  return {run, drained: () => chain}
 }
 
 async function session(lost: AbortSignal) {
@@ -66,12 +70,20 @@ async function session(lost: AbortSignal) {
   let answered = false
   let live = false
   let retry: ReturnType<typeof setTimeout> | undefined
-  const suspects = new Map<string, DocType>()
-  const run = lane(() => alive)
+  const suspects = {note: new Set<string>(), notebook: new Set<string>()}
+  const {run, drained} = lane(() => alive)
   const refetchSuspects = async () => {
-    const all = new Map(suspects)
-    suspects.clear()
-    await refetch(all)
+    const all: [string, DocType][] = []
+    for (const type of ['note', 'notebook'] as const) {
+      for (const id of suspects[type]) all.push([id, type])
+      suspects[type].clear()
+    }
+    try {
+      await refetch(all)
+    } catch (e) {
+      for (const [id, type] of all) suspects[type].add(id)
+      throw e
+    }
   }
   const pushing = async () => {
     const wait = await push()
@@ -79,9 +91,13 @@ async function session(lost: AbortSignal) {
     if (wait !== undefined && alive) retry = setTimeout(() => run('push', pushing), wait)
   }
   const feed = await openFeed((type, id) => {
-    suspects.set(id, type)
+    suspects[type].add(id)
     if (live) run('refetch', refetchSuspects, 500)
   })
+  if (!navigator.onLine || lost.aborted) {
+    feed.close()
+    return
+  }
   const stream = openStream(feed.since, feed.onFrame)
   const stop = () => stream.close()
   window.addEventListener('offline', stop)
@@ -95,21 +111,22 @@ async function session(lost: AbortSignal) {
     if (!(await stream.caughtUp)) return
     await feed.drained()
     feed.caughtUp()
-    suspects.clear()
     live = true
     run('catch-up', async () => {
       await check()
       await pushing()
     })
+    if (suspects.note.size || suspects.notebook.size) run('refetch', refetchSuspects, 500)
     await stream.closed
   } finally {
-    feed.close()
     alive = false
+    feed.close()
     clearTimeout(retry)
     window.removeEventListener('offline', stop)
     lost.removeEventListener('abort', stop)
     offLocal()
     clearInterval(timer)
     stream.close()
+    await drained()
   }
 }
