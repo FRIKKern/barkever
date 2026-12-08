@@ -52,8 +52,40 @@ function continueContainers(line, containers) {
   return { content, column, continued };
 }
 
-function htmlTagAfter(content, tag) {
-  const outsideTag = /<!--(?:.*?-->|.*$)|\\[\\`<]|(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|(<\/?[a-z][a-z\d-]*)(?=[ \t/>]|$)/gi;
+function openingFence(content) {
+  const [, marker, info] = content.match(fenceLine) ?? [];
+  if (marker && (marker[0] === "~" || !info.includes("`"))) return marker;
+  return "";
+}
+
+function openingListItem(content, atBlockStart, previousKind) {
+  const match = content.match(listItem);
+  if (!match || standaloneBlock.test(content)) return;
+  const [, , bullet, number, punctuation, , item] = match;
+  if (atBlockStart || previousKind === (bullet ?? punctuation) || (item && (bullet || Number(number) === 1))) return match;
+}
+
+function closingBackticks(content, ticks, offset = 0) {
+  const runs = /`+/g;
+  runs.lastIndex = offset;
+  for (let run; (run = runs.exec(content));) {
+    if (run[0] === ticks) return runs.lastIndex;
+  }
+}
+
+function multilineCodeEnd(lines, index, containers, ticks) {
+  for (let next = index + 1; next < lines.length; next++) {
+    const { content, column, continued } = continueContainers(lines[next], containers);
+    if (standaloneBlock.test(content) || htmlBlockStart.test(content) || openingFence(content)
+      || stripQuote(content, column) || openingListItem(content, false, containers[continued]?.kind)) return;
+    const end = closingBackticks(content, ticks);
+    if (end !== undefined) return { index: next, suffix: content.slice(end) };
+    containers = containers.slice(0, continued);
+  }
+}
+
+function htmlTagAfter(content, tag, continueCodeSpan) {
+  const outsideTag = /<!--(?:.*?-->|.*$)|\\[\\`<]|(`+)|(<\/?[a-z][a-z\d-]*)(?=[ \t/>]|$)/gi;
   const insideTag = /[<>"']/g;
   for (let offset = 0; offset < content.length;) {
     if (!tag) {
@@ -62,6 +94,11 @@ function htmlTagAfter(content, tag) {
       if (!start) break;
       offset = outsideTag.lastIndex;
       if (start[2]) tag = ">";
+      if (start[1]) {
+        const end = closingBackticks(content, start[1], offset);
+        if (end !== undefined) offset = end;
+        else if (continueCodeSpan?.(start[1])) break;
+      }
     } else if (tag === ">") {
       insideTag.lastIndex = offset;
       const end = insideTag.exec(content);
@@ -83,10 +120,11 @@ function delimitReadmeBlocks(readme) {
   let fence = "";
   let htmlComment = false;
   let htmlTag = "";
+  let codeEnd;
   let quoteDepth = 0;
   const containers = [];
   let afterBlock = true;
-  return readme.replaceAll("\0", "\uFFFD").split(/\r\n?|\n/).map((line) => {
+  return readme.replaceAll("\0", "\uFFFD").split(/\r\n?|\n/).map((line, index, lines) => {
     let { content, column, continued } = continueContainers(line, containers);
     if (fence && continued === containers.length) {
       const [, marker, info] = content.match(fenceLine) ?? [];
@@ -105,9 +143,10 @@ function delimitReadmeBlocks(readme) {
     htmlComment = false;
     const [previousContainer] = containers.splice(continued);
     if (previousContainer) htmlTag = "";
+    const inAttribute = htmlTag === '"' || htmlTag === "'";
 
     let openedList = false;
-    while (true) {
+    while (!inAttribute) {
       const quote = stripQuote(content, column);
       if (quote) {
         containers.push({ kind: ">" });
@@ -115,37 +154,41 @@ function delimitReadmeBlocks(readme) {
         continue;
       }
 
-      const [, before, bullet, number, punctuation, padding, item] = content.match(listItem) ?? [];
-      const kind = bullet ?? punctuation;
       const openedContainer = containers.length > continued;
-      const continuesList = !openedContainer && previousContainer?.kind === kind;
-      const startsList = kind && (afterBlock || openedContainer || continuesList || (item && (bullet || Number(number) === 1)));
-      if (!startsList || standaloneBlock.test(content)) break;
+      const list = openingListItem(content, afterBlock || openedContainer, openedContainer ? undefined : previousContainer?.kind);
+      if (!list) break;
 
+      const [, before, bullet, number, punctuation, padding, item] = list;
       const markerWidth = before.length + (bullet?.length ?? number.length + punctuation.length);
       const spaces = expandIndent(padding ?? " ", column + markerWidth);
       const paddingWidth = spaces.length > 4 ? 1 : spaces.length;
       const indent = markerWidth + paddingWidth;
-      containers.push({ kind, indent });
+      containers.push({ kind: bullet ?? punctuation, indent });
       column += indent;
       content = spaces.slice(paddingWidth) + (item ?? "");
       openedList = true;
     }
 
-    const [, marker, info] = content.match(fenceLine) ?? [];
-    if (marker && (marker[0] === "~" || !info.includes("`"))) {
-      fence = marker;
+    fence = openingFence(content);
+    if (fence) {
       htmlTag = "";
       afterBlock = true;
       return "\0";
     }
-    const inAttribute = htmlTag === '"' || htmlTag === "'";
     htmlComment = !inAttribute && /^ {0,3}<!--/.test(content) && !content.includes("-->");
-    htmlTag = htmlTagAfter(content, htmlTag);
 
     const standalone = standaloneBlock.test(content);
+    const htmlBlock = !inAttribute && htmlBlockStart.test(content);
+    if (!codeEnd || codeEnd.index === index) {
+      const suffix = codeEnd?.suffix ?? content;
+      codeEnd = undefined;
+      htmlTag = htmlTagAfter(suffix, htmlTag, (ticks) => {
+        if (!standalone && !htmlBlock) codeEnd = multilineCodeEnd(lines, index, containers, ticks);
+        return codeEnd;
+      });
+    }
     const depth = containers.filter(({ kind }) => kind === ">").length;
-    const startsBlock = standalone || openedList || depth > quoteDepth || htmlBlockStart.test(content);
+    const startsBlock = standalone || openedList || depth > quoteDepth || htmlBlock;
     if (startsBlock) quoteDepth = depth;
     afterBlock = standalone;
     return `${startsBlock ? "\0" : ""}${line}${standalone ? "\0" : ""}`;

@@ -184,6 +184,56 @@ test("README allows multiline code spans within a paragraph and within a quote",
   assert.deepEqual(checked((d) => d.write("README.md", readme)), []);
 });
 
+test("README recognizes a real comment after a multiline code span with HTML", () => {
+  const readme = [
+    "Use `a tag like",
+    '<a title="` for an example.',
+    "",
+    "<!--",
+    "~~~md",
+    "-->",
+    "![Real](missing-after-comment.svg)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-after-comment.svg" is not a tracked file',
+  ]);
+});
+
+test("README matches the full backtick run in a multiline code span inside a list and quote", () => {
+  const readme = [
+    "- > Use ``a tag like",
+    '  > A lone ` and <a title=" as an example',
+    "  > across lines``.",
+    "  >",
+    "  > <!--",
+    "  > ~~~md",
+    "  > -->",
+    "  > ![Real](missing-after-comment.svg)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-after-comment.svg" is not a tracked file',
+  ]);
+});
+
+for (const [name, separator] of Object.entries({ "a blank line": "", "an ATX heading": "# Heading" })) {
+  test(`README ends the search for a matching backtick at ${name}`, () => {
+    const readme = [
+      "An unmatched ` delimiter",
+      separator,
+      '<a title="` in an attribute',
+      '<!-- still in the attribute">link</a>',
+      "",
+      "~~~md",
+      "![Example](missing-example.svg)",
+      "~~~",
+      "![Real](missing-after-fence.svg)",
+    ].join("\n");
+    assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+      'README.md: image target "missing-after-fence.svg" is not a tracked file',
+    ]);
+  });
+}
+
 test("README removes fences before interpreting inline code and HTML comments", () => {
   const readme = [
     "Use `<!--` to start a comment.",
@@ -305,6 +355,22 @@ for (const [name, tag] of Object.entries({
     ]);
   });
 }
+
+test("README recognizes fences after a quote marker inside an HTML attribute", () => {
+  const readme = [
+    '<div title="first',
+    "> second",
+    '<!-- third">text</div>',
+    "",
+    "~~~md",
+    "![Example](missing-example.svg)",
+    "~~~",
+    "![Real](missing-after-fence.svg)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-after-fence.svg" is not a tracked file',
+  ]);
+});
 
 test("README checks a missing img srcset candidate alongside a tracked src", () => {
   assert.deepEqual(checked((d) => d.write("README.md",
