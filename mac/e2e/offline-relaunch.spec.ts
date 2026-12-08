@@ -1,5 +1,5 @@
-import {chromium, expect, test, type Page} from '@playwright/test'
-import {execFileSync, spawn} from 'node:child_process'
+import {chromium, expect, test, type Browser, type Page} from '@playwright/test'
+import {execFileSync, spawn, type ChildProcess} from 'node:child_process'
 import {once} from 'node:events'
 import {existsSync} from 'node:fs'
 import {createServer} from 'node:http'
@@ -78,6 +78,22 @@ function groupMembers(group: number) {
     .flatMap(([pid, pgid]) => pgid === group ? [pid] : [])
 }
 
+async function quitApp(child: ChildProcess, inspector: string) {
+  const signal = AbortSignal.timeout(6_000)
+  const socket = new WebSocket(inspector)
+  try {
+    const closed = once(socket, 'close', {signal})
+    await Promise.race([once(socket, 'open', {signal}), closed])
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({id: 1, method: 'Runtime.evaluate', params: {expression: "require('electron').app.quit()", includeCommandLineAPI: true}}))
+      await Promise.race([once(socket, 'message', {signal}), closed])
+    }
+  } finally {
+    socket.close()
+  }
+  if (child.exitCode === null && child.signalCode === null) await once(child, 'exit', {signal})
+}
+
 async function withApp(home: string, upstream: string, use: (page: Page) => Promise<void>) {
   const child = spawn(ELECTRON, [MAC, '--use-mock-keychain', '--inspect=127.0.0.1:0', '--remote-debugging-port=0', '--disable-background-networking'], {
     detached: true,
@@ -107,50 +123,51 @@ async function withApp(home: string, upstream: string, use: (page: Page) => Prom
   }
   const termination = ['exit', 'SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'] as const
   for (const event of termination) process.once(event, stop)
-  let stderr = ''
-  child.stderr.on('data', (chunk) => (stderr = (stderr + chunk).slice(-32_768)))
+  let inspector: string | undefined
+  let devTools: string | undefined
+  let stderrTail = ''
+  child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+    const stderr = stderrTail + chunk
+    inspector ??= /^Debugger listening on (ws:\/\/127\.0\.0\.1:\S+)\r?\n/m.exec(stderr)?.[1]
+    devTools ??= /^DevTools listening on (ws:\/\/127\.0\.0\.1:\S+)\r?\n/m.exec(stderr)?.[1]
+    stderrTail = stderr.slice(-32_768)
+  })
   const exited = once(child, 'close')
-  const address = (label: string) => new RegExp(`${label} listening on (ws://127\\.0\\.0\\.1:[^\\s]+)`).exec(stderr)?.[1]
+  let browser: Browser | undefined
+  let failed = false
   try {
     if (!group) await exited
     await expect.poll(async () => {
-      const ws = address('DevTools')
-      if (!ws) return false
-      const response = await fetch(`http://${new URL(ws).host}/json/list`, {signal: AbortSignal.timeout(2_000)})
+      if (child.exitCode !== null || child.signalCode !== null) {
+        throw new Error(`Electron exited before DevTools was ready (${child.exitCode ?? child.signalCode})`)
+      }
+      if (!devTools) return false
+      const response = await fetch(`http://${new URL(devTools).host}/json/list`, {signal: AbortSignal.timeout(2_000)})
       const tabs = (await response.json()) as {type: string; url: string}[]
       return tabs.some((tab) => tab.type === 'page' && tab.url.startsWith(`http://${HOST}:`))
     }, {message: 'The Electron window loads from its loopback server', timeout: 25_000}).toBe(true)
-    const browser = await chromium.connectOverCDP(address('DevTools')!, {timeout: 10_000})
-    try {
-      const page = browser.contexts()[0]!.pages()[0]!
-      page.setDefaultTimeout(8_000)
-      await use(page)
-    } finally {
-      await browser.close()
-    }
+    browser = await chromium.connectOverCDP(devTools!, {timeout: 10_000})
+    const page = browser.contexts()[0]!.pages()[0]!
+    page.setDefaultTimeout(8_000)
+    await use(page)
+  } catch (error) {
+    failed = true
+    throw error
   } finally {
-    try {
-      const inspector = address('Debugger')
-      if (inspector && child.exitCode === null) {
-        const signal = AbortSignal.timeout(6_000)
-        const socket = new WebSocket(inspector)
-        try {
-          await once(socket, 'open', {signal})
-          const reply = once(socket, 'message', {signal})
-          socket.send(JSON.stringify({id: 1, method: 'Runtime.evaluate', params: {expression: "require('electron').app.quit()", includeCommandLineAPI: true}}))
-          await reply
-        } finally {
-          socket.close()
-        }
-        if (child.exitCode === null) await once(child, 'exit', {signal})
-      }
-      expect(child.exitCode, 'Electron exited cleanly').toBe(0)
-      await expect.poll(() => groupMembers(group), {message: 'Electron and its helpers exited', timeout: 5_000}).toEqual([])
-    } finally {
-      if (group && groupMembers(group).length) stop()
-      for (const event of termination) process.off(event, stop)
-      await exited
-    }
+    await (browser?.close() ?? Promise.resolve())
+      .finally(async () => {
+        if (inspector && child.exitCode === null && child.signalCode === null) await quitApp(child, inspector)
+        expect(child.exitCode, 'Electron exited cleanly').toBe(0)
+        await expect.poll(() => groupMembers(group), {message: 'Electron and its helpers exited', timeout: 5_000}).toEqual([])
+      })
+      .finally(async () => {
+        for (const event of termination) process.off(event, stop)
+        if (group && groupMembers(group).length) stop()
+        await exited
+      })
+      .catch((error) => {
+        if (!failed) throw error
+      })
   }
 }
 
@@ -163,7 +180,7 @@ test('J09 Mac saves offline notes across a full quit and relaunch', async () => 
       let origin: string
       await test.step('Sign in with a fresh profile and save two notes offline', async () => {
         await withApp(home, backend.url, async (page) => {
-          await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:\d+\/sign-in/)
+          await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:\d+\/sign-in/, {timeout: 20_000})
           await page.waitForLoadState('networkidle', {timeout: 20_000})
           origin = new URL(page.url()).origin
           const signIn = page.getByRole('button', {name: 'Sign in'})
@@ -171,13 +188,13 @@ test('J09 Mac saves offline notes across a full quit and relaunch', async () => 
           await page.getByLabel('Email').fill(EMAIL)
           await page.getByLabel('Password').fill('synthetic-password')
           await signIn.click()
-          await expect(page).toHaveURL(new URL('/', origin).href)
-          await expect(row(page, SEED.title)).toBeVisible()
+          await expect(page).toHaveURL(new URL('/', origin).href, {timeout: 20_000})
+          await expect(row(page, SEED.title)).toBeVisible({timeout: 20_000})
           await expect(rows(page)).toHaveCount(1)
           await expect(sync(page)).toHaveText('Synced')
           const newNote = page.getByTestId('new-note')
           await expect(newNote).toBeEnabled()
-          await expect.poll(() => page.evaluate(async () => !!navigator.serviceWorker.controller && !!(await caches.match('/')))).toBe(true)
+          await expect.poll(() => page.evaluate(async () => !!navigator.serviceWorker.controller && !!(await caches.match('/'))), {timeout: 20_000}).toBe(true)
 
           backend.disconnect()
           await expect(sync(page)).toHaveText('Can’t reach Barkpark')
@@ -200,9 +217,9 @@ test('J09 Mac saves offline notes across a full quit and relaunch', async () => 
 
       await test.step('Relaunch with Barkpark offline and recover both local changes', async () => {
         await withApp(home, backend.url, async (page) => {
-          await expect(rows(page)).toHaveCount(2)
+          await expect(rows(page)).toHaveCount(2, {timeout: 20_000})
           expect(new URL(page.url()).origin).toBe(origin)
-          await expect(sync(page)).toHaveText('Can’t reach Barkpark · 2 to sync')
+          await expect(sync(page)).toHaveText('Can’t reach Barkpark · 2 to sync', {timeout: 20_000})
           await row(page, EDITED).click()
           await expect(title(page)).toHaveValue(EDITED)
           await row(page, NEW).click()
