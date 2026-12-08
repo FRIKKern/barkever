@@ -40,12 +40,12 @@ function identityFrom(env, ids) {
 }
 
 export function rehearsalIdentity(env, flag) {
-  if (env.CSC_NAME === undefined) {
-    if (flag === '--release') throw new Error('Release rehearsal requires CSC_NAME with a Developer ID Application name or SHA-1')
+  if (flag === '--release' && env.CSC_NAME === undefined) throw new Error('Release rehearsal requires CSC_NAME with a Developer ID Application name or SHA-1')
+  if (flag === '--ad-hoc') {
+    if (env.CSC_NAME !== undefined) throw new Error('--ad-hoc conflicts with CSC_NAME')
     return '-'
   }
-  if (flag === '--ad-hoc') throw new Error('--ad-hoc conflicts with CSC_NAME')
-  return identityFrom(env, keychainDeveloperIds()).hash
+  return identityFrom(env, keychainDeveloperIds())?.hash ?? '-'
 }
 
 function notaryFrom(env) {

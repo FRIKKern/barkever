@@ -1,7 +1,7 @@
 import {strict as assert} from 'node:assert'
 import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
+import {cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
 import {test} from 'node:test'
@@ -268,7 +268,7 @@ test('release signs the actual DMG, submits it, staples it and verifies it by th
   }
 })
 
-function packagingCli(t, identity = '-') {
+function packagingCli(t, identity = '-', buildArgs = []) {
   const root = mkdtempSync(join(tmpdir(), 'barkever-package-'))
   t.after(() => rmSync(root, {recursive: true, force: true}))
   const mac = join(root, 'mac')
@@ -322,8 +322,10 @@ function packagingCli(t, identity = '-') {
         assert.deepEqual(args, ['find-identity', '-v', '-p', 'codesigning'])
         return result(keychain)
       } else if (cmd === 'codesign') {
-        if (command === '--sign') writeFileSync(path, 'signed DMG')
-        else if (command === '-d') {
+        if (command === '--sign') {
+          assert.equal(args[1], identity)
+          writeFileSync(path, 'signed DMG')
+        } else if (command === '-d') {
           return readFileSync(path, 'utf8').startsWith('unsigned DMG')
             ? result('', path + ': code object is not signed at all\\n', 1)
             : result('', 'Executable=' + path)
@@ -345,15 +347,56 @@ function packagingCli(t, identity = '-') {
     syncBuiltinESMExports()
   `)
   const run = (script, args, env = {}) => spawnSync(process.execPath, ['--import', preload, join(mac, 'scripts', script), ...args], {encoding: 'utf8', env})
-  const built = run('build.mjs', identity === '-' ? [] : ['--release'])
-  assert.equal(built.status, 0, built.stderr)
-  return {image, rehearse: (args = [], env) => run('rehearse.mjs', args, env)}
+  const built = run('build.mjs', buildArgs)
+  assert.equal(built.status, 0, built.stdout + built.stderr)
+  return {image, digest: join(mac, 'node_modules/.barkever-ad-hoc-dmg-sha256'), rehearse: (args = [], env) => run('rehearse.mjs', args, env)}
 }
 
-test('bare rehearsal verifies an ad hoc build without an adjacent signing record', (t) => {
-  const {image, rehearse} = packagingCli(t)
+test('bare build and rehearsal use the only Developer ID in Keychain and ignore an adjacent record', (t) => {
+  const {image, rehearse} = packagingCli(t, h(3))
+  function passes() {
+    const {status, stdout, stderr} = rehearse()
+    assert.equal(status, 0, stdout + stderr)
+    assert.match(stdout, /stapler validate and spctl --assess \| pass /)
+    assert.ok(stdout.includes(authority))
+    assert.match(stdout, /spctl --assess --type execute \| pass /)
+    assert.match(stdout, /\| quit \| pass /)
+  }
+  passes()
+  writeFileSync(`${image}.signing.json`, JSON.stringify({identity: '-'}))
+  passes()
+
+  const mismatch = rehearse([], {MOCK_APP_MISMATCH: '1'})
+  assert.equal(mismatch.status, 1, mismatch.stdout + mismatch.stderr)
+  assert.match(mismatch.stdout, /app failed to satisfy code requirement/)
+  assert.doesNotMatch(mismatch.stdout, /\| launch /)
+})
+
+test('bare owner rehearsal rejects a tampered or ad hoc DMG even with a forged sidecar', (t) => {
+  const {image, rehearse} = packagingCli(t, h(3))
+  for (const contents of ['signed DMG tampered', 'unsigned DMG']) {
+    writeFileSync(image, contents)
+    writeFileSync(`${image}.signing.json`, JSON.stringify({identity: '-', sha256: createHash('sha256').update(contents).digest('hex')}))
+    const {status, stdout, stderr} = rehearse()
+    assert.equal(status, 1, stdout + stderr)
+    assert.match(stdout, /codesign --verify failed/)
+    assert.doesNotMatch(stdout, /\| mount DMG /)
+  }
+})
+
+test('bare rehearsal refuses ambiguous Developer IDs even with an adjacent signing record', (t) => {
+  const {image, rehearse} = packagingCli(t, h(3))
+  writeFileSync(`${image}.signing.json`, JSON.stringify({identity: h(3)}))
+  const {status, stdout, stderr} = rehearse([], {MOCK_KEYCHAIN: listing(devId(3), devId(7))})
+  assert.equal(status, 1, stdout + stderr)
+  assert.match(stdout, /2 Developer ID Application identities in the keychain/)
+  assert.doesNotMatch(stdout, /\| mount DMG /)
+})
+
+test('bare build and rehearsal with no Developer ID use the local checksum and ignore an adjacent record', (t) => {
+  const {image, digest, rehearse} = packagingCli(t)
   const record = `${image}.signing.json`
-  rmSync(record, {force: true})
+  assert.equal(readFileSync(digest, 'utf8'), `${createHash('sha256').update(readFileSync(image)).digest('hex')}\n`)
   function passes(args) {
     const {status, stdout, stderr} = rehearse(args)
     assert.equal(status, 0, stdout + stderr)
@@ -398,10 +441,10 @@ test('a forged ad hoc sidecar cannot downgrade explicit release rehearsal', (t) 
 })
 
 test('release rehearsal pins both artifacts using CSC_NAME and ignores the adjacent record', (t) => {
-  const {image, rehearse} = packagingCli(t, h(3))
+  const {image, rehearse} = packagingCli(t, h(3), ['--release'])
   writeFileSync(`${image}.signing.json`, JSON.stringify({identity: h(7)}))
   for (const args of [[], ['--release']]) {
-    const valid = rehearse(args, {CSC_NAME: `Developer ID Application: ${jane}`})
+    const valid = rehearse(args, {CSC_NAME: `Developer ID Application: ${jane}`, MOCK_KEYCHAIN: listing(devId(7, 'Other Developer (TEAM222222)'), devId(3))})
     assert.equal(valid.status, 0, valid.stdout + valid.stderr)
     assert.match(valid.stdout, /stapler validate and spctl --assess \| pass /)
     assert.match(valid.stdout, /spctl --assess --type execute \| pass /)
@@ -415,13 +458,18 @@ test('release rehearsal pins both artifacts using CSC_NAME and ignores the adjac
   assert.doesNotMatch(mismatch.stdout, /\| launch /)
 })
 
-test('release rehearsal rejects a notarized DMG whose sidecar advertises a different Developer ID', (t) => {
+test('bare owner and release rehearsal reject a notarized DMG from a different Developer ID with a matching sidecar', (t) => {
   const {image, rehearse} = packagingCli(t, h(7))
   writeFileSync(`${image}.signing.json`, JSON.stringify({identity: h(7)}))
-  const {status, stdout, stderr} = rehearse(['--release'], {CSC_NAME: h(3), MOCK_KEYCHAIN: listing(devId(3), devId(7))})
-  assert.equal(status, 1, stdout + stderr)
-  assert.match(stdout, /DMG failed to satisfy code requirement/)
-  assert.doesNotMatch(stdout, /\| mount DMG /)
+  for (const [args, env] of [
+    [[], {MOCK_KEYCHAIN: listing(devId(3))}],
+    [['--release'], {CSC_NAME: h(3), MOCK_KEYCHAIN: listing(devId(3), devId(7))}],
+  ]) {
+    const {status, stdout, stderr} = rehearse(args, env)
+    assert.equal(status, 1, stdout + stderr)
+    assert.match(stdout, /DMG failed to satisfy code requirement/)
+    assert.doesNotMatch(stdout, /\| mount DMG /)
+  }
 })
 
 test('release rehearsal requires an explicit trusted identity even with a signed build and its sidecar', (t) => {
