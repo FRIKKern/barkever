@@ -439,7 +439,7 @@ for (const tag of ["pre", "script", "style", "textarea"]) {
     const readme = [
       `<${tag} title="first`,
       "",
-      `<!-- literal attribute text">demo</${tag}>`,
+      `${tag === "pre" ? "<!--" : "&lt;!--"} literal attribute text">demo</${tag}>`,
       "",
       "~~~md",
       "![Example](missing-example.svg)",
@@ -469,7 +469,7 @@ test("README treats quote and fence markers and an HTML comment in a pre block a
   ]);
 });
 
-test("README checks the image between a textarea placeholder and a real comment", () => {
+test("README checks images after the comment following a filtered textarea", () => {
   const readme = [
     "<textarea>",
     "~~~md",
@@ -477,9 +477,11 @@ test("README checks the image between a textarea placeholder and a real comment"
     "~~~",
     "</textarea>",
     "",
-    "![Real](missing-real.svg)",
+    "![Hidden](missing-example.svg)",
     "",
     "<!-- Notes -->",
+    "",
+    "![Real](missing-real.svg)",
   ].join("\n");
   assert.deepEqual(checked((d) => d.write("README.md", readme)), [
     'README.md: image target "missing-real.svg" is not a tracked file',
@@ -555,8 +557,17 @@ const readmeParsingRegressions = [
     lines: ['Example <span title="', "<!--", "~~~md", "-->", "![Real](missing-real.svg)"],
   },
   {
-    name: "checks an HTML image after a textarea nested in a div",
-    lines: ["<div>", "<textarea>", "<!-- literal placeholder", "</textarea>", '<img src="missing-real.svg">', "<!-- Notes -->", "</div>"],
+    name: "checks only visible HTML images after a filtered textarea nested in a div",
+    lines: [
+      "<div>",
+      "<textarea>",
+      "<!-- literal placeholder",
+      "</textarea>",
+      '<img src="missing-example.svg">',
+      "<!-- Notes -->",
+      '<img src="missing-real.svg">',
+      "</div>",
+    ],
   },
   {
     name: "checks only HTML images in raw HTML blocks",
@@ -791,6 +802,65 @@ test("README does not scan image-like syntax inside CommonMark and GFM autolinks
     'README.md: image target "missing-real.svg" is not a tracked file',
   ]);
 });
+
+test("README checks an image whose label contains a nested link with brackets in its title", () => {
+  const readme = [
+    '![Logo [caption](guide.md "Section ] continued")](missing-logo.svg)',
+    '![Other ![Nested](not-rendered.svg "Details [inside")](missing-other.svg)',
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-logo.svg" is not a tracked file',
+    'README.md: image target "missing-other.svg" is not a tracked file',
+  ]);
+});
+
+test("README keeps lazy Setext-like lines inside a quoted code span", () => {
+  const readme = [
+    "> Here is an `example",
+    "===",
+    "![Example](missing-example.svg)`",
+    "",
+    "> A heading with a literal `",
+    "> ===",
+    "![Real](missing-real.svg)`",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-real.svg" is not a tracked file',
+  ]);
+});
+
+test("README only consumes lowercase www. GFM autolinks", () => {
+  const readme = [
+    "See WWW.example.test/![Logo](missing-logo.svg)",
+    "See Www.example.test/![Logo](missing-other.svg)",
+    "See www.example.test/![Literal](missing-example.svg)",
+    "See HTTPS://example.test/![Literal](missing-http-example.svg)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-logo.svg" is not a tracked file',
+    'README.md: image target "missing-other.svg" is not a tracked file',
+  ]);
+});
+
+for (const tag of ["title", "textarea", "style", "xmp", "iframe", "noembed", "noframes", "script", "plaintext"]) {
+  test(`README follows GFM tagfilter for inline and block ${tag} markup`, () => {
+    const readme = [
+      `Example <${tag}>![Logo](missing-logo.svg)</${tag}>`,
+      "",
+      `<${tag.toUpperCase()}>`,
+      "![Literal](missing-example.svg)",
+      '<img src="missing-html.svg">',
+      `</${tag.toUpperCase()}>`,
+      "",
+      "![After](missing-after.svg)",
+    ].join("\n");
+    assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+      'README.md: image target "missing-html.svg" is not a tracked file',
+      'README.md: image target "missing-logo.svg" is not a tracked file',
+      'README.md: image target "missing-after.svg" is not a tracked file',
+    ]);
+  });
+}
 
 test("README checks a missing img srcset candidate alongside a tracked src", () => {
   assert.deepEqual(checked((d) => d.write("README.md",

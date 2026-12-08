@@ -101,6 +101,12 @@ function closingBackticks(text, ticks, offset) {
 }
 
 const rawHtmlTag = /<(\/?)([a-z][a-z\d-]*)(?=[\s/>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/iy;
+const gfmFilteredTag = /^(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)$/i;
+
+function filterHtmlBlock(text) {
+  return text.replace(/<\/?([a-z][a-z\d-]*)(?=[ \t\n\v\f\r]|\/?>)/gi,
+    (tag, name) => gfmFilteredTag.test(name) ? "&lt;" + tag.slice(1) : tag);
+}
 
 function htmlTokenAt(text, start, inline = false) {
   const rest = text.slice(start);
@@ -126,6 +132,7 @@ function htmlTokenAt(text, start, inline = false) {
 }
 
 function afterHtmlToken(text, token) {
+  if (!token.closing && token.name === "plaintext") return text.length;
   if (token.closing || !/^(?:script|style|textarea|title|iframe|xmp|noembed|noframes)$/.test(token.name)) return token.end;
   const close = new RegExp(`</${token.name}(?=[\\s/>])[^>]*>`, "gi");
   close.lastIndex = token.end;
@@ -153,7 +160,7 @@ function afterAutolink(text, start) {
 }
 
 function afterGfmUrl(text, start, prefix) {
-  const www = prefix.toLowerCase() === "www.";
+  const www = prefix === "www.";
   const before = text[start - 1] ?? "";
   if (www ? (before && !/[\s*_~(]/.test(before)) : /[a-z\d]/i.test(before)) return;
   const domain = /[a-z\d_-]+(?:\.[a-z\d_-]+)*/iy;
@@ -274,8 +281,9 @@ function imageLabelEnd(text, start) {
     if (marker[0] === "[") depth++;
     else if (marker[0] === "]") {
       if (!--depth) return marker.index;
-    }
-    else if (marker[0][0] === "`") {
+      const link = inlineLinkDestination(text, markers.lastIndex);
+      if (link) markers.lastIndex = link.end;
+    } else if (marker[0][0] === "`") {
       const end = closingBackticks(text, marker[0], markers.lastIndex);
       if (end !== undefined) markers.lastIndex = end;
     } else if (marker[0] === "<") {
@@ -322,7 +330,7 @@ function* markdownTokens(text) {
       if (!link) continue;
       openLinks = 0;
       markers.lastIndex = link.end;
-    } else if (!openLinks && /^(?:(?:https?|ftp):\/\/|www\.)$/i.test(marker[0])) {
+    } else if (!openLinks && (marker[0] === "www." || /^(?:https?|ftp):\/\/$/i.test(marker[0]))) {
       const end = afterGfmUrl(text, marker.index, marker[0]);
       if (end !== undefined) markers.lastIndex = end;
     }
@@ -380,6 +388,7 @@ function* readmeBlocks(readme) {
     }
 
     const endedContainers = containers.splice(continued);
+    const atBlockStart = !paragraph.length || !sameContainer;
     while (!htmlBlock) {
       const quote = stripQuote(content, column);
       if (quote) {
@@ -390,7 +399,7 @@ function* readmeBlocks(readme) {
 
       const openedContainer = containers.length > continued;
       const previousKind = openedContainer ? undefined : endedContainers[0]?.kind;
-      const itemStart = openingListItem(content, !paragraph.length || openedContainer, previousKind);
+      const itemStart = openingListItem(content, atBlockStart || openedContainer, previousKind);
       if (!itemStart) break;
 
       const [, before, bullet, number, punctuation, padding, item] = itemStart;
@@ -406,11 +415,11 @@ function* readmeBlocks(readme) {
     const openedContainer = containers.length > continued;
     if (!htmlBlock) {
       fence = openingFence(content);
-      htmlBlock = openingHtmlBlock(content, !paragraph.length || openedContainer);
+      htmlBlock = openingHtmlBlock(content, atBlockStart || openedContainer);
     }
 
     const standalone = blankLine.test(content) || atxHeading.test(content) || thematicBreak.test(content)
-      || (paragraph.length && setextUnderline.test(content));
+      || (paragraph.length && sameContainer && !openedContainer && setextUnderline.test(content));
     if (!htmlBlock && htmlLines.length) {
       yield { html: true, text: htmlLines.join("\n") };
       htmlLines = [];
@@ -483,10 +492,12 @@ function* readmeImageTargets(readme) {
     offset += fragment.length + 1;
   };
   for (const { html, text } of readmeBlocks(readme)) {
-    if (html) append(text);
+    if (html) append(filterHtmlBlock(text));
     else for (const token of markdownTokens(text)) {
-      if (token.target === undefined) append(text.slice(token.start, token.end));
-      else {
+      if (token.target === undefined) {
+        const markup = text.slice(token.start, token.end);
+        append(gfmFilteredTag.test(token.name) ? "&lt;" + markup.slice(1) : markup);
+      } else {
         inlineImages.set(offset, token.target);
         append("<img>");
       }
