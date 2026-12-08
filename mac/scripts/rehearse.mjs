@@ -1,21 +1,22 @@
 #!/usr/bin/env node
 import {_electron as electron} from '@playwright/test'
 import {spawnSync} from 'node:child_process'
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync} from 'node:fs'
+import {constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {failedRequests} from './failed-requests.mjs'
-import {assessApp, verifyApp, verifyDmg} from './signature.mjs'
+import {assessApp, sha256, verifyApp, verifyDmg, verifyUnsignedDmg} from './signature.mjs'
 
 const args = process.argv.slice(2)
-if (args.length && (args.length !== 1 || args[0] !== '--ad-hoc')) throw new Error('Usage: node mac/scripts/rehearse.mjs [--ad-hoc]')
-const adHoc = args[0] === '--ad-hoc'
+if (args.length && (args.length !== 1 || !['--ad-hoc', '--release'].includes(args[0]))) throw new Error('Usage: node mac/scripts/rehearse.mjs [--ad-hoc|--release]')
 
 const MAC = fileURLToPath(new URL('..', import.meta.url))
 const {version} = JSON.parse(readFileSync(join(MAC, 'package.json'), 'utf8'))
-const dmg = join(MAC, 'dist', `Barkever-${version}-${process.arch}.dmg`)
+const name = `Barkever-${version}-${process.arch}.dmg`
+const dmg = join(MAC, 'dist', name)
 const shot = join(MAC, 'dist', 'rehearsal.png')
 const home = mkdtempSync('/tmp/barkever-rehearsal-')
+const image = join(home, name)
 const mount = join(home, 'mount')
 const app = join(home, 'Applications', 'Barkever.app')
 const rows = []
@@ -37,15 +38,28 @@ let barkever
 let child
 try {
   if (!existsSync(dmg)) throw new Error(`no DMG at ${dmg}; run node mac/scripts/build.mjs first`)
-  if (!adHoc) await step('DMG signature, stapler validate and spctl --assess', () => verifyDmg(dmg))
-  await step('mount DMG', () => (sh('hdiutil', ['attach', dmg, '-nobrowse', '-readonly', '-mountpoint', mount]), dmg))
+  const record = `${dmg}.signing.json`
+  if (!existsSync(record)) throw new Error(`no signing record at ${record}; run node mac/scripts/build.mjs first`)
+  const {identity, sha256: digest} = JSON.parse(readFileSync(record, 'utf8'))
+  const adHoc = identity === '-'
+  if (!adHoc && (typeof identity !== 'string' || !/^[0-9A-F]{40}$/.test(identity))) throw new Error('invalid signing identity in the build record')
+  if (args[0] === '--release' && adHoc) throw new Error('expected a Developer ID build')
+  if (args[0] === '--ad-hoc' && !adHoc) throw new Error('expected an ad hoc build')
+  copyFileSync(dmg, image, constants.COPYFILE_FICLONE)
+  if (adHoc) {
+    if (digest !== await sha256(image)) throw new Error('ad hoc DMG does not match the build')
+    verifyUnsignedDmg(image)
+  } else {
+    await step('DMG signature, stapler validate and spctl --assess', () => verifyDmg(image, identity))
+  }
+  await step('mount DMG', () => (sh('hdiutil', ['attach', image, '-nobrowse', '-readonly', '-mountpoint', mount]), dmg))
   await step('copy to Applications', () => {
     mkdirSync(join(home, 'Applications'))
     sh('ditto', [join(mount, 'Barkever.app'), app])
     sh('hdiutil', ['detach', mount])
     return app
   })
-  await step('app signature, codesign --verify --deep --strict and hardened runtime', () => verifyApp(app, adHoc ? '-' : undefined))
+  await step('app signature, codesign --verify --deep --strict and hardened runtime', () => verifyApp(app, identity))
   if (!adHoc) await step('spctl --assess --type execute', () => assessApp(app))
   await step('launch', async () => {
     barkever = await electron.launch({

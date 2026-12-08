@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 import {execFileSync} from 'node:child_process'
-import {createHash} from 'node:crypto'
-import {cpSync, createReadStream, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs'
+import {cpSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {bundlePackages} from './bundle-imports.mjs'
 import {installedClosure} from './installed.mjs'
-import {verifyApp} from './signature.mjs'
+import {sha256, verifyApp} from './signature.mjs'
 import {developerIds, notarizeDmg, signing} from './signing.mjs'
 
 if (process.platform !== 'darwin') {
@@ -75,11 +74,11 @@ try {
     const archive = join(output, name)
     const manifest = `update-${process.arch}.json`
     run('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, archive])
-    const hash = createHash('sha256')
-    for await (const chunk of createReadStream(archive)) hash.update(chunk)
-    writeFileSync(join(output, manifest), `${JSON.stringify({version: mac.version, url: `./${name}`, sha256: hash.digest('hex')}, null, 2)}\n`)
+    writeFileSync(join(output, manifest), `${JSON.stringify({version: mac.version, url: `./${name}`, sha256: await sha256(archive)}, null, 2)}\n`)
     artifacts.push(name, manifest)
   }
+  const signature = identity === '-' ? {identity, sha256: await sha256(join(output, dmg))} : {identity}
+  writeFileSync(join(output, `${dmg}.signing.json`), `${JSON.stringify(signature)}\n`)
   rmSync(OUT, {recursive: true, force: true})
   renameSync(output, OUT)
   for (const name of artifacts) console.log(`Built ${join(OUT, name)}`)

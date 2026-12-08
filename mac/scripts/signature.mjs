@@ -1,4 +1,6 @@
 import {spawnSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
+import {createReadStream} from 'node:fs'
 
 const DEVELOPER_ID = 'anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
 
@@ -57,4 +59,17 @@ export function verifyDmg(dmg, hash, run = runApple) {
   verifyDeveloperId(dmg, hash, run)
   run('xcrun', ['stapler', 'validate', dmg])
   return assess(dmg, ['--type', 'open', '--context', 'context:primary-signature'], run)
+}
+
+export function verifyUnsignedDmg(dmg) {
+  const result = spawnSync('codesign', ['-d', dmg], {encoding: 'utf8', env: {...process.env, LC_ALL: 'C'}})
+  if (result.error || result.status !== 1 || result.stderr.trimEnd() !== `${dmg}: code object is not signed at all`) {
+    throw new Error('expected an unsigned ad hoc DMG')
+  }
+}
+
+export async function sha256(path) {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  return hash.digest('hex')
 }

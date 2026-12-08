@@ -1,7 +1,9 @@
 import {strict as assert} from 'node:assert'
-import {mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
+import {spawnSync} from 'node:child_process'
+import {createHash} from 'node:crypto'
+import {cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {join} from 'node:path'
+import {dirname, join} from 'node:path'
 import {test} from 'node:test'
 import {fileURLToPath} from 'node:url'
 import {bareImports, bundlePackages} from './bundle-imports.mjs'
@@ -264,6 +266,139 @@ test('release signs the actual DMG, submits it, staples it and verifies it by th
     assert.throws(() => notarizeDmg(dmg, h(3), args, run), /notarytool (did not accept|returned an invalid response)/)
     assert.deepEqual(calls, expected)
   }
+})
+
+function packagingCli(t, identity = '-') {
+  const root = mkdtempSync(join(tmpdir(), 'barkever-package-'))
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  const mac = join(root, 'mac')
+  const image = join(mac, 'dist', `Barkever-1.0.0-${process.arch}.dmg`)
+  const put = (file, contents) => {
+    mkdirSync(dirname(file), {recursive: true})
+    writeFileSync(file, contents)
+  }
+  cpSync(fileURLToPath(new URL('.', import.meta.url)), join(mac, 'scripts'), {recursive: true})
+  put(join(mac, 'package.json'), JSON.stringify({version: '1.0.0', dependencies: {}}))
+  put(join(mac, 'src/main.ts'), '')
+  put(join(root, 'app/dist/client/index.html'), '')
+  put(join(root, 'app/dist/server/server.js'), '')
+  put(join(mac, 'node_modules/electron/package.json'), '{"version":"1.0.0"}')
+  put(join(mac, 'node_modules/@playwright/test/index.js'), `
+    exports._electron = {launch: async () => ({
+      process: () => ({pid: 1, exitCode: 0}),
+      firstWindow: async () => ({
+        getByRole: () => ({waitFor: async () => {}}),
+        evaluate: async (fn) => String(fn).includes('serviceWorker') ? 'http://localhost/sw.js' : [],
+        screenshot: async () => {},
+        title: async () => 'Barkever',
+        url: () => 'http://localhost/'
+      }),
+      close: async () => {}
+    })}
+  `)
+  const preload = join(root, 'mock-apple.mjs')
+  put(preload, `
+    import assert from 'node:assert/strict'
+    import child from 'node:child_process'
+    import {mkdirSync, readFileSync, writeFileSync} from 'node:fs'
+    import {syncBuiltinESMExports} from 'node:module'
+    import {join} from 'node:path'
+    Object.defineProperty(process, 'platform', {value: 'darwin'})
+    const identity = ${JSON.stringify(identity)}
+    const result = (stdout = '', stderr = '', status = 0) => ({stdout, stderr, status})
+    child.execFileSync = (cmd, args) => {
+      if (cmd === 'security') return identity === '-' ? '' : ${JSON.stringify(listing([identity, authority]))}
+      if (cmd.endsWith('/electron-builder')) {
+        const {directories: {output}} = JSON.parse(readFileSync(args.at(-1), 'utf8'))
+        mkdirSync(join(output, process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'Barkever.app'), {recursive: true})
+        writeFileSync(join(output, 'Barkever-1.0.0-' + process.arch + '.dmg'), 'unsigned DMG')
+      } else if (cmd === '/usr/bin/ditto') writeFileSync(args.at(-1), 'updater ZIP')
+      else assert.ok(['pnpm', 'xcrun'].includes(cmd), cmd)
+    }
+    child.spawnSync = (cmd, args) => {
+      const [command] = args
+      const path = args.at(-1)
+      if (cmd === 'codesign') {
+        if (command === '--sign') writeFileSync(path, 'signed DMG')
+        else if (command === '-d') {
+          return readFileSync(path, 'utf8') === 'unsigned DMG'
+            ? result('', path + ': code object is not signed at all\\n', 1)
+            : result('', 'Executable=' + path)
+        } else if (command === '-dv') return result('', identity === '-' ? ${JSON.stringify(adHoc)} : ${JSON.stringify(developer)})
+        else if (args.includes('-R')) {
+          const isDmg = path.endsWith('.dmg')
+          if (isDmg && readFileSync(path, 'utf8') !== 'signed DMG') return result('', 'code object is not signed at all', 1)
+          assert.equal(args[3], ${JSON.stringify(requirement)} + ' and certificate leaf = H"' + identity + '"')
+          if (!isDmg && process.env.MOCK_APP_MISMATCH) return result('', 'app failed to satisfy code requirement', 1)
+        }
+      } else if (cmd === 'xcrun' && command === 'notarytool') return result('{"status":"Accepted"}')
+      else if (cmd === 'spctl') return result('', ${JSON.stringify(notarized)})
+      else assert.ok(['xcrun', 'hdiutil', 'ditto'].includes(cmd), cmd)
+      return result()
+    }
+    syncBuiltinESMExports()
+  `)
+  const run = (script, args, env = {}) => spawnSync(process.execPath, ['--import', preload, join(mac, 'scripts', script), ...args], {encoding: 'utf8', env})
+  const built = run('build.mjs', identity === '-' ? [] : ['--release'])
+  assert.equal(built.status, 0, built.stderr)
+  return {image, rehearse: (args = [], env) => run('rehearse.mjs', args, env)}
+}
+
+test('bare rehearsal passes on the intentional ad hoc output of the build CLI', (t) => {
+  const {rehearse} = packagingCli(t)
+  for (const args of [[], ['--ad-hoc']]) {
+    const {status, stdout, stderr} = rehearse(args)
+    assert.equal(status, 0, stdout + stderr)
+    assert.match(stdout, /signed ad hoc/)
+    assert.match(stdout, /\| quit \| pass /)
+    assert.doesNotMatch(stdout, /spctl/)
+  }
+})
+
+test('rehearsal refuses to use the ad hoc path on changed or signed images', (t) => {
+  const {image, rehearse} = packagingCli(t)
+  function refusesBeforeMount({status, stdout, stderr}, reason) {
+    assert.equal(status, 1, stdout + stderr)
+    assert.match(stdout, reason)
+    assert.doesNotMatch(stdout, /\| mount DMG /)
+  }
+  refusesBeforeMount(rehearse(['--release']), /expected a Developer ID build/)
+  writeFileSync(image, 'changed DMG')
+  refusesBeforeMount(rehearse(), /ad hoc DMG does not match the build/)
+  writeFileSync(image, 'signed DMG')
+  writeFileSync(`${image}.signing.json`, JSON.stringify({identity: '-', sha256: createHash('sha256').update('signed DMG').digest('hex')}))
+  refusesBeforeMount(rehearse(), /expected an unsigned ad hoc DMG/)
+})
+
+test('release rehearsal pins both artifacts and never falls back when a release check fails', (t) => {
+  const {image, rehearse} = packagingCli(t, h(3))
+  const valid = rehearse()
+  assert.equal(valid.status, 0, valid.stdout + valid.stderr)
+  assert.match(valid.stdout, /stapler validate and spctl --assess \| pass /)
+  assert.match(valid.stdout, /spctl --assess --type execute \| pass /)
+  const local = rehearse(['--ad-hoc'])
+  assert.equal(local.status, 1, local.stdout + local.stderr)
+  assert.match(local.stdout, /expected an ad hoc build/)
+  const mismatch = rehearse(['--release'], {MOCK_APP_MISMATCH: '1'})
+  assert.equal(mismatch.status, 1, mismatch.stdout + mismatch.stderr)
+  assert.match(mismatch.stdout, /app failed to satisfy code requirement/)
+  assert.doesNotMatch(mismatch.stdout, /\| launch /)
+  writeFileSync(image, 'unsigned DMG')
+  for (const args of [[], ['--release']]) {
+    const {status, stdout, stderr} = rehearse(args)
+    assert.equal(status, 1, stdout + stderr)
+    assert.match(stdout, /code object is not signed at all/)
+    assert.doesNotMatch(stdout, /\| mount DMG /)
+  }
+  const record = `${image}.signing.json`
+  writeFileSync(record, '{"identity":[]}')
+  const invalid = rehearse()
+  assert.equal(invalid.status, 1, invalid.stdout + invalid.stderr)
+  assert.match(invalid.stdout, /invalid signing identity/)
+  renameSync(record, `${record}.old`)
+  const missing = rehearse()
+  assert.equal(missing.status, 1, missing.stdout + missing.stderr)
+  assert.match(missing.stdout, /no signing record/)
 })
 
 test('bundle imports keep bare package names and drop relative, absolute, node: and non-package strings', () => {
