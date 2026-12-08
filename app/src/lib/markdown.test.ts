@@ -95,11 +95,13 @@ test('the Markdown reads like Markdown: front matter, title, marks, lists, tasks
       '',
       '- Hull',
       '- Sails',
+      '',
       '  3. Main',
       '  4. *Jib*',
       '',
       '- [x] Check the engine',
       '- [ ] Fill the tank',
+      '',
       '  - [ ] Diesel',
       '',
       '````sh',
@@ -262,4 +264,33 @@ test('files: Markdown and text are taken, big or other files are skipped with th
 
 test('notebook files get safe, unique names, unicode kept', () => {
   assert.deepEqual(fileNames(['Plan', 'plan', 'a/b: c?', '', '  ', 'Øl på brygga', '.hidden']), ['Plan.md', 'plan 2.md', 'a - b - c.md', 'Untitled.md', 'Untitled 2.md', 'Øl på brygga.md', 'hidden.md'])
+})
+
+test('filename truncation keeps a whole supplementary character and names are unique under Unicode normalization', () => {
+  const stem = 'a'.repeat(99)
+  assert.deepEqual(fileNames([`${stem}🚤z`, 'Ébauche', 'E\u0301BAUCHE']), [`${stem}🚤.md`, 'Ébauche.md', 'E\u0301BAUCHE 2.md'])
+  const long = '🚤'.repeat(100)
+  assert.deepEqual(fileNames([long, long, 'A\u007fB', 'A\ud800B']), [`${'🚤'.repeat(62)}.md`, `${'🚤'.repeat(62)} 2.md`, 'A - B.md', 'A\ufffdB.md'])
+})
+
+test('inline code keeps significant padding and literal backticks on round-trip', () => {
+  const content: Inline[] = [' x ', '  ', '`x', 'x`', ' x y', 'x y ', 'a`b'].flatMap((value) => [{type: 'code', value}, text(' / ')])
+  content.pop()
+  const n = note('code-spans', 'Code', [{id: 'p', type: 'paragraph', content}])
+  const md = toMarkdown(n, {title})
+  assert.equal(md, '# Code\n\n`  x  ` / `  ` / `` `x `` / `` x` `` / ` x y` / `x y ` / ``a`b``\n')
+  assert.deepEqual(fromMarkdown(md, read()).blocks[0].content, content)
+})
+
+test('nested paragraphs stay separate from each other and from their list item', () => {
+  const n = note('details', 'Details', [{id: 'l', type: 'list', ordered: false, items: [
+    {content: [text('Parent')], children: [
+      {id: 'a', type: 'paragraph', content: [text('First paragraph')]},
+      {id: 'b', type: 'paragraph', content: [text('Second paragraph')]},
+    ]},
+    {content: [text('Sibling')]},
+  ]}])
+  const {blocks} = fromMarkdown(toMarkdown(n, {title}), read())
+  assert.deepEqual(noIds(blocks), noIds(n.blocks))
+  clean(blocks)
 })

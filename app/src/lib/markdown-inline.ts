@@ -190,7 +190,8 @@ export function parseInline(s: string, resolve: Resolve, depth = 0): Inline[] {
     if (!d?.href) return null
     TITLE_END.lastIndex = d.next
     if (!TITLE_END.test(s)) return null
-    return {href: d.href, label: parseInline(s.slice(i + 1, end), resolve, depth + 1), next: TITLE_END.lastIndex}
+    const next = TITLE_END.lastIndex
+    return {href: d.href, label: parseInline(s.slice(i + 1, end), resolve, depth + 1), next}
   }
 
   const head: Cell = {node: null, raw: '', prev: null, next: null}
