@@ -92,6 +92,28 @@ test('the block order comes from the push that proved it landed, not from a late
   assert.deepEqual(out?.body?.blocks.map((x) => x.id), ['a', 'c', 'b'])
 })
 
+test('a remote reorder survives a queued title edit whether or not an unconfirmed push also reordered', () => {
+  const [a, b, c] = [p('a', 'A'), p('b', 'B'), p('c', 'C')]
+  const base = note('r1', 'T', [a, b, c])
+  const mine = {...base, title: 'Typed offline'}
+  const theirs = note('r2', 'T', [b, a, c])
+  for (const attempt of [mine, {...mine, body: {blocks: [c, a, b]}}]) {
+    const out = merged(base, [attempt], mine, theirs)
+    assert.equal(out?.title, 'Typed offline')
+    assert.deepEqual(out?.body?.blocks.map((x) => x.id), ['b', 'a', 'c'])
+  }
+})
+
+test('an echoed reorder is the base for a later local undo even when other server fields changed', () => {
+  const [a, b, c] = [p('a', 'A'), p('b', 'B'), p('c', 'C')]
+  const base = note('r1', 'T', [a, b, c])
+  const attempt = note('r1', 'T', [b, a, c])
+  const theirs = note('r2', 'Renamed elsewhere', [b, a, c])
+  const out = merged(base, [attempt], base, theirs)
+  assert.equal(out?.title, 'Renamed elsewhere')
+  assert.deepEqual(out?.body?.blocks.map((x) => x.id), ['a', 'b', 'c'])
+})
+
 test('a copy key the base already held proves nothing: it was on the server before my push', () => {
   const held = copy('local-1~a', {title: 'Old'}, ['title'])
   const base = note('r1', 'T', [], {conflicts: [held]})
