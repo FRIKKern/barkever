@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
+import {once} from 'node:events'
 import fs, {linkSync, readFileSync, readdirSync, writeFileSync} from 'node:fs'
 import {syncBuiltinESMExports} from 'node:module'
 import {dirname, join} from 'node:path'
 import {test} from 'node:test'
+import {Worker} from 'node:worker_threads'
 import {testDir} from './ai/fakes.ts'
 import {installPort, savedPort} from './port.ts'
 import {serverEnv} from './server-env.ts'
@@ -48,6 +50,55 @@ test('installing over a corrupt port replaces the file atomically', async () => 
   assert.equal(readFileSync(file, 'utf8'), '41001\n')
   assert.equal(readFileSync(original, 'utf8'), 'corrupt\n')
   assert.deepEqual(readdirSync(dir).sort(), ['original', 'port'])
+})
+
+test('concurrent repairs agree after both callers read the corrupt port', {timeout: 30_000}, async (t) => {
+  const dir = testDir('barkever-port-')
+  const file = join(dir, 'port')
+  writeFileSync(file, 'corrupt\n')
+  const gate = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
+  const workers = [41001, 41002].map((port) => new Worker(`
+    const fs = require('node:fs')
+    const {syncBuiltinESMExports} = require('node:module')
+    const {parentPort, workerData: {file, gate, moduleUrl, port}} = require('node:worker_threads')
+    const read = fs.readFileSync
+    let corruptReads = 0
+    fs.readFileSync = (...args) => {
+      const value = read(...args)
+      if (args[0] === file && value === 'corrupt\\n' && ++corruptReads === 2) {
+        parentPort.postMessage('corrupt read')
+        if (Atomics.wait(gate, 0, 0, 30_000) === 'timed-out') throw new Error('Repair gate timed out')
+      }
+      return value
+    }
+    syncBuiltinESMExports()
+    import(moduleUrl).then(async ({installPort}) => {
+      parentPort.postMessage(await installPort(file, async () => port))
+    }).catch((error) => { throw error })
+  `, {eval: true, workerData: {file, gate, moduleUrl: new URL('./port.ts', import.meta.url).href, port}}))
+  t.after(async () => { await Promise.all(workers.map((worker) => worker.terminate())) })
+
+  assert.deepEqual(await Promise.all(workers.map((worker) => once(worker, 'message'))), [['corrupt read'], ['corrupt read']])
+  const results = Promise.all(workers.map((worker) => once(worker, 'message')))
+  Atomics.store(gate, 0, 1)
+  Atomics.notify(gate, 0)
+
+  const [[first], [second]] = await results
+  assert.ok(first === 41001 || first === 41002)
+  assert.equal(second, first)
+  assert.equal(savedPort(file), first)
+  assert.deepEqual(readdirSync(dir), ['port'])
+})
+
+test('a later caller completes an interrupted corrupt port repair', async () => {
+  const dir = testDir('barkever-port-')
+  const file = join(dir, 'port')
+  writeFileSync(file, 'corrupt\n')
+  writeFileSync(`${file}.repair`, '41002\n')
+
+  assert.equal(await installPort(file, async () => 41001), 41002)
+  assert.equal(savedPort(file), 41002)
+  assert.deepEqual(readdirSync(dir), ['port'])
 })
 
 test('temporary file cleanup preserves the publication error', async (t) => {

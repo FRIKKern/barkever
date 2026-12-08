@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
 import {linkSync, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs'
 import {createServer} from 'node:net'
@@ -27,6 +28,40 @@ export function savedPort(file: string): number | undefined {
   return port > 1024 && port < 65536 ? port : undefined
 }
 
+function discard(file: string) {
+  try {
+    unlinkSync(file)
+  } catch {}
+}
+
+function repairPort(file: string, tmp: string): number {
+  const pending = `${file}.repair`
+  const replacement = `${tmp}.repair`
+  try {
+    linkSync(tmp, pending)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+  }
+
+  try {
+    try {
+      linkSync(pending, replacement)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    let port = savedPort(file)
+    if (port === undefined) {
+      port = savedPort(replacement)
+      assert(port !== undefined)
+      renameSync(replacement, file)
+    }
+    discard(pending)
+    return port
+  } finally {
+    discard(replacement)
+  }
+}
+
 export async function installPort(file: string, choosePort = freePort): Promise<number> {
   const kept = savedPort(file)
   if (kept !== undefined) return kept
@@ -39,13 +74,10 @@ export async function installPort(file: string, choosePort = freePort): Promise<
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
       const installed = savedPort(file)
-      if (installed !== undefined) return installed
-      renameSync(tmp, file)
+      return installed ?? repairPort(file, tmp)
     }
     return port
   } finally {
-    try {
-      unlinkSync(tmp)
-    } catch {}
+    discard(tmp)
   }
 }
