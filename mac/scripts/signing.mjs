@@ -60,9 +60,9 @@ function notaryFrom(env) {
 }
 
 export function signing(env, ids, {release = false} = {}) {
+  if (release && env.CSC_NAME === undefined) throw new Error('Release signing requires CSC_NAME with a Developer ID Application name or SHA-1')
   const identity = identityFrom(env, ids)
   if (!identity) {
-    if (release) throw new Error('Release signing requires a Developer ID Application identity in the keychain')
     return {
       config: {mac: {identity: '-', hardenedRuntime: true, notarize: false, sign: SIGN_HOOK}},
       says: 'Signing ad hoc: no Developer ID Application identity in the keychain and no CSC_NAME.',

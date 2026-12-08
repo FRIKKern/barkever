@@ -77,7 +77,7 @@ test('C9 no Developer ID under -p codesigning signs ad hoc with the hardened run
     assert.equal(sign.notaryArgs, undefined)
     assert.match(sign.says, /ad hoc/)
   }
-  assert.throws(() => signing({}, [], {release: true}), /Release signing requires a Developer ID Application identity/)
+  assert.throws(() => signing({}, [], {release: true}), /Release signing requires CSC_NAME/)
 })
 
 test('CSC_NAME as an exact name, with or without a copied prefix, picks that cert by SHA-1', () => {
@@ -268,11 +268,12 @@ test('release signs the actual DMG, submits it, staples it and verifies it by th
   }
 })
 
-function packagingCli(t, identity = '-', buildArgs = []) {
+function packagingCli(t, identity = '-', buildArgs = [], buildEnv = {}) {
   const root = mkdtempSync(join(tmpdir(), 'barkever-package-'))
   t.after(() => rmSync(root, {recursive: true, force: true}))
   const mac = join(root, 'mac')
   const image = join(mac, 'dist', `Barkever-1.0.0-${process.arch}.dmg`)
+  const appleChecks = join(root, 'apple-checks')
   const put = (file, contents) => {
     mkdirSync(dirname(file), {recursive: true})
     writeFileSync(file, contents)
@@ -300,7 +301,7 @@ function packagingCli(t, identity = '-', buildArgs = []) {
   put(preload, `
     import assert from 'node:assert/strict'
     import child from 'node:child_process'
-    import {mkdirSync, readFileSync, writeFileSync} from 'node:fs'
+    import {appendFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs'
     import {syncBuiltinESMExports} from 'node:module'
     import {join} from 'node:path'
     Object.defineProperty(process, 'platform', {value: 'darwin'})
@@ -318,6 +319,7 @@ function packagingCli(t, identity = '-', buildArgs = []) {
     child.spawnSync = (cmd, args) => {
       const [command] = args
       const path = args.at(-1)
+      if (cmd === 'xcrun' || cmd === 'spctl') appendFileSync(${JSON.stringify(appleChecks)}, [cmd, ...args.slice(0, 2)].join(' ') + '\\n')
       if (cmd === 'security') {
         assert.deepEqual(args, ['find-identity', '-v', '-p', 'codesigning'])
         return result(keychain)
@@ -347,9 +349,10 @@ function packagingCli(t, identity = '-', buildArgs = []) {
     syncBuiltinESMExports()
   `)
   const run = (script, args, env = {}) => spawnSync(process.execPath, ['--import', preload, join(mac, 'scripts', script), ...args], {encoding: 'utf8', env})
-  const built = run('build.mjs', buildArgs)
+  const build = (args = [], env) => run('build.mjs', args, env)
+  const built = build(buildArgs, buildEnv)
   assert.equal(built.status, 0, built.stdout + built.stderr)
-  return {image, digest: join(mac, 'node_modules/.barkever-ad-hoc-dmg-sha256'), rehearse: (args = [], env) => run('rehearse.mjs', args, env)}
+  return {image, digest: join(mac, 'node_modules/.barkever-ad-hoc-dmg-sha256'), appleChecks, build, rehearse: (args = [], env) => run('rehearse.mjs', args, env)}
 }
 
 test('bare build and rehearsal use the only Developer ID in Keychain and ignore an adjacent record', (t) => {
@@ -440,8 +443,14 @@ test('a forged ad hoc sidecar cannot downgrade explicit release rehearsal', (t) 
   assert.doesNotMatch(stdout, /\| mount DMG /)
 })
 
-test('release rehearsal pins both artifacts using CSC_NAME and ignores the adjacent record', (t) => {
-  const {image, rehearse} = packagingCli(t, h(3), ['--release'])
+test('release build and rehearsal use CSC_NAME and verify notarization', (t) => {
+  const {image, appleChecks, rehearse} = packagingCli(t, h(3), ['--release'], {CSC_NAME: h(3)})
+  assert.deepEqual(readFileSync(appleChecks, 'utf8').trim().split('\n'), [
+    'xcrun notarytool submit',
+    'xcrun stapler staple',
+    'xcrun stapler validate',
+    'spctl --assess --type',
+  ])
   writeFileSync(`${image}.signing.json`, JSON.stringify({identity: h(7)}))
   for (const args of [[], ['--release']]) {
     const valid = rehearse(args, {CSC_NAME: `Developer ID Application: ${jane}`, MOCK_KEYCHAIN: listing(devId(7, 'Other Developer (TEAM222222)'), devId(3))})
@@ -472,9 +481,13 @@ test('bare owner and release rehearsal reject a notarized DMG from a different D
   }
 })
 
-test('release rehearsal requires an explicit trusted identity even with a signed build and its sidecar', (t) => {
-  const {image, rehearse} = packagingCli(t, h(3))
+test('release build and rehearsal require CSC_NAME even with one Developer ID in Keychain', (t) => {
+  const {image, build, rehearse} = packagingCli(t, h(3))
   writeFileSync(`${image}.signing.json`, JSON.stringify({identity: h(3)}))
+  const rejected = build(['--release'])
+  assert.equal(rejected.status, 1, rejected.stdout + rejected.stderr)
+  assert.match(rejected.stderr, /Release signing requires CSC_NAME/)
+  assert.doesNotMatch(rejected.stdout, /Built /)
   const {status, stdout, stderr} = rehearse(['--release'])
   assert.equal(status, 1, stdout + stderr)
   assert.match(stdout, /Release rehearsal requires CSC_NAME/)
