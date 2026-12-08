@@ -28,7 +28,6 @@ function write(file: string, box: Box, v: Contents, replace: boolean) {
   const sealed = box.encryptString(JSON.stringify(v))
   const next = `${file}.${randomUUID()}.next`
   const fd = openSync(next, 'wx', 0o600)
-  let renamed = false
   try {
     try {
       writeFileSync(fd, sealed, {flush: true})
@@ -37,11 +36,16 @@ function write(file: string, box: Box, v: Contents, replace: boolean) {
     }
     if (replace) {
       renameSync(next, file)
-      renamed = true
-    } else linkSync(next, file)
-  } finally {
-    if (!renamed) unlinkSync(next)
+      return
+    }
+    linkSync(next, file)
+  } catch (cause) {
+    try {
+      unlinkSync(next)
+    } catch {}
+    throw cause
   }
+  unlinkSync(next)
 }
 
 function create(file: string, box: Box): Contents {

@@ -1,6 +1,6 @@
 import {strict as assert} from 'node:assert'
-import {mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync} from 'node:fs'
-import {registerHooks} from 'node:module'
+import fs, {mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync} from 'node:fs'
+import {registerHooks, syncBuiltinESMExports} from 'node:module'
 import {join} from 'node:path'
 import {before, test} from 'node:test'
 import type {CookiesSetDetails, HeadersReceivedResponse, MenuItemConstructorOptions} from 'electron'
@@ -52,6 +52,11 @@ test('a sign-in cookie loses its lifetime so it never reaches disk; other cookie
 test('a deleting cookie clears the kept session and forces immediate expiry', () => {
   for (const h of ['bk_session=; Max-Age=0; Path=/', 'bk_session=x; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT', 'bk_session=x; max-age=-1'])
     assert.deepEqual(memoryOnly(h), {header: h.includes('Path=') ? 'bk_session=; Path=/; Max-Age=0' : 'bk_session=; Max-Age=0', session: null})
+})
+
+test('empty cookie attributes are dropped from sign-in and deletion headers', () => {
+  assert.deepEqual(memoryOnly('bk_session=x; Path=/; '), {header: 'bk_session=x; Path=/', session: 'x'})
+  assert.deepEqual(memoryOnly('bk_session=; ; Path=/;;'), {header: 'bk_session=; Path=/; Max-Age=0', session: null})
 })
 
 test('cookie expiry follows Chromium precedence for duplicate and malformed attributes', () => {
@@ -166,6 +171,29 @@ test('a failed vault rename leaves memory and the last committed bytes intact an
   renameSync(saved, file)
   vault.keep(null)
   assert.equal(openVault(file, box).session(), undefined)
+})
+
+test('failed vault cleanup preserves the original write, rename, or link error', (t) => {
+  const root = dir()
+  const vault = openVault(join(root, 'vault.bin'), box)
+  for (const operation of ['writeFileSync', 'renameSync', 'linkSync'] as const) {
+    const original = new Error(`${operation} failed`)
+    const fail = t.mock.method(fs, operation, () => { throw original })
+    const cleanup = t.mock.method(fs, 'unlinkSync', () => { throw Object.assign(new Error('cleanup failed'), {code: 'EIO'}) })
+    syncBuiltinESMExports()
+    try {
+      if (operation === 'linkSync') {
+        assert.throws(() => openVault(join(root, 'missing.bin'), box), (error) => error instanceof Error && error.cause === original)
+      } else {
+        assert.throws(() => vault.keep('next-cookie'), (error) => error === original)
+      }
+      assert.equal(cleanup.mock.callCount(), 1)
+    } finally {
+      cleanup.mock.restore()
+      fail.mock.restore()
+      syncBuiltinESMExports()
+    }
+  }
 })
 
 test('a vault published by another initializer keeps its secret and session', () => {

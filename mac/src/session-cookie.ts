@@ -13,6 +13,7 @@ export function memoryOnly(setCookie: string, now = Date.now()): Kept | undefine
   let expires = NaN
   const kept: string[] = []
   for (const attr of attrs) {
+    if (!attr) continue
     const match = lifetime.exec(attr)
     if (!match) kept.push(attr)
     else if (match[1]!.toLowerCase() === 'max-age') {
