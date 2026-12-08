@@ -5,7 +5,8 @@ import {constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSyn
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {failedRequests} from './failed-requests.mjs'
-import {assessApp, sha256, verifyApp, verifyDmg, verifyUnsignedDmg} from './signature.mjs'
+import {adHocDmgDigest, assessApp, sha256, verifyApp, verifyDmg, verifyUnsignedDmg} from './signature.mjs'
+import {rehearsalIdentity} from './signing.mjs'
 
 const args = process.argv.slice(2)
 if (args.length && (args.length !== 1 || !['--ad-hoc', '--release'].includes(args[0]))) throw new Error('Usage: node mac/scripts/rehearse.mjs [--ad-hoc|--release]')
@@ -37,17 +38,13 @@ const step = async (name, fn) => {
 let barkever
 let child
 try {
-  if (!existsSync(dmg)) throw new Error(`no DMG at ${dmg}; run node mac/scripts/build.mjs first`)
-  const record = `${dmg}.signing.json`
-  if (!existsSync(record)) throw new Error(`no signing record at ${record}; run node mac/scripts/build.mjs first`)
-  const {identity, sha256: digest} = JSON.parse(readFileSync(record, 'utf8'))
+  const identity = rehearsalIdentity(process.env, args[0])
   const adHoc = identity === '-'
-  if (!adHoc && (typeof identity !== 'string' || !/^[0-9A-F]{40}$/.test(identity))) throw new Error('invalid signing identity in the build record')
-  if (args[0] === '--release' && adHoc) throw new Error('expected a Developer ID build')
-  if (args[0] === '--ad-hoc' && !adHoc) throw new Error('expected an ad hoc build')
+  if (!existsSync(dmg)) throw new Error(`no DMG at ${dmg}; run node mac/scripts/build.mjs first`)
   copyFileSync(dmg, image, constants.COPYFILE_FICLONE)
   if (adHoc) {
-    if (digest !== await sha256(image)) throw new Error('ad hoc DMG does not match the build')
+    if (!existsSync(adHocDmgDigest)) throw new Error('No local ad hoc DMG checksum. Run node mac/scripts/build.mjs first.')
+    if (readFileSync(adHocDmgDigest, 'utf8') !== `${await sha256(image)}\n`) throw new Error('ad hoc DMG does not match the local build')
     verifyUnsignedDmg(image)
   } else {
     await step('DMG signature, stapler validate and spctl --assess', () => verifyDmg(image, identity))

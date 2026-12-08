@@ -2,6 +2,8 @@ import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {createReadStream} from 'node:fs'
 
+export const adHocDmgDigest = new URL('../node_modules/.barkever-ad-hoc-dmg-sha256', import.meta.url)
+
 const DEVELOPER_ID = 'anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
 
 export function runApple(cmd, args, {sensitive = false, spawn = spawnSync} = {}) {
@@ -24,8 +26,8 @@ export function signedBy(codesignDv) {
 }
 
 function verifyDeveloperId(path, hash, run) {
-  const leaf = hash ? ` and certificate leaf = H"${hash}"` : ''
-  run('codesign', ['--verify', '--strict', '-R', `=${DEVELOPER_ID}${leaf}`, path])
+  if (typeof hash !== 'string' || !/^[0-9A-F]{40}$/.test(hash)) throw new Error('Expected a Developer ID Application SHA-1 fingerprint')
+  run('codesign', ['--verify', '--strict', '-R', `=${DEVELOPER_ID} and certificate leaf = H"${hash}"`, path])
 }
 
 export function verifyApp(app, identity, run = runApple) {

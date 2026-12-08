@@ -1,7 +1,7 @@
 import {strict as assert} from 'node:assert'
 import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
+import {cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
 import {test} from 'node:test'
@@ -163,7 +163,7 @@ const notarized = 'source=Notarized Developer ID'
 const strictVerify = ['codesign', '--verify', '--deep', '--strict', app]
 const display = ['codesign', '-dv', '--verbose=2', app]
 const requirement = '=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
-const developerIdVerify = (path, hash) => ['codesign', '--verify', '--strict', '-R', hash ? `${requirement} and certificate leaf = H"${hash}"` : requirement, path]
+const developerIdVerify = (path, hash) => ['codesign', '--verify', '--strict', '-R', `${requirement} and certificate leaf = H"${hash}"`, path]
 const appAssessment = ['spctl', '--assess', '--type', 'execute', '--verbose', app]
 const dmgAssessment = ['spctl', '--assess', '--type', 'open', '--context', 'context:primary-signature', '--verbose', dmg]
 const validateStaple = ['xcrun', 'stapler', 'validate', dmg]
@@ -216,9 +216,8 @@ test('release app verification cryptographically pins the selected leaf even whe
   const fail = mockApple(commands, {1: {stderr: developer}, 2: {status: 1, stderr: 'failed to satisfy code requirement'}})
   assert.throws(() => verifyApp(app, h(3), fail.run), /failed to satisfy code requirement/)
   assert.deepEqual(fail.calls, commands)
-  const rehearsal = mockApple([strictVerify, display, developerIdVerify(app)], {1: {stderr: developer}})
-  assert.equal(verifyApp(app, undefined, rehearsal.run), authority)
-  assert.equal(rehearsal.calls.length, 3)
+  const unpinned = mockApple([strictVerify, display], {1: {stderr: developer}})
+  assert.throws(() => verifyApp(app, undefined, unpinned.run), /Expected a Developer ID Application SHA-1 fingerprint/)
 })
 
 test('Gatekeeper needs a successful assessment and one exact notarized source line', () => {
@@ -231,13 +230,14 @@ test('Gatekeeper needs a successful assessment and one exact notarized source li
 })
 
 test('release rehearsal verifies the DMG signature and requires a valid staple before Gatekeeper', () => {
-  const commands = [developerIdVerify(dmg), validateStaple, dmgAssessment]
+  const commands = [developerIdVerify(dmg, h(3)), validateStaple, dmgAssessment]
   const pass = mockApple(commands, {2: {stdout: notarized}})
-  assert.equal(verifyDmg(dmg, undefined, pass.run), notarized)
+  assert.equal(verifyDmg(dmg, h(3), pass.run), notarized)
   assert.deepEqual(pass.calls, commands)
   const fail = mockApple(commands.slice(0, 2), {1: {status: 65, stderr: 'no stapled ticket'}})
-  assert.throws(() => verifyDmg(dmg, undefined, fail.run), /no stapled ticket/)
+  assert.throws(() => verifyDmg(dmg, h(3), fail.run), /no stapled ticket/)
   assert.deepEqual(fail.calls, commands.slice(0, 2))
+  assert.throws(() => verifyDmg(dmg, undefined, assert.fail), /Expected a Developer ID Application SHA-1 fingerprint/)
 })
 
 test('release signs the actual DMG, submits it, staples it and verifies it by the same SHA-1', () => {
@@ -305,9 +305,9 @@ function packagingCli(t, identity = '-') {
     import {join} from 'node:path'
     Object.defineProperty(process, 'platform', {value: 'darwin'})
     const identity = ${JSON.stringify(identity)}
+    const keychain = process.env.MOCK_KEYCHAIN ?? ${JSON.stringify(identity === '-' ? '' : listing([identity, authority]))}
     const result = (stdout = '', stderr = '', status = 0) => ({stdout, stderr, status})
     child.execFileSync = (cmd, args) => {
-      if (cmd === 'security') return identity === '-' ? '' : ${JSON.stringify(listing([identity, authority]))}
       if (cmd.endsWith('/electron-builder')) {
         const {directories: {output}} = JSON.parse(readFileSync(args.at(-1), 'utf8'))
         mkdirSync(join(output, process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'Barkever.app'), {recursive: true})
@@ -318,17 +318,23 @@ function packagingCli(t, identity = '-') {
     child.spawnSync = (cmd, args) => {
       const [command] = args
       const path = args.at(-1)
-      if (cmd === 'codesign') {
+      if (cmd === 'security') {
+        assert.deepEqual(args, ['find-identity', '-v', '-p', 'codesigning'])
+        return result(keychain)
+      } else if (cmd === 'codesign') {
         if (command === '--sign') writeFileSync(path, 'signed DMG')
         else if (command === '-d') {
-          return readFileSync(path, 'utf8') === 'unsigned DMG'
+          return readFileSync(path, 'utf8').startsWith('unsigned DMG')
             ? result('', path + ': code object is not signed at all\\n', 1)
             : result('', 'Executable=' + path)
         } else if (command === '-dv') return result('', identity === '-' ? ${JSON.stringify(adHoc)} : ${JSON.stringify(developer)})
+        else if (args.includes('--deep') && process.env.MOCK_UNSIGNED_APP) return result('', 'app is not signed at all', 1)
         else if (args.includes('-R')) {
           const isDmg = path.endsWith('.dmg')
           if (isDmg && readFileSync(path, 'utf8') !== 'signed DMG') return result('', 'code object is not signed at all', 1)
-          assert.equal(args[3], ${JSON.stringify(requirement)} + ' and certificate leaf = H"' + identity + '"')
+          if (args[3] !== ${JSON.stringify(requirement)} + ' and certificate leaf = H"' + identity + '"') {
+            return result('', (isDmg ? 'DMG' : 'app') + ' failed to satisfy code requirement', 1)
+          }
           if (!isDmg && process.env.MOCK_APP_MISMATCH) return result('', 'app failed to satisfy code requirement', 1)
         }
       } else if (cmd === 'xcrun' && command === 'notarytool') return result('{"status":"Accepted"}')
@@ -344,61 +350,87 @@ function packagingCli(t, identity = '-') {
   return {image, rehearse: (args = [], env) => run('rehearse.mjs', args, env)}
 }
 
-test('bare rehearsal passes on the intentional ad hoc output of the build CLI', (t) => {
-  const {rehearse} = packagingCli(t)
-  for (const args of [[], ['--ad-hoc']]) {
+test('bare rehearsal verifies an ad hoc build without an adjacent signing record', (t) => {
+  const {image, rehearse} = packagingCli(t)
+  const record = `${image}.signing.json`
+  rmSync(record, {force: true})
+  function passes(args) {
     const {status, stdout, stderr} = rehearse(args)
     assert.equal(status, 0, stdout + stderr)
     assert.match(stdout, /signed ad hoc/)
     assert.match(stdout, /\| quit \| pass /)
     assert.doesNotMatch(stdout, /spctl/)
   }
+  passes([])
+  writeFileSync(record, JSON.stringify({identity: h(7)}))
+  passes([])
+  passes(['--ad-hoc'])
 })
 
-test('rehearsal refuses to use the ad hoc path on changed or signed images', (t) => {
+test('a forged sidecar checksum cannot make local rehearsal accept a replacement DMG', (t) => {
   const {image, rehearse} = packagingCli(t)
-  function refusesBeforeMount({status, stdout, stderr}, reason) {
+  for (const contents of ['unsigned DMG replacement', 'signed DMG', 'corrupted DMG']) {
+    writeFileSync(image, contents)
+    writeFileSync(`${image}.signing.json`, JSON.stringify({identity: '-', sha256: createHash('sha256').update(contents).digest('hex')}))
+    const {status, stdout, stderr} = rehearse()
     assert.equal(status, 1, stdout + stderr)
-    assert.match(stdout, reason)
+    assert.match(stdout, /ad hoc DMG does not match the local build/)
     assert.doesNotMatch(stdout, /\| mount DMG /)
   }
-  refusesBeforeMount(rehearse(['--release']), /expected a Developer ID build/)
-  writeFileSync(image, 'changed DMG')
-  refusesBeforeMount(rehearse(), /ad hoc DMG does not match the build/)
-  writeFileSync(image, 'signed DMG')
-  writeFileSync(`${image}.signing.json`, JSON.stringify({identity: '-', sha256: createHash('sha256').update('signed DMG').digest('hex')}))
-  refusesBeforeMount(rehearse(), /expected an unsigned ad hoc DMG/)
 })
 
-test('release rehearsal pins both artifacts and never falls back when a release check fails', (t) => {
+test('bare rehearsal rejects an unsigned app even when the local DMG checksum matches', (t) => {
+  const {rehearse} = packagingCli(t)
+  const {status, stdout, stderr} = rehearse([], {MOCK_UNSIGNED_APP: '1'})
+  assert.equal(status, 1, stdout + stderr)
+  assert.match(stdout, /app is not signed at all/)
+  assert.doesNotMatch(stdout, /\| launch /)
+})
+
+test('a forged ad hoc sidecar cannot downgrade explicit release rehearsal', (t) => {
+  const {image, rehearse} = packagingCli(t)
+  const sha256 = createHash('sha256').update('unsigned DMG').digest('hex')
+  writeFileSync(`${image}.signing.json`, JSON.stringify({identity: '-', sha256}))
+  const {status, stdout, stderr} = rehearse(['--release'], {CSC_NAME: h(3), MOCK_KEYCHAIN: listing(devId(3))})
+  assert.equal(status, 1, stdout + stderr)
+  assert.match(stdout, /code object is not signed at all/)
+  assert.doesNotMatch(stdout, /\| mount DMG /)
+})
+
+test('release rehearsal pins both artifacts using CSC_NAME and ignores the adjacent record', (t) => {
   const {image, rehearse} = packagingCli(t, h(3))
-  const valid = rehearse()
-  assert.equal(valid.status, 0, valid.stdout + valid.stderr)
-  assert.match(valid.stdout, /stapler validate and spctl --assess \| pass /)
-  assert.match(valid.stdout, /spctl --assess --type execute \| pass /)
-  const local = rehearse(['--ad-hoc'])
-  assert.equal(local.status, 1, local.stdout + local.stderr)
-  assert.match(local.stdout, /expected an ad hoc build/)
-  const mismatch = rehearse(['--release'], {MOCK_APP_MISMATCH: '1'})
+  writeFileSync(`${image}.signing.json`, JSON.stringify({identity: h(7)}))
+  for (const args of [[], ['--release']]) {
+    const valid = rehearse(args, {CSC_NAME: `Developer ID Application: ${jane}`})
+    assert.equal(valid.status, 0, valid.stdout + valid.stderr)
+    assert.match(valid.stdout, /stapler validate and spctl --assess \| pass /)
+    assert.match(valid.stdout, /spctl --assess --type execute \| pass /)
+  }
+  const conflict = rehearse(['--ad-hoc'], {CSC_NAME: h(3)})
+  assert.equal(conflict.status, 1, conflict.stdout + conflict.stderr)
+  assert.match(conflict.stdout, /--ad-hoc conflicts with CSC_NAME/)
+  const mismatch = rehearse(['--release'], {CSC_NAME: h(3), MOCK_APP_MISMATCH: '1'})
   assert.equal(mismatch.status, 1, mismatch.stdout + mismatch.stderr)
   assert.match(mismatch.stdout, /app failed to satisfy code requirement/)
   assert.doesNotMatch(mismatch.stdout, /\| launch /)
-  writeFileSync(image, 'unsigned DMG')
-  for (const args of [[], ['--release']]) {
-    const {status, stdout, stderr} = rehearse(args)
-    assert.equal(status, 1, stdout + stderr)
-    assert.match(stdout, /code object is not signed at all/)
-    assert.doesNotMatch(stdout, /\| mount DMG /)
-  }
-  const record = `${image}.signing.json`
-  writeFileSync(record, '{"identity":[]}')
-  const invalid = rehearse()
-  assert.equal(invalid.status, 1, invalid.stdout + invalid.stderr)
-  assert.match(invalid.stdout, /invalid signing identity/)
-  renameSync(record, `${record}.old`)
-  const missing = rehearse()
-  assert.equal(missing.status, 1, missing.stdout + missing.stderr)
-  assert.match(missing.stdout, /no signing record/)
+})
+
+test('release rehearsal rejects a notarized DMG whose sidecar advertises a different Developer ID', (t) => {
+  const {image, rehearse} = packagingCli(t, h(7))
+  writeFileSync(`${image}.signing.json`, JSON.stringify({identity: h(7)}))
+  const {status, stdout, stderr} = rehearse(['--release'], {CSC_NAME: h(3), MOCK_KEYCHAIN: listing(devId(3), devId(7))})
+  assert.equal(status, 1, stdout + stderr)
+  assert.match(stdout, /DMG failed to satisfy code requirement/)
+  assert.doesNotMatch(stdout, /\| mount DMG /)
+})
+
+test('release rehearsal requires an explicit trusted identity even with a signed build and its sidecar', (t) => {
+  const {image, rehearse} = packagingCli(t, h(3))
+  writeFileSync(`${image}.signing.json`, JSON.stringify({identity: h(3)}))
+  const {status, stdout, stderr} = rehearse(['--release'])
+  assert.equal(status, 1, stdout + stderr)
+  assert.match(stdout, /Release rehearsal requires CSC_NAME/)
+  assert.doesNotMatch(stdout, /\| mount DMG /)
 })
 
 test('bundle imports keep bare package names and drop relative, absolute, node: and non-package strings', () => {

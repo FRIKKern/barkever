@@ -6,8 +6,8 @@ import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {bundlePackages} from './bundle-imports.mjs'
 import {installedClosure} from './installed.mjs'
-import {sha256, verifyApp} from './signature.mjs'
-import {developerIds, notarizeDmg, signing} from './signing.mjs'
+import {adHocDmgDigest, sha256, verifyApp} from './signature.mjs'
+import {keychainDeveloperIds, notarizeDmg, signing} from './signing.mjs'
 
 if (process.platform !== 'darwin') {
   console.error('build.mjs builds the macOS app; run it on a Mac.')
@@ -23,14 +23,14 @@ const run = (cmd, args) => execFileSync(cmd, args, {cwd: ROOT, stdio: ['ignore',
 
 const args = process.argv.slice(2)
 if (args.length && (args.length !== 1 || args[0] !== '--release')) throw new Error('Usage: node mac/scripts/build.mjs [--release]')
-const ids = developerIds(execFileSync('security', ['find-identity', '-v', '-p', 'codesigning'], {encoding: 'utf8'}))
-const sign = signing(process.env, ids, {release: args[0] === '--release'})
+const sign = signing(process.env, keychainDeveloperIds(), {release: args[0] === '--release'})
 console.log(sign.says)
 
 run('pnpm', ['--filter', '@barkever/app', 'build'])
 const mac = json(join(MAC, 'package.json'))
 const work = mkdtempSync(join(MAC, 'node_modules/.barkever-build-'))
 const output = join(work, 'dist')
+const digest = join(work, 'ad-hoc-dmg-sha256')
 let stage
 try {
   stage = mkdtempSync(join(tmpdir(), 'barkever-stage-'))
@@ -76,11 +76,12 @@ try {
     run('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, archive])
     writeFileSync(join(output, manifest), `${JSON.stringify({version: mac.version, url: `./${name}`, sha256: await sha256(archive)}, null, 2)}\n`)
     artifacts.push(name, manifest)
+  } else {
+    writeFileSync(digest, `${await sha256(join(output, dmg))}\n`)
   }
-  const signature = identity === '-' ? {identity, sha256: await sha256(join(output, dmg))} : {identity}
-  writeFileSync(join(output, `${dmg}.signing.json`), `${JSON.stringify(signature)}\n`)
   rmSync(OUT, {recursive: true, force: true})
   renameSync(output, OUT)
+  if (identity === '-') renameSync(digest, adHocDmgDigest)
   for (const name of artifacts) console.log(`Built ${join(OUT, name)}`)
 } finally {
   if (stage) rmSync(stage, {recursive: true, force: true})

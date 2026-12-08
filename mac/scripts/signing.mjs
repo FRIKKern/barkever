@@ -19,6 +19,11 @@ export function developerIds(findIdentity) {
   return [...byHash.values()]
 }
 
+export function keychainDeveloperIds() {
+  const {stdout} = runApple('security', ['find-identity', '-v', '-p', 'codesigning'])
+  return developerIds(stdout)
+}
+
 const listed = (ids) => ids.map((id) => `${id.name} ${id.hash}`).join(' | ') || 'none'
 
 function identityFrom(env, ids) {
@@ -32,6 +37,15 @@ function identityFrom(env, ids) {
   }
   if (ids.length > 1) throw new Error(`${ids.length} Developer ID Application identities in the keychain; pick one with CSC_NAME="<name or SHA-1>": ${listed(ids)}`)
   return ids.length ? {...ids[0], from: 'the keychain'} : null
+}
+
+export function rehearsalIdentity(env, flag) {
+  if (env.CSC_NAME === undefined) {
+    if (flag === '--release') throw new Error('Release rehearsal requires CSC_NAME with a Developer ID Application name or SHA-1')
+    return '-'
+  }
+  if (flag === '--ad-hoc') throw new Error('--ad-hoc conflicts with CSC_NAME')
+  return identityFrom(env, keychainDeveloperIds()).hash
 }
 
 function notaryFrom(env) {
