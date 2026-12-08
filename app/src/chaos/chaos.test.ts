@@ -225,3 +225,35 @@ test('the lost-text check counts a holder added after the last call', () => {
   assert.equal(t.lost([a]).length, 1)
   assert.deepEqual(t.lost([a, b]), [])
 })
+
+test('the lost-text check updates the author and step when old text is written again', () => {
+  const t = truth()
+  const holders: NoteDoc[] = [{_id: 'n', _type: 'note', title: 'other'}]
+  const first = {part: 'title', text: 'missing', by: 'A', step: 1}
+  const again = {...first, by: 'B', step: 2}
+  t.wrote(first)
+  assert.deepEqual(t.lost(holders), [first])
+  t.wrote(again)
+  assert.deepEqual(t.lost(holders), [again])
+})
+
+test('the lost-text check counts a revival and new write that leave the combined map size unchanged', () => {
+  const t = truth()
+  const holders: NoteDoc[] = [{_id: 'n', _type: 'note', title: 'other'}]
+  const first = {part: 'title', text: 'missing', by: 'A', step: 1}
+  const second = {part: 'title', text: 'also missing', by: 'A', step: 2}
+  t.wrote(first)
+  t.editedFrom(first.part, first.text, first.by)
+  assert.deepEqual(t.lost(holders), [])
+  t.wrote(second)
+  t.revived(first.part, first.text, first.by, second.text)
+  assert.deepEqual(t.lost(holders), [first, second])
+})
+
+test('the Keep this judge distinguishes an empty block from a deleted block', () => {
+  const main: NoteDoc = {_id: 'n', _type: 'note', body: {blocks: [para('a', '')]}}
+  const deleted = {_key: 'k', at: '', clash: ['body:a'], body: {blocks: []}}
+  assert.equal(unpicked(deleted, main, 1)?.kind, 'pick')
+  assert.equal(unpicked(deleted, {...main, body: deleted.body}, 1), undefined)
+  assert.equal(unpicked({...deleted, body: main.body}, {...main, body: deleted.body}, 1)?.kind, 'pick')
+})
