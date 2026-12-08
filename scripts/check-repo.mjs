@@ -24,17 +24,22 @@ const attributeName = /[a-z_:][a-z\d_.:-]*/.source;
 const attributeValue = /(?:"[^"]*"|'[^']*'|[^ \t\n"'=<>`]+)/.source;
 const attribute = `${attributeName}(?:${tagSpace}=${tagSpace}${attributeValue})?`;
 const inlineHtmlTag = new RegExp(`<(?:/(${tagName})${tagSpace}|(${tagName})((?:${attributeSpace}${attribute})*)${tagSpace}/?)>`, "iy");
+const inlineAttribute = new RegExp(`${attributeSpace}${attribute}`, "iy");
+const inlineTagClose = new RegExp(`${tagSpace}/?>`, "y");
+const inlineClosingTagEnd = new RegExp(`${tagSpace}>`, "y");
 const commentBlock = { start: /^<!--/, end: /-->/ };
+const declarationBlock = { start: /^<![a-z]/i, end: />/ };
+const inlineDeclaration = /<![A-Z]+[ \t\n\v\f\r]/y;
 const htmlMarkup = [
   commentBlock,
   { start: /^<\?/, end: /\?>/ },
-  { start: /^<![a-z]/i, end: />/ },
+  declarationBlock,
   { start: /^<!\[CDATA\[/, end: /\]\]>/ },
 ];
 const htmlBlocks = [
   { start: /^<(?:pre|script|style|textarea)(?=[ \t>]|$)/i, end: /<\/(?:pre|script|style|textarea)>/i },
   ...htmlMarkup,
-  { start: /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t>]|\/>|$)/i, endsAtBlank: true },
+  { start: /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|section|source|title|summary|table|tbody|td|tfoot|th|thead|tr|track|ul)(?=[ \t>]|\/>|$)/i, endsAtBlank: true },
   { start: new RegExp(`^(?!<(?:pre|script|style|textarea)(?![a-z\\d-]))${inlineHtmlTag.source}[ \\t]*$`, "i"), endsAtBlank: true, requiresBlockStart: true },
 ];
 const listItem = /^( {0,3})(?:([*+-])|([0-9]{1,9})([.)]))(?:([ \t]+)(\S.*)|[ \t]*$)/;
@@ -94,15 +99,24 @@ function openingListItem(content, atBlockStart, previousKind) {
   if (atBlockStart || previousKind === (bullet ?? punctuation) || (item && (bullet || Number(number) === 1))) return match;
 }
 
-function closingBackticks(text, ticks, offset) {
-  const runs = /`+/g;
-  runs.lastIndex = offset;
-  for (let run; (run = runs.exec(text));) {
-    if (run[0] === ticks) return runs.lastIndex;
+function backtickClosers(text) {
+  const maxBackticks = 80;
+  const ends = [];
+  const next = new Uint32Array(maxBackticks + 1);
+  for (const run of text.matchAll(/`+/g)) {
+    const length = run[0].length;
+    if (length <= maxBackticks) (ends[length] ??= []).push(run.index + length);
   }
+  return (length, offset) => {
+    const candidates = ends[length];
+    if (!candidates) return;
+    while (candidates[next[length]] <= offset) next[length]++;
+    return candidates[next[length]];
+  };
 }
 
-const rawHtmlTag = /<(\/?)([a-z][a-z\d-]*)(?=[\s/>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/iy;
+const htmlTagPrefix = /<(\/?)([a-z][a-z\d-]*)(?=[\s/>])/iy;
+const rawTagDelimiter = /[<>"']/g;
 const gfmFilteredTag = /^(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)$/i;
 
 function filterHtmlBlock(text) {
@@ -110,27 +124,75 @@ function filterHtmlBlock(text) {
     (tag, name) => gfmFilteredTag.test(name) ? "&lt;" + tag.slice(1) : tag);
 }
 
-function htmlTokenAt(text, start, inline = false) {
-  const rest = text.slice(start);
-  const emptyComment = /^<!--(?:>|->)/.exec(rest);
+function htmlTagEnd(text, start, scan) {
+  const visited = [];
+  let offset = start;
+  let end;
+  while (!scan.tagEnds.has(offset)) {
+    visited.push(offset);
+    if (scan.inline) {
+      inlineTagClose.lastIndex = offset;
+      if (inlineTagClose.exec(text)) {
+        end = inlineTagClose.lastIndex;
+        break;
+      }
+      inlineAttribute.lastIndex = offset;
+      if (!inlineAttribute.exec(text)) break;
+      offset = inlineAttribute.lastIndex;
+    } else {
+      rawTagDelimiter.lastIndex = offset;
+      const delimiter = rawTagDelimiter.exec(text);
+      if (!delimiter || delimiter[0] === "<") break;
+      if (delimiter[0] === ">") {
+        end = rawTagDelimiter.lastIndex;
+        break;
+      }
+      const close = text.indexOf(delimiter[0], rawTagDelimiter.lastIndex);
+      if (close === -1) break;
+      offset = close + 1;
+    }
+  }
+  if (scan.tagEnds.has(offset)) end = scan.tagEnds.get(offset);
+  for (const position of visited) scan.tagEnds.set(position, end);
+  return end;
+}
+
+function htmlTokenAt(text, start, scan) {
+  const prefix = text.slice(start, start + 9);
+  if (prefix.startsWith("<!") && scan.missingMarkup?.has(commentBlock)) return;
+  const emptyComment = /^<!--(?:>|->)/.exec(prefix);
   if (emptyComment) return { start, end: start + emptyComment[0].length };
   for (const rule of htmlMarkup) {
-    const opener = rule.start.exec(rest);
+    const opener = rule.start.exec(prefix);
     if (!opener) continue;
-    const tail = rest.slice(opener[0].length);
+    if (scan.missingMarkup?.has(rule)) return;
+    let tailStart = start + opener[0].length;
+    if (scan.inline && rule === declarationBlock) {
+      inlineDeclaration.lastIndex = start;
+      if (!inlineDeclaration.exec(text)) return;
+      tailStart = inlineDeclaration.lastIndex;
+    }
+    const tail = text.slice(tailStart);
     const close = rule.end.exec(tail);
-    if (!close) return { start, end: text.length, incomplete: true };
-    return { start, end: start + opener[0].length + close.index + close[0].length };
+    if (!close) {
+      scan.missingMarkup?.add(rule);
+      return { start, end: text.length, incomplete: true };
+    }
+    return { start, end: tailStart + close.index + close[0].length };
   }
-  if (inline) {
-    inlineHtmlTag.lastIndex = start;
-    const tag = inlineHtmlTag.exec(text);
-    if (tag) return { start, end: inlineHtmlTag.lastIndex, closing: Boolean(tag[1]), name: (tag[1] ?? tag[2]).toLowerCase(), attributes: tag[3] };
+  htmlTagPrefix.lastIndex = start;
+  const tag = htmlTagPrefix.exec(text);
+  if (!tag) return;
+  const attributesStart = htmlTagPrefix.lastIndex;
+  const closing = Boolean(tag[1]);
+  let end;
+  if (scan.inline && closing) {
+    inlineClosingTagEnd.lastIndex = attributesStart;
+    if (inlineClosingTagEnd.exec(text)) end = inlineClosingTagEnd.lastIndex;
   } else {
-    rawHtmlTag.lastIndex = start;
-    const tag = rawHtmlTag.exec(text);
-    if (tag) return { start, end: rawHtmlTag.lastIndex, closing: Boolean(tag[1]), name: tag[2].toLowerCase(), attributes: tag[3] };
+    end = htmlTagEnd(text, attributesStart, scan);
   }
+  if (end !== undefined) return { start, end, closing, name: tag[2].toLowerCase(), attributes: text.slice(attributesStart, end - 1) };
 }
 
 function afterHtmlToken(text, token) {
@@ -142,8 +204,9 @@ function afterHtmlToken(text, token) {
 }
 
 function* htmlTokens(text) {
+  const scan = { tagEnds: new Map() };
   for (let start = text.indexOf("<"); start !== -1;) {
-    const token = htmlTokenAt(text, start);
+    const token = htmlTokenAt(text, start, scan);
     if (token) yield token;
     start = text.indexOf("<", token ? afterHtmlToken(text, token) : start + 1);
   }
@@ -161,27 +224,27 @@ function afterAutolink(text, start) {
   if (autolink.exec(text)) return autolink.lastIndex;
 }
 
-function isGfmHostCharacter(bytes, index) {
-  const byte = bytes[index];
-  if (byte === undefined || (byte & 0xc0) === 0x80) return false;
-  const char = byte < 128 ? String.fromCharCode(byte)
-    : String.fromCodePoint(bytes.toString("utf8", index, index + 4).codePointAt(0));
+function isGfmHostCharacter(text, index) {
+  const code = text.codePointAt(index);
+  if (code === undefined) return false;
+  const char = String.fromCodePoint(code);
   return !markdownEscape.test(char) && !/[\p{P}\p{Zs}\t\n\f\r]/u.test(char);
 }
 
-function isGfmDomain(bytes, www) {
-  if (!isGfmHostCharacter(bytes, 0)) return false;
+function isGfmDomain(text, start, www) {
+  if (!isGfmHostCharacter(text, start)) return false;
+  if (text.charCodeAt(start) > 127) return !www;
   let dots = 0;
   let previousUnderscore = false;
   let underscore = false;
-  for (let index = 1; index < bytes.length - 1; index++) {
-    if (bytes[index] === 92 && index < bytes.length - 2) index++;
-    if (bytes[index] === 95) underscore = true;
-    else if (bytes[index] === 46) {
+  for (let index = start + 1; index < text.length - 1; index++) {
+    if (text[index] === "\\" && index < text.length - 2) index++;
+    if (text[index] === "_") underscore = true;
+    else if (text[index] === ".") {
       dots++;
       previousUnderscore = underscore;
       underscore = false;
-    } else if (bytes[index] !== 45 && !isGfmHostCharacter(bytes, index)) break;
+    } else if (text[index] !== "-" && (!isGfmHostCharacter(text, index) || text.charCodeAt(index) > 127)) break;
   }
   return (!www || dots > 0) && (dots > 10 || (!previousUnderscore && !underscore));
 }
@@ -198,8 +261,9 @@ function gfmUrlEnd(text, start, end) {
       balance++;
       end--;
     } else if (char === ";") {
-      const entity = /&[a-z]+;$/i.exec(text.slice(start, end));
-      end -= entity?.[0].length ?? 1;
+      let entity = end - 1;
+      while (entity > start && /[a-z]/i.test(text[entity - 1])) entity--;
+      end = entity < end - 1 && text[entity - 1] === "&" ? entity - 1 : end - 1;
     } else if (/[?!.,:*_~'"]/.test(char)) end--;
     else break;
   }
@@ -211,13 +275,11 @@ function afterGfmUrl(text, start, prefix) {
   const before = text[start - 1] ?? "";
   if (www ? (before && !/[ \t\n\r*_~(]/.test(before)) : /[a-z]/i.test(before)) return;
   const domainStart = www ? start : start + prefix.length;
+  if (!isGfmDomain(text, domainStart, www)) return;
   const path = /[^ \t\n\r<]*/y;
   path.lastIndex = domainStart;
   path.exec(text);
-  const end = path.lastIndex;
-  if (end === domainStart) return;
-  const domain = Buffer.from(text.slice(domainStart, end + Number(end < text.length)));
-  if (isGfmDomain(domain, www)) return gfmUrlEnd(text, start, end);
+  return gfmUrlEnd(text, start, path.lastIndex);
 }
 
 function decodeMarkdownReference(match, numeric) {
@@ -234,7 +296,10 @@ function decodeMarkdownDestination(text) {
 }
 
 function footnoteReferenceLabel(text) {
-  if (text.startsWith("^") && text.length > 1) return normalizeReference(text.slice(1));
+  if (!/^[\^\\&]/.test(text)) return;
+  const decoded = text.replace(/\\([!-/:-@[-`{-~])|&(?:#([0-9]{1,7}|x[0-9a-f]{1,6})|[a-z][a-z\d]*);/gi,
+    (match, escaped, numeric) => escaped ?? decodeMarkdownReference(match, numeric));
+  if (decoded.startsWith("^") && decoded.length > 1) return normalizeReference(decoded.slice(1));
 }
 
 function afterLinkSpace(text, start) {
@@ -259,7 +324,9 @@ function bareDestinationEnd(text, start) {
     const char = text[index];
     if (/[\x00-\x20\x7f]/.test(char)) break;
     if (escapesMarkdown(text, index)) index++;
-    else if (char === "(") depth++;
+    else if (char === "(") {
+      if (++depth > 32) return;
+    }
     else if (char === ")") {
       if (!depth) break;
       depth--;
@@ -364,22 +431,17 @@ function referenceDestination(text, closer, opener, references) {
   if (references.has(label)) return { target: references.get(label), end: explicit?.end ?? closer + 1 };
 }
 
-function deactivateLinkOpeners(brackets) {
-  for (let index = brackets.length - 1; index >= 0; index--) {
-    const opener = brackets[index];
-    if (opener.image) continue;
-    if (!opener.active) break;
-    opener.active = false;
-  }
-}
-
 function markdownTokens(text, references) {
   const markers = /\\[!-/:-@[-`{-~]|`+|(?:https?|ftp):\/\/|www\.|!?\[|[<\]]/gi;
+  const closingBackticks = backtickClosers(text);
+  const html = { inline: true, tagEnds: new Map(), missingMarkup: new Set() };
   const brackets = [];
+  const activeLinks = [];
+  const notes = [];
   const tokens = [];
   for (let marker; (marker = markers.exec(text));) {
     if (marker[0][0] === "`") {
-      const end = closingBackticks(text, marker[0], markers.lastIndex);
+      const end = closingBackticks(marker[0].length, markers.lastIndex);
       if (end !== undefined) markers.lastIndex = end;
     } else if (marker[0] === "<") {
       const autolinkEnd = afterAutolink(text, marker.index);
@@ -387,45 +449,52 @@ function markdownTokens(text, references) {
         markers.lastIndex = autolinkEnd;
         continue;
       }
-      const token = htmlTokenAt(text, marker.index, true);
+      const token = htmlTokenAt(text, marker.index, html);
       if (!token || token.incomplete) continue;
       tokens.push(token);
       markers.lastIndex = token.end;
     } else if (marker[0] === "[" || marker[0] === "![") {
       const enclosing = brackets.at(-1);
       if (enclosing) enclosing.bracketAfter = true;
-      brackets.push({
+      const opener = {
         image: marker[0] === "![" && text[markers.lastIndex] !== "^",
         active: true,
         bracketAfter: false,
         labelStart: markers.lastIndex,
         tokenStart: tokens.length,
-      });
+        noteStart: notes.length,
+      };
+      brackets.push(opener);
+      if (!opener.image) activeLinks.push(opener);
     } else if (marker[0] === "]") {
       const opener = brackets.pop();
       if (!opener?.active) continue;
+      if (!opener.image) activeLinks.pop();
       const link = inlineLinkDestination(text, markers.lastIndex)
         ?? referenceDestination(text, marker.index, opener, references);
       if (!link) {
         const footnote = footnoteReferenceLabel(text.slice(opener.labelStart, marker.index));
         if (footnote) {
           tokens.length = opener.tokenStart;
-          tokens.push({ footnote });
+          notes.length = opener.noteStart;
+          notes.push({ footnote });
         }
         continue;
       }
       markers.lastIndex = link.end;
       if (opener.image) {
-        const notesInDescription = tokens.splice(opener.tokenStart).filter((token) => token.footnote);
-        tokens.push(...notesInDescription);
+        tokens.length = opener.tokenStart;
         tokens.push({ target: decodeMarkdownDestination(link.target) });
-      } else deactivateLinkOpeners(brackets);
+      } else {
+        for (const active of activeLinks) active.active = false;
+        activeLinks.length = 0;
+      }
     } else if (!brackets.length && (marker[0] === "www." || /^(?:https?|ftp):\/\/$/i.test(marker[0]))) {
       const end = afterGfmUrl(text, marker.index, marker[0]);
       if (end !== undefined) markers.lastIndex = end;
     }
   }
-  return tokens;
+  return tokens.concat(notes);
 }
 
 function tableRow(line) {
@@ -648,9 +717,12 @@ function trackedImage(target, tracked) {
 export function problems(files, read, size, tracked = new Set(files)) {
   const errors = [];
   const fail = (f, msg) => errors.push(`${f}: ${msg}`);
+  const oversized = new Set(files.filter((f) => size(f) > 1024 * 1024));
+  for (const f of oversized) fail(f, "over 1 MB");
   const caps = { "README.md": 300, "AGENTS.md": 450, "JOURNEYS.md": 500, "QUALITY.md": 500 };
   for (const [f, cap] of Object.entries(caps)) {
     if (!files.includes(f)) { fail(f, "missing"); continue; }
+    if (f === "README.md" && oversized.has(f)) continue;
     const n = words(read(f));
     if (n > cap) fail(f, `${n} words, cap ${cap}`);
   }
@@ -660,11 +732,12 @@ export function problems(files, read, size, tracked = new Set(files)) {
   }
 
   for (const f of files.filter((f) => f === "README.md" || /^docs\/[^/]+\.md$/.test(f))) {
+    if (f === "README.md" && oversized.has(f)) continue;
     const head = read(f).split("\n").slice(0, 25).join("\n");
     if (!/```|!\[|<img|<svg/.test(head)) fail(f, "no diagram or image in the first 25 lines");
   }
 
-  if (files.includes("README.md")) {
+  if (files.includes("README.md") && !oversized.has("README.md")) {
     for (const target of readmeImageTargets(read("README.md"))) {
       if (/^(?:[a-z][a-z\d+.-]*:|\/)/i.test(target)) continue;
       const [path] = target.split(/[?#]/, 1);
@@ -680,8 +753,6 @@ export function problems(files, read, size, tracked = new Set(files)) {
     if (bytes > 300 * 1024) fail(f, `${Math.round(bytes / 1024)} KB, cap 300 KB`);
   }
   if (imgTotal > 5 * 1024 * 1024) fail("images", `${Math.round(imgTotal / 1024)} KB total, cap 5 MB`);
-
-  for (const f of files) if (size(f) > 1024 * 1024) fail(f, "over 1 MB");
 
   const MOST_MS = 2147483647;
   const banned = [/^next$/, /^prisma$/, /^@prisma\//, /^pg$/, /^@clerk\//, /^@tiptap\//, /^lexical$/, /^firebase$/, /^mongoose$/, /^@supabase\//];

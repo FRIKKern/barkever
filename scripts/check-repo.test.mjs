@@ -964,7 +964,9 @@ test("README checks referenced GFM footnotes, including indented continuation bl
     "",
     "    ![Unused continuation](missing-unused-continuation.svg)",
     "",
-    "An entity does not make a footnote reference.[&#94;unused]",
+    "An entity also makes a footnote reference.[&#94;unused]",
+    "",
+    "[^unreferenced]: ![Unreferenced](missing-unreferenced.svg)",
     "",
     "![Main](missing-main.svg)",
   ].join("\n");
@@ -972,6 +974,8 @@ test("README checks referenced GFM footnotes, including indented continuation bl
     'README.md: image target "missing-main.svg" is not a tracked file',
     'README.md: image target "missing-logo.svg" is not a tracked file',
     'README.md: image target "missing-continuation.svg" is not a tracked file',
+    'README.md: image target "missing-unused.svg" is not a tracked file',
+    'README.md: image target "missing-unused-continuation.svg" is not a tracked file',
   ]);
 });
 
@@ -986,6 +990,53 @@ test("README follows cmark-gfm type 7 HTML blocks after an unmarked quote line",
   assert.deepEqual(checked((d) => d.write("README.md", readme)), [
     'README.md: image target "missing-real.svg" is not a tracked file',
   ]);
+});
+
+test("README follows the cmark-gfm type 6 list for search and source tags", () => {
+  const readme = [
+    "Assets",
+    "<search>",
+    "![Real](missing-search.svg)",
+    "",
+    "Assets",
+    '<source srcset="docs/img/hero-light.webp">',
+    "![Literal](missing-example.svg)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-search.svg" is not a tracked file',
+  ]);
+});
+
+test("README follows the cmark-gfm limit of 80 backticks in inline code", () => {
+  const readme = [
+    "Use " + "`".repeat(80) + "![Example](missing-example.svg)" + "`".repeat(80) + " in code.",
+    "Use " + "`".repeat(81) + "![Real](missing-real.svg)" + "`".repeat(81) + " as text.",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-real.svg" is not a tracked file',
+  ]);
+});
+
+test("README rejects an oversized file before scanning Markdown", () => {
+  assert.deepEqual(checked((d) => d.write("README.md", "![Example](missing-example.svg)", 1024 * 1024 + 1)), [
+    "README.md: over 1 MB",
+  ]);
+});
+
+test("README scans a paragraph full of unclosed inline markup within the test deadline", () => {
+  const script = `
+    import assert from "node:assert/strict";
+    import { problems } from "./scripts/check-repo.mjs";
+    const openers = ["<!--", "<?", "<!A ", "<![CDATA["];
+    const readme = openers.map((opener, index) =>
+      "Literal " + opener.repeat(50000) + " ![Real](missing-" + index + ".svg)").join("\\n\\n");
+    const files = ["README.md", "AGENTS.md", "JOURNEYS.md", "QUALITY.md", ".gitleaks.toml"];
+    const errors = problems(files, (file) => file === "README.md" ? readme : "",
+      (file) => file === "README.md" ? Buffer.byteLength(readme) : 0);
+    assert.deepEqual(errors.filter((error) => error.startsWith("README.md: image target")),
+      openers.map((_, index) => 'README.md: image target "missing-' + index + '.svg" is not a tracked file'));
+  `;
+  execFileSync(process.execPath, ["--input-type=module", "-e", script], { cwd: root, timeout: 15000 });
 });
 
 test("README checks a missing img srcset candidate alongside a tracked src", () => {
