@@ -36,7 +36,7 @@ if (existsSync(dir)) {
   console.error(`worktree: reusing ${dir}`);
 } else {
   const known = git(["branch", "--list", "--", name], main);
-  execFileSync("git", ["worktree", "add", "-q", ...(known ? [] : ["-b", name]), "--", dir, known ? name : "refs/heads/main"], { cwd: main, stdio: "inherit" });
+  execFileSync("git", ["worktree", "add", "-q", ...(known ? [] : ["-b", name]), "--", dir, known ? name : "refs/heads/main"], { cwd: main, stdio: ["ignore", 2, 2] });
 }
 if (!existsSync(resolve(dir, "node_modules"))) execFileSync("pnpm", ["install", "--frozen-lockfile", "--prefer-offline", "--silent"], { cwd: dir, stdio: ["ignore", 2, 2] });
 const env = resolve(dir, "app/.env.local");

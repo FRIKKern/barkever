@@ -426,13 +426,17 @@ describe("land", { concurrency: availableParallelism() }, () => {
     assert.equal(await git(join(main, "..", "origin.git"), "rev-parse", "staging"), mainHead);
   });
 
-  test("worktree.mjs makes a new worktree on a new branch and prints its folder", async () => {
-    const { main } = await repo(() => {}, undefined, { pnpm: "exit 0" });
-    const PATH = `${join(main, "..", "bin")}:${env.PATH}`;
+  test("worktree.mjs prints only the new worktree folder when a post-checkout hook writes to stdout", async () => {
+    const { main, top } = await repo(() => {});
+    const bin = join(top, "bin");
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nexec "${REAL_GIT}" "$@" 3>&1\n`, { mode: 0o755 });
+    writeFileSync(join(main, ".git/hooks/post-checkout"), "#!/bin/sh\nexec 1>&3\necho post-checkout output\n", { mode: 0o755 });
+    const PATH = `${bin}:${env.PATH}`;
     const r = await sh("node", [join(main, "scripts/worktree.mjs"), "fresh"], { cwd: main, env: { ...env, PATH }, encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     const dir = join(realpathSync(join(main, "..")), "barkever-wt", "fresh");
-    assert.equal(r.stdout.trim(), dir);
+    assert.equal(r.stdout, `${dir}\n`);
+    assert.match(r.stderr, /^post-checkout output$/m);
     assert.equal(await git(dir, "symbolic-ref", "HEAD"), "refs/heads/fresh");
   });
 
