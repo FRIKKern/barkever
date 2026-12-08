@@ -21,3 +21,11 @@ test('another secret, one changed byte or a foreign cookie opens to nothing', ()
   assert.equal(unseal([v, iv, bytes.toString('base64url'), tag].join('.'), SECRET), undefined)
   for (const junk of ['', 'v1', 'v2.a.b.c', 'eyJ0b2tlbiI6IngifQ']) assert.equal(unseal(junk, SECRET), undefined)
 })
+
+test('a session cookie must use exactly four canonical segments', () => {
+  const sealed = seal(data, SECRET)
+  const [version, iv, body, tag] = sealed.split('.')
+  for (const malformed of [`${sealed}.extra`, `${sealed}.`, `${version}.${iv}=.${body}.${tag}`, `${sealed}!`]) {
+    assert.equal(unseal(malformed, SECRET), undefined)
+  }
+})

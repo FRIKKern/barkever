@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
 import {test, type TestContext} from 'node:test'
+import {requestHandler} from '@tanstack/react-start/server'
 import {barkparkConfig} from './config.ts'
+import {seal} from './seal.ts'
 
 const hooks = registerHooks({
   resolve(specifier, context, next) {
+    if (specifier === 'node:crypto' && context.parentURL?.endsWith('/server/session.ts?blank-secret')) {
+      return {url: 'data:text/javascript,export const randomBytes = (size) => Buffer.alloc(size, 7)', shortCircuit: true}
+    }
     if (specifier === './session' && context.parentURL?.endsWith('/server/barkpark.ts')) {
       return {url: 'data:text/javascript,export const sessionToken = () => "fixture-session", sharedToken = () => false', shortCircuit: true}
     }
@@ -12,7 +17,9 @@ const hooks = registerHooks({
   },
 })
 const {counts, docsById, listen, manifest, mutate} = await import('./sync.ts')
-const {signIn} = await import('./session.ts')
+const {COOKIE, sessionToken, signIn} = await import('./session.ts')
+const blankSecretModule = './session.ts?blank-secret'
+const {sessionToken: tokenWithBlankSecret} = await import(blankSecretModule) as typeof import('./session.ts')
 hooks.deregister()
 
 const origin = 'https://barkpark.invalid'
@@ -26,8 +33,10 @@ function backend(t: TestContext) {
   const prior = process.env
   process.env = {BARKPARK_URL: origin}
   t.after(() => { process.env = prior })
-  return t.mock.method(globalThis, 'fetch', async (_url: string, _init: RequestInit) =>
-    Response.json({results: [{document: note}], result: {documents: [note], hasMore: false, total: 1}})).mock
+  return t.mock.method(globalThis, 'fetch', async (url: string, _init: RequestInit) => {
+    const documents = new URL(url).pathname.endsWith('/notebook') ? [] : [note]
+    return Response.json({results: [{document: note}], result: {documents, hasMore: false, total: documents.length}})
+  }).mock
 }
 
 test('checklist writes and note sync use the same Barkever dataset', async (t) => {
@@ -121,4 +130,52 @@ test('sign-in requires an origin and sends credentials only to the auth route', 
   assert.equal((await signIn(details)).ok, false)
   assert.equal(fetch.mock.calls[0].arguments[0], `${origin}/v1/auth/login`)
   assert.equal(fetch.mock.calls[0].arguments[1]?.redirect, 'error')
+})
+
+test('sign-in refuses malformed successful replies and keeps the MFA prompt', async (t) => {
+  const prior = process.env
+  process.env = {BARKPARK_URL: origin}
+  t.after(() => { process.env = prior })
+  let reply: unknown
+  let status = 200
+  t.mock.method(globalThis, 'fetch', async () => Response.json(reply, {status}))
+  const details = {email: 'sample@example.invalid', password: 'test-password'}
+  for (const body of [null, {token: 1}, {token: {}}, {token: ' '}, {token: 'invalid\ntoken'}]) {
+    reply = body
+    assert.deepEqual(await signIn(details), {ok: false, mfa: false, message: 'Barkpark could not sign you in (200).'})
+  }
+  reply = {error: {code: 'mfa_required'}}
+  status = 401
+  assert.deepEqual(await signIn(details), {ok: false, mfa: true, message: 'Enter the code from your authenticator app.'})
+})
+
+test('only a valid unexpired session payload supplies a token from a signed cookie', async (t) => {
+  const prior = process.env
+  const secret = 's'.repeat(32)
+  process.env = {BARKEVER_SESSION_SECRET: secret}
+  t.after(() => { process.env = prior })
+  t.mock.method(Date, 'now', () => 1000)
+  const read = requestHandler(() => Response.json(sessionToken() ?? null))
+  const payload = {email: 'sample@example.invalid', token: 'fixture-session', exp: 2}
+  const fromCookie = async (value: object) => {
+    const request = new Request('https://barkever.invalid', {headers: {cookie: `${COOKIE}=${seal(value, secret)}`}})
+    return (await read(request, undefined)).json()
+  }
+  assert.equal(await fromCookie(payload), payload.token)
+  for (const invalid of [{exp: 1}, {exp: '2'}, {exp: 2.5}, {token: ''}, {token: 'bad token'}, {email: ' '}]) {
+    assert.equal(await fromCookie({...payload, ...invalid}), null)
+  }
+})
+
+test('a blank configured session secret uses fresh process entropy', async (t) => {
+  const prior = process.env
+  process.env = {BARKEVER_SESSION_SECRET: ''}
+  t.after(() => { process.env = prior })
+  t.mock.method(Date, 'now', () => 1000)
+  t.mock.method(console, 'warn', () => {})
+  const payload = {email: 'sample@example.invalid', token: 'fixture-session', exp: 2}
+  const generated = Buffer.alloc(32, 7).toString('base64url')
+  const read = requestHandler(() => Response.json(tokenWithBlankSecret() ?? null))
+  const request = new Request('https://barkever.invalid', {headers: {cookie: `${COOKIE}=${seal(payload, generated)}`}})
+  assert.equal(await (await read(request, undefined)).json(), payload.token)
 })
