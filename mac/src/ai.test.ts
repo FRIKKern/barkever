@@ -320,12 +320,54 @@ test('installed lists claude then codex, whichever are on the path', () => {
   assert.deepEqual(installed(only).map((p) => p.name), ['codex'])
 })
 
+test('a process launched without a usable HOME uses the OS account for CLI discovery and provider env', () => {
+  const probe = `
+    import assert from 'node:assert/strict'
+    import fs from 'node:fs'
+    import {syncBuiltinESMExports} from 'node:module'
+    import os from 'node:os'
+    import {join} from 'node:path'
+    import {childEnv, findTool} from ${JSON.stringify(new URL('./ai/provider.ts', import.meta.url).href)}
+    import {knownPath} from ${JSON.stringify(new URL('./shell-path.ts', import.meta.url).href)}
+
+    const home = os.userInfo().homedir
+    assert.ok(home.trim())
+    const path = knownPath()
+    assert.equal(childEnv(process.env, path).HOME, home)
+    assert.ok(!path.split(':').includes('/.local/bin'))
+
+    const name = 'barkever-home-probe'
+    const executable = join(home, '.local', 'bin', name)
+    const {accessSync, statSync} = fs
+    fs.accessSync = (file, mode) => {
+      if (file !== executable) throw new Error('missing')
+      accessSync(process.execPath, mode)
+    }
+    fs.statSync = (file) => statSync(file === executable ? process.execPath : file)
+    syncBuiltinESMExports()
+    assert.equal(findTool(name, path), executable)
+
+    os.userInfo = () => { throw new Error('no OS account record') }
+    syncBuiltinESMExports()
+    const systemPath = knownPath()
+    assert.equal(systemPath, '/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin')
+    assert.deepEqual(childEnv(process.env, systemPath), {PATH: systemPath})
+  `
+  for (const home of ['', ' \t', undefined]) {
+    const env = {PATH: '/usr/bin:/bin', ...(home === undefined ? {} : {HOME: home})}
+    const run = spawnSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', probe], {env, encoding: 'utf8', timeout: 5000})
+    assert.equal(run.status, 0, `HOME=${JSON.stringify(home)}: ${run.error ?? run.stderr}`)
+  }
+})
+
 test('test launches use only the selected fake directory, even if it has no provider', () => {
   const ambient = fakeBin().dir
   const only = testDir('barkever-path-')
   writeFileSync(join(only, 'codex'), '', {mode: 0o755})
-  assert.deepEqual(installed(ambient, {BARKEVER_E2E: '1', BARKEVER_TEST_AI_BIN: only}).map((p) => p.name), ['codex'])
-  assert.deepEqual(installed(ambient, {BARKEVER_E2E: '1', BARKEVER_TEST_AI_BIN: join(only, 'missing')}), [])
+  const fakeOnly = {BARKEVER_E2E: '1', BARKEVER_TEST_AI_BIN: only}
+  assert.deepEqual(installed(`${ambient}:${only}`, fakeOnly).map((p) => p.name), ['codex'])
+  assert.deepEqual(installed(ambient, fakeOnly), [])
+  assert.deepEqual(installed(`${ambient}:${only}`, {...fakeOnly, BARKEVER_TEST_AI_BIN: join(only, 'missing')}), [])
   assert.deepEqual(installed(ambient, {BARKEVER_E2E: '1'}), [])
   assert.deepEqual(installed(ambient, {BARKEVER_TEST_AI_BIN: ''}), [])
 })

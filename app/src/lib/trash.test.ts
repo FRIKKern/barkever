@@ -44,6 +44,23 @@ test('trash lists the latest trashed first', () => {
   assert.deepEqual(ids(newestTrashed(trash)), ['b', 'a', 'c'])
 })
 
+test('one refresh can restore and purge different notes even when an ID was reported twice', () => {
+  const lib = {notes: [note('untouched')], trash: [note('restored', {trashed: 't1'}), note('purged', {trashed: 't2'})]}
+  const restored = note('restored')
+  const fresh = withFresh(lib, [restored, restored], ['restored', 'purged', 'restored'])
+  assert.deepEqual(fresh, {notes: [restored, note('untouched')], trash: []})
+})
+
+test('trash sorts timestamps by instant across UTC offsets and fractional precision', () => {
+  const trash = [
+    note('old', {trashed: '2026-11-18T11:00:00+02:00'}),
+    note('latest', {trashed: '2026-11-18T10:00:00.100Z'}),
+    note('middle', {trashed: '2026-11-18T10:00:00Z'}),
+    note('unknown', {trashed: 'unknown'}),
+  ]
+  assert.deepEqual(ids(newestTrashed(trash)), ['latest', 'middle', 'old', 'unknown'])
+})
+
 test('delete forever names the note and warns about notes that still link to it', () => {
   const target = note('t', {title: 'Harbor'})
   const live = [note('a', {links: ['t']}), note('b', {blocks: [{id: 'p', type: 'paragraph', content: [{type: 'wikilink', docId: 't'}]}]}), note('c'), note('t', {links: ['t']})]

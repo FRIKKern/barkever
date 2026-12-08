@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {bulkNotes} from '../../e2e/bulk.ts'
 import {toNote, type BpNote} from './note-docs.ts'
-import {find, terms, within} from './search.ts'
+import {find, prepare, terms, within} from './search.ts'
 import type {Block, Note} from './model.ts'
 
 const fixtures = readFileSync(new URL('../../../fixtures/notes.ndjson', import.meta.url), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((d) => d._type === 'note').map((d) => toNote(d as BpNote))
@@ -69,6 +69,38 @@ test('an edited note is found by its new words; untouched notes keep their cache
   assert.deepEqual(ids(find([edited, b], 'zebra').notes), [a.id])
   assert.deepEqual(ids(find([edited, b], 'zebre').notes), [a.id])
   assert.deepEqual(ids(find([a, b], 'zebre').notes), [])
+})
+
+test('a fuzzy body hit is ranked by an actual title word, even if the body word is a substring of its title', () => {
+  const notes = [
+    {...fixtures[0], id: 'body', title: 'Aquarrying', blocks: [{id: 'p', type: 'paragraph', content: [{type: 'text', value: 'quarry'}]}], tags: [], updatedAt: '2026-10-02'},
+    {...fixtures[0], id: 'title', title: 'Quarry', blocks: [], tags: [], updatedAt: '2026-10-01'},
+  ]
+  assert.deepEqual(ids(find(notes, 'qurry').notes), ['title', 'body'])
+})
+
+test('fuzzy marks keep combining characters in the indexed word', () => {
+  const notes = [{...fixtures[0], title: 'Cafe\u0301teria', blocks: [], tags: []}]
+  assert.deepEqual(find(notes, 'cafeteria'), {notes, marks: ['cafeteria', 'cafe\u0301teria']})
+})
+
+test('an unfinished background index keeps its fuzzy marks out of a different search snapshot', (t) => {
+  const pending: IdleRequestCallback[] = []
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'requestIdleCallback')
+  Object.defineProperty(globalThis, 'requestIdleCallback', {configurable: true, value: (run: IdleRequestCallback) => pending.push(run)})
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'requestIdleCallback', descriptor)
+    else Reflect.deleteProperty(globalThis, 'requestIdleCallback')
+  })
+  let calls = 0
+  t.mock.method(performance, 'now', () => calls++ < 2 ? 0 : 8)
+  const notes = [{...fixtures[0], title: 'Quarry', blocks: [], tags: []}]
+  const incoming = {...notes[0], title: 'Querry'}
+  assert.deepEqual(find(notes, 'qurry').marks, ['qurry', 'quarry'])
+  prepare([incoming, notes[0]])
+  pending.shift()!({didTimeout: false, timeRemaining: () => 8})
+  assert.equal(pending.length, 1)
+  assert.deepEqual(find(notes, 'qurry').marks, ['qurry', 'quarry'])
 })
 
 test('5,000 notes: the index builds once, then every query, typos included, runs inside the 150 ms budget', () => {

@@ -15,6 +15,16 @@ export const status = (page: Page) => page.getByTestId('save-status')
 export const synced = (page: Page) => expect(page.getByTestId('sync-status')).toHaveText('Synced', {timeout: 15_000})
 export const leave = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
 
+export const trashRow = (page: Page, id: string) => page.getByTestId('trash-row').and(page.locator(`[data-note-id="${id}"]`))
+
+export async function deleteFromTrash(page: Page, id: string) {
+  await page.getByTestId('side-trash').click()
+  const row = trashRow(page, id)
+  const accept = page.waitForEvent('dialog').then((dialog) => dialog.accept())
+  await Promise.all([accept, row.getByTestId('trash-forever').click()])
+  await expect(row).toHaveCount(0)
+}
+
 export async function device(browser: Browser, baseURL: string, colorScheme: 'light' | 'dark' = 'light') {
   const context = await browser.newContext({baseURL, storageState: anotherDevice(), viewport: {width: 1440, height: 900}, colorScheme})
   return context.newPage()

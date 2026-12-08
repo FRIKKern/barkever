@@ -75,6 +75,21 @@ test('J02: a deep link to the bottom row scrolls it into view', async ({page}) =
 test.describe('at 390 px', () => {
   test.use({viewport: {width: 390, height: 844}})
 
+  test('J02: the mobile Back button still uses the notebook history step after reloading a note', async ({page}) => {
+    await page.goto('/')
+    await page.getByRole('button', {name: 'Notebooks'}).click()
+    await page.getByTestId('side-notebook').filter({hasText: 'Projects'}).click()
+    await page.getByTestId('note-row').filter({hasText: 'Harbor redesign: sitemap'}).click()
+    const title = page.getByTestId('title')
+    await expect(title).toHaveValue('Harbor redesign: sitemap')
+    await page.reload()
+    await expect(title).toHaveValue('Harbor redesign: sitemap')
+    await page.locator('.editor .back').click()
+    await expect(page).toHaveURL(/\/\?nb=fx-nb-projects$/)
+    await page.goForward()
+    await expect(title).toHaveValue('Harbor redesign: sitemap')
+  })
+
   test('J02: ‹ Projects is a real back step: history back after the list, replace after a deep link', async ({page}) => {
     const title = page.getByTestId('title')
     const back = page.locator('.editor .back')
