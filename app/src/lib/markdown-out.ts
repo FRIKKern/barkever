@@ -61,9 +61,11 @@ function list(b: Block, title: Title): string[] {
   return itemsOf(b).flatMap((it, i) => {
     const marker = b.ordered ? `${start + i}. ` : b.task ? `- [${checked(it) ? 'x' : ' '}] ` : '- '
     const pad = ' '.repeat(b.ordered ? marker.length : 2)
-    const [first, ...rest] = prose(itemContent(it), title).split('\n')
+    const content = prose(itemContent(it), title)
+    const [first, ...rest] = content.split('\n')
     const children = bodyMarkdown(nestedOf(it), title)
-    const continuation = children ? [...rest, '', ...children.split('\n')] : rest
+    const separator = content.trim() || b.task ? [''] : []
+    const continuation = children ? [...rest, ...separator, ...children.split('\n')] : rest
     return [marker + first, ...continuation.map((l) => (l ? pad + l : l))]
   })
 }

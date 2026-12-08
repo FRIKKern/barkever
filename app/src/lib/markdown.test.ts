@@ -282,6 +282,26 @@ test('inline code keeps significant padding and literal backticks on round-trip'
   assert.deepEqual(fromMarkdown(md, read()).blocks[0].content, content)
 })
 
+test('an empty list item keeps its nested list on Markdown round-trip', () => {
+  const source = '- \n  - Child\n'
+  const {blocks} = fromMarkdown(source, read(''))
+  const md = toMarkdown(note('empty-parent', '', blocks), {title})
+  assert.equal(md, source)
+  assert.deepEqual(noIds(fromMarkdown(md, read('')).blocks), [
+    {type: 'list', ordered: false, items: [{content: [], children: [
+      {type: 'list', ordered: false, items: [{content: [text('Child')]}]},
+    ]}]},
+  ])
+})
+
+test('an empty list item keeps later child blocks separated in Markdown', () => {
+  const source = '- \n  - Child\n\n  Details\n'
+  const {blocks} = fromMarkdown(source, read(''))
+  const md = toMarkdown(note('empty-parent', '', blocks), {title})
+  assert.equal(md, source)
+  assert.deepEqual(noIds(fromMarkdown(md, read('')).blocks), noIds(blocks))
+})
+
 test('nested paragraphs stay separate from each other and from their list item', () => {
   const n = note('details', 'Details', [{id: 'l', type: 'list', ordered: false, items: [
     {content: [text('Parent')], children: [
