@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { extname, join } from "node:path";
+import { extname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { packNameCheck } from "./pack.mjs";
 import { secretPatterns } from "./secrets.mjs";
@@ -9,7 +9,35 @@ import { secretPatterns } from "./secrets.mjs";
 export const IMG = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif"]);
 const words = (s) => s.replace(/```[\s\S]*?```/g, "").split(/\s+/).filter(Boolean).length;
 
-export function problems(files, read, size) {
+function* readmeImageTargets(readme) {
+  const text = readme.replace(/```[\s\S]*?```|<!--[\s\S]*?-->/g, "");
+  const tags = /<(img|source)(?=[\s/>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/gi;
+  const attributes = /\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g;
+  for (const [, tag, attrs] of text.matchAll(tags)) {
+    const wanted = tag.toLowerCase() === "img" ? "src" : "srcset";
+    for (const [, name, doubleQuoted, singleQuoted, bare] of attrs.matchAll(attributes)) {
+      if (name.toLowerCase() !== wanted) continue;
+      const value = doubleQuoted ?? singleQuoted ?? bare ?? "";
+      if (wanted === "src") yield value.trim();
+      else {
+        for (const [, url] of value.matchAll(/([^\s,]\S*)(?:(?<=,)|[^,]*)/g)) yield url.replace(/,+$/, "");
+      }
+      break;
+    }
+  }
+
+  const markdownImages = /!\[(?:\\.|[^[\]\\]|\[[^[\]]*\])*\]\(\s*(?:<([^<>\n]*)>|((?:\\.|[^\s()\\]|\([^()\s]*\))*))(?=\s|\))/g;
+  for (const [, angle, bare] of text.matchAll(markdownImages)) {
+    yield (angle ?? bare).replace(/\\([!-/:-@[-`{-~])/g, "$1");
+  }
+}
+
+function trackedImage(target, tracked) {
+  try { return tracked.has(posix.normalize(decodeURIComponent(target))); }
+  catch { return false; }
+}
+
+export function problems(files, read, size, tracked = new Set(files)) {
   const errors = [];
   const fail = (f, msg) => errors.push(`${f}: ${msg}`);
   const caps = { "README.md": 300, "AGENTS.md": 450, "JOURNEYS.md": 500, "QUALITY.md": 500 };
@@ -26,6 +54,14 @@ export function problems(files, read, size) {
   for (const f of files.filter((f) => f === "README.md" || /^docs\/[^/]+\.md$/.test(f))) {
     const head = read(f).split("\n").slice(0, 25).join("\n");
     if (!/```|!\[|<img|<svg/.test(head)) fail(f, "no diagram or image in the first 25 lines");
+  }
+
+  if (files.includes("README.md")) {
+    for (const target of readmeImageTargets(read("README.md"))) {
+      if (/^(?:[a-z][a-z\d+.-]*:|\/)/i.test(target)) continue;
+      const [path] = target.split(/[?#]/, 1);
+      if (!trackedImage(path, tracked)) fail("README.md", `image target ${JSON.stringify(path)} is not a tracked file`);
+    }
   }
 
   let imgTotal = 0;
@@ -53,12 +89,16 @@ export function problems(files, read, size) {
       }
   }
 
+  const textFiles = [];
   for (const f of files) {
-    if (IMG.has(extname(f).toLowerCase())) continue;
+    const ext = extname(f).toLowerCase();
+    if (ext !== ".svg" && IMG.has(ext)) continue;
+    textFiles.push(f);
     const text = read(f);
     if (secretPatterns.some((re) => re.test(text))) fail(f, "looks like a secret");
+    if ((ext === ".md" || ext === ".svg") && /\/Users\/(?!Shared\/)[\w-][\w.-]*\//.test(text)) fail(f, "hardcoded personal home path");
   }
-  errors.push(...packNameCheck(files.filter((f) => extname(f).toLowerCase() === ".svg" || !IMG.has(extname(f).toLowerCase())), read));
+  errors.push(...packNameCheck(textFiles, read));
 
   if (files.includes("JOURNEYS.md")) {
     const ids = [...read("JOURNEYS.md").matchAll(/^\| (J\d\d) \|/gm)].map((m) => m[1]);
@@ -88,11 +128,13 @@ export function typeErrors(root = ".") {
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { encoding: "utf8" })
-    .split("\n")
+  const gitFiles = (...args) => execFileSync("git", ["ls-files", "-z", ...args], { encoding: "utf8" })
+    .split("\0")
     .filter(Boolean)
     .filter((f) => { try { return statSync(f).isFile(); } catch { return false; } });
-  const errors = [...problems(files, (f) => readFileSync(f, "utf8"), (f) => statSync(f).size), ...typeErrors()];
+  const tracked = new Set(gitFiles("--cached"));
+  const files = [...new Set([...tracked, ...gitFiles("--others", "--exclude-standard")])];
+  const errors = [...problems(files, (f) => readFileSync(f, "utf8"), (f) => statSync(f).size, tracked), ...typeErrors()];
   if (errors.length) {
     console.error(`check-repo: ${errors.length} problem(s)\n` + errors.map((e) => `  ✗ ${e}`).join("\n"));
     process.exit(1);

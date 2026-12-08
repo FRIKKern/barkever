@@ -12,8 +12,8 @@ const temp = mkdtempSync(join(tmpdir(), "check-repo-"));
 cleanup([temp]);
 
 const root = new URL("..", import.meta.url).pathname;
-const tracked = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8" })
-  .split("\n").filter((f) => f && !f.startsWith("app/node_modules"))
+const tracked = execFileSync("git", ["ls-files", "-z", "--cached"], { cwd: root, encoding: "utf8" })
+  .split("\0").filter(Boolean)
   .filter((f) => { try { return statSync(join(root, f)).isFile(); } catch { return false; } });
 
 const cli = (cwd) => new Promise((done) => execFile("node", ["scripts/check-repo.mjs"], { cwd, encoding: "utf8" }, (error, stdout, stderr) => done({ status: error ? error.code : 0, stdout, stderr })));
@@ -24,8 +24,9 @@ const typePlants = { "app/e2e/planted.ts": "app", "mac/e2e/planted.ts": "mac", "
 function copy() {
   const dir = mkdtempSync(join(temp, "copy-"));
   for (const f of tracked) { mkdirSync(dirname(join(dir, f)), { recursive: true }); cpSync(join(root, f), join(dir, f)); }
-  for (const m of ["node_modules", "app/node_modules", "mac/node_modules"]) symlinkSync(join(root, m), join(dir, m));
   execFileSync("git", ["init", "-q"], { cwd: dir });
+  execFileSync("git", ["add", "--", "."], { cwd: dir });
+  for (const m of ["node_modules", "app/node_modules", "mac/node_modules"]) symlinkSync(join(root, m), join(dir, m));
   return dir;
 }
 const commandPlants = {
@@ -52,6 +53,58 @@ function repo() {
   return { read, size, write, problems: () => problems([...new Set([...tracked, ...planted.keys()])], read, size) };
 }
 const checked = (plant) => { const d = repo(); plant(d); return d.problems(); };
+
+test("an SVG with a synthetic secret fails", () => {
+  const token = ["github", "pat", "a".repeat(20)].join("_");
+  assert.deepEqual(checked((d) => {
+    d.write("docs/img/planted.png", token);
+    d.write("docs/img/planted.svg", `<svg><text>${token}</text></svg>`);
+  }), [
+    "docs/img/planted.svg: looks like a secret",
+  ]);
+});
+
+test("personal home paths fail in Markdown and SVG", () => {
+  const path = "/Users/example-user.2/project";
+  assert.deepEqual(checked((d) => {
+    d.write("reference/planted.md", `See \`${path}\`.`);
+    d.write("reference/planted.SVG", `<svg><text>file://${path}</text></svg>`);
+    d.write("reference/shared.md", "See `/Users/Shared/project` or `/Users/<name>/project`.");
+    d.write("reference/planted.txt", path);
+  }), [
+    "reference/planted.md: hardcoded personal home path",
+    "reference/planted.SVG: hardcoded personal home path",
+  ]);
+});
+
+test("README checks the image fallback, each srcset candidate, and inline Markdown images", () => {
+  assert.deepEqual(checked((d) => d.write("README.md", `
+<picture>
+  <source srcset='docs/img/hero-dark.webp 1x, docs/img/missing-dark.webp?width=2#preview 2x, docs/img/missing-wide.webp 3x'>
+  <img data-src="docs/img/ignored.webp" src=docs/img/missing-light.webp>
+</picture>
+[![Missing](docs/img/missing-chart.svg#preview)](docs/missing.md)
+`)), [
+    'README.md: image target "docs/img/missing-dark.webp" is not a tracked file',
+    'README.md: image target "docs/img/missing-wide.webp" is not a tracked file',
+    'README.md: image target "docs/img/missing-light.webp" is not a tracked file',
+    'README.md: image target "docs/img/missing-chart.svg" is not a tracked file',
+  ]);
+});
+
+test("README accepts tracked image paths with suffixes and external URLs", () => {
+  assert.deepEqual(checked((d) => {
+    d.write("docs/img/with space (2).svg", "<svg/>");
+    d.write("README.md", `
+<picture>
+  <source SRCSET="./docs/img/hero-dark.webp?size=1200,800#preview 1x, https://example.test/a.webp 2x">
+  <img alt="src='ignored.webp'" src='http://example.test/a.webp'>
+</picture>
+![Preview](<./docs/img/with%20space%20(2).svg?width=1200#preview> "Title")
+![Roadmap](docs/img/../img/roadmap.svg#preview)
+`);
+  }), []);
+});
 
 test("a --test-timeout of 2147483647 ms, the most Node takes, passes", () => {
   assert.deepEqual(checked(testTimeout(" --test-timeout=2147483647")), []);
@@ -183,4 +236,13 @@ for (const [f, [, says]] of Object.entries(commandPlants)) test(`the command run
   assert.equal(r.status, 1, r.stdout);
   assert.match(r.stderr, /^check-repo: 6 problem\(s\)\n/);
   assert.ok(r.stderr.split("\n").includes(`  ✗ ${says}`), r.stderr);
+});
+
+test("the command rejects a README image that exists but is untracked", async () => {
+  const dir = copy();
+  writeFileSync(join(dir, "docs/img/planted.svg"), "<svg/>\n");
+  writeFileSync(join(dir, "README.md"), "![Untracked](docs/img/planted.svg)\n");
+  const r = await cli(dir);
+  assert.equal(r.status, 1, r.stdout);
+  assert.equal(r.stderr, 'check-repo: 1 problem(s)\n  ✗ README.md: image target "docs/img/planted.svg" is not a tracked file\n');
 });
