@@ -1,51 +1,62 @@
 import {query} from '@anthropic-ai/claude-agent-sdk'
-import type {Provider, Reply} from './provider.ts'
+import {validTokens} from './budget.ts'
+import {checkExit, startCli, withDeadline, type CancellableCall} from './first-answer.ts'
+import type {Provider} from './provider.ts'
 
-type Usage = {input_tokens: number; output_tokens: number; cache_creation_input_tokens: number; cache_read_input_tokens: number}
-
-const tokens = (u: Usage) => u.input_tokens + u.output_tokens + u.cache_creation_input_tokens + u.cache_read_input_tokens
-
-async function answer(messages: ReturnType<typeof query>): Promise<Reply> {
+async function answer(messages: ReturnType<typeof query>) {
   let model = ''
   for await (const m of messages) {
     if (m.type === 'system' && m.subtype === 'init') model = m.model
-    if (m.type !== 'result') continue
-    if (m.subtype !== 'success') throw new Error(m.errors.join('; '))
-    if (m.is_error) throw new Error(m.result)
-    return {data: m.structured_output, model, tokens: tokens(m.usage as Usage), costUsd: m.total_cost_usd}
+    if (m.type === 'result') return {result: m, model}
   }
-  throw new Error('claude stopped without an answer')
 }
 
-export const claude = (bin: string): Provider => ({
+export const claude = (bin: string) => ({
   name: 'claude',
-  async run({system, prompt, schema, cwd, env, timeoutMs}) {
-    const abortController = new AbortController()
-    const options = {
-      pathToClaudeCodeExecutable: bin,
-      cwd,
-      env,
-      systemPrompt: system,
-      settingSources: [],
-      strictMcpConfig: true,
-      mcpServers: {},
-      tools: [],
-      maxTurns: 3,
-      persistSession: false,
-      outputFormat: {type: 'json_schema' as const, schema},
-      abortController,
-    }
-    let timer: NodeJS.Timeout | undefined
-    const late = new Promise<never>((_, fail) => {
-      timer = setTimeout(() => {
-        fail(new Error(`claude gave no answer in ${timeoutMs / 1000} s`))
-        abortController.abort()
-      }, timeoutMs)
+  run(call: CancellableCall) {
+    const {system, prompt, schema, cwd, env} = call
+    return withDeadline('claude', call, async (abortController) => {
+      let cli: ReturnType<typeof startCli> | undefined
+      const messages = query({prompt, options: {
+        pathToClaudeCodeExecutable: bin,
+        cwd,
+        env,
+        systemPrompt: system,
+        settingSources: [],
+        strictMcpConfig: true,
+        mcpServers: {},
+        tools: [],
+        maxTurns: 3,
+        persistSession: false,
+        outputFormat: {type: 'json_schema', schema},
+        abortController,
+        spawnClaudeCodeProcess({command, args, cwd, env}) {
+          cli = startCli(command, args, cwd, env, abortController.signal)
+          return cli.child
+        },
+      }})
+      try {
+        let streamError: unknown
+        const reply = await answer(messages).catch((error: unknown) => {streamError = error})
+        const exit = await cli?.closed
+        const result = reply?.result
+        if (result && result.subtype !== 'success') {
+          const detail = Array.isArray(result.errors) && result.errors.join('; ')
+          if (detail) throw new Error(detail)
+        }
+        if (result?.subtype === 'success' && result.is_error && result.result) throw new Error(result.result)
+        if (exit) checkExit('claude', exit)
+        if (streamError) throw streamError
+        if (!reply || reply.result.subtype !== 'success' || reply.result.is_error) throw new Error('claude stopped without an answer')
+        const {usage, structured_output: data, total_cost_usd: costUsd} = reply.result
+        const counts = [usage?.input_tokens, usage?.output_tokens, usage?.cache_creation_input_tokens ?? 0, usage?.cache_read_input_tokens ?? 0]
+        if (!counts.every(validTokens)) throw new Error('claude reported invalid token usage')
+        const tokens = counts.reduce((sum, count) => sum + count, 0)
+        if (!validTokens(tokens)) throw new Error('claude reported invalid token usage')
+        return {data, model: reply.model, tokens, costUsd}
+      } finally {
+        messages.close()
+      }
     })
-    try {
-      return await Promise.race([answer(query({prompt, options})), late])
-    } finally {
-      clearTimeout(timer)
-    }
   },
-})
+} satisfies Provider)
