@@ -1,7 +1,7 @@
 import {strict as assert} from 'node:assert'
 import {spawn, spawnSync} from 'node:child_process'
 import {once} from 'node:events'
-import {existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {after, test} from 'node:test'
@@ -101,6 +101,14 @@ test('a run stopped by a signal is stopped too, and still leaves nothing', LIMIT
     assert.equal(existsSync(dir), false, signal)
     assert.ok(await gone(pid), signal)
   }
+})
+
+test('a child that handles termination and exits zero still reports cancellation', LIMIT, async (t) => {
+  const script = `process.on('SIGTERM', () => process.exit(0)); console.log('ready'); ${HANG}`
+  const {code, pid, dir} = await run(t, script, {signal: 'SIGTERM', when: /^ready$/m})
+  assert.equal(code, 143)
+  assert.equal(existsSync(dir), false)
+  assert.ok(await gone(pid))
 })
 
 test('a signal at any moment of start-up leaves no dir and no process', LIMIT, async (t) => {
@@ -244,11 +252,13 @@ test('a runner killed with SIGKILL leaves nothing in its process group', LIMIT, 
   const file = join(dir, 'hangs.test.mjs')
   writeFileSync(file, `
     import {spawn} from 'node:child_process'
-    import {writeFileSync} from 'node:fs'
+    import {renameSync, writeFileSync} from 'node:fs'
     import {test} from 'node:test'
     test('hangs', () => {
       const kids = [spawn('sleep', ['30.7'], {stdio: 'ignore'}), spawn('node', ['-e', ${JSON.stringify(HANG)}], {stdio: 'ignore'})]
-      writeFileSync(${JSON.stringify(pids)}, [process.ppid, process.pid, ...kids.map((k) => k.pid)].join(' '))
+      const pids = ${JSON.stringify(pids)}
+      writeFileSync(pids + '.writing', [process.ppid, process.pid, ...kids.map((k) => k.pid)].join(' '))
+      renameSync(pids + '.writing', pids)
       return new Promise(() => {})
     })`)
   const {NODE_TEST_CONTEXT, ...outside} = process.env

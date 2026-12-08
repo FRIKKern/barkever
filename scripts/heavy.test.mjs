@@ -393,4 +393,13 @@ describe("heavy.mjs slots", { concurrency: true }, () => {
     assert.equal(r.status, 2);
     assert.match(r.stderr, /usage: node scripts\/heavy.mjs <command>/);
   });
+
+  test("a command that cannot start fails and gives its slot back", () => {
+    const dir = slots();
+    const r = spawnSync(process.execPath, [heavy, join(dir, "missing-command")], { env: env(dir, "a"), encoding: "utf8", timeout: SOON });
+    assert.equal(r.status, 127, r.stderr);
+    assert.match(r.stderr, /^heavy: .*ENOENT/m);
+    assert.deepEqual(readdirSync(dir), ["runs.jsonl"]);
+    assert.equal(JSON.parse(readFileSync(join(dir, "runs.jsonl"), "utf8")).code, 127);
+  });
 });

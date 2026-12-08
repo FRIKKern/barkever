@@ -114,6 +114,21 @@ describe("land", { concurrency: availableParallelism() }, () => {
     assert.match(run.r.stderr, /^land: rebase onto main failed; main is untouched$/m);
   });
 
+  test("a conflicting pull aborts main's rebase and keeps both branch heads", async () => {
+    const run = await repo((m) => write(m, "remote main\n"), docsOnly, {
+      unpushed: async (m) => {
+        await git(m, "reset", "-q", "--keep", "HEAD~1");
+        await write(m, "local main\n");
+      },
+    });
+    await assertBack(run);
+    assert.match(run.r.stderr, /bring main up to origin failed on a\.txt; rebase aborted, main is back at/);
+    assert.equal(await git(run.main, "symbolic-ref", "HEAD"), "refs/heads/main");
+    assert.equal(await git(run.main, "status", "--porcelain"), "");
+    assert.equal(await originHead(run.main), "base");
+    assert.ok(!existsSync(join(run.main, ".git/land.pid")));
+  });
+
   test("a step after a clean rebase still fails as before", async () => {
     const { r } = await repo(async (m) => { writeFileSync(join(m, "b.txt"), "main\n"); await git(m, "add", "b.txt"); await git(m, "commit", "-qm", "add b"); });
     assert.equal(r.status, 1, r.stderr);
@@ -411,13 +426,17 @@ describe("land", { concurrency: availableParallelism() }, () => {
     assert.equal(await git(join(main, "..", "origin.git"), "rev-parse", "staging"), mainHead);
   });
 
-  test("worktree.mjs makes a new worktree on a new branch and prints its folder", async () => {
-    const { main } = await repo(() => {}, undefined, { pnpm: "exit 0" });
-    const PATH = `${join(main, "..", "bin")}:${env.PATH}`;
+  test("worktree.mjs prints only the new worktree folder when a post-checkout hook writes to stdout", async () => {
+    const { main, top } = await repo(() => {});
+    const bin = join(top, "bin");
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nexec "${REAL_GIT}" "$@" 3>&1\n`, { mode: 0o755 });
+    writeFileSync(join(main, ".git/hooks/post-checkout"), "#!/bin/sh\nexec 1>&3\necho post-checkout output\n", { mode: 0o755 });
+    const PATH = `${bin}:${env.PATH}`;
     const r = await sh("node", [join(main, "scripts/worktree.mjs"), "fresh"], { cwd: main, env: { ...env, PATH }, encoding: "utf8" });
     assert.equal(r.status, 0, r.stderr);
     const dir = join(realpathSync(join(main, "..")), "barkever-wt", "fresh");
-    assert.equal(r.stdout.trim(), dir);
+    assert.equal(r.stdout, `${dir}\n`);
+    assert.match(r.stderr, /^post-checkout output$/m);
     assert.equal(await git(dir, "symbolic-ref", "HEAD"), "refs/heads/fresh");
   });
 
@@ -450,6 +469,22 @@ describe("land", { concurrency: availableParallelism() }, () => {
     assert.equal(r.status, 1, r.stderr);
     assert.match(r.stderr, /is not a worktree of this repo/);
     assert.equal(await git(main, "branch", "--list", "stale"), "");
+  });
+
+  test("worktree.mjs validates branch names and refuses a worktree checked out on another branch", async () => {
+    const main = join(fresh(), "barkever");
+    const dir = join(main, "..", "barkever-wt", "feature");
+    const invoke = (...args) => sh("node", [join(main, "scripts/worktree.mjs"), ...args], { cwd: main, env });
+    for (const args of [["--unknown"], ["../outside"], ["@{-1}"], ["feature", "extra"], ["feature", "--reuse", "--reuse"]]) {
+      const r = await invoke(...args);
+      assert.equal(r.status, 2, `${args.join(" ")}: ${r.stderr}`);
+      assert.equal(r.stdout, "");
+    }
+    await git(dir, "switch", "-qc", "other");
+    const r = await invoke("feature", "--reuse");
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /is not checked out on feature/);
+    assert.equal(await git(dir, "symbolic-ref", "HEAD"), "refs/heads/other");
   });
 
   test("worktree.mjs refuses an existing worktree with uncommitted changes, naming its path, unless --reuse; a clean one says it is reused", async () => {

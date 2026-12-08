@@ -1,6 +1,6 @@
 import {spawn} from 'node:child_process'
 import {appendFileSync, mkdirSync, mkdtempSync, rmSync} from 'node:fs'
-import {tmpdir} from 'node:os'
+import {constants, tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {REPORTER, reportDir} from './test-report.mjs'
 
@@ -8,12 +8,15 @@ const GRACE_MS = 2000
 const DEADLINE_EXIT = 124
 
 let child
+let stopping
 const group = (signal) => {
   try {
     process.kill(-child.pid, signal)
   } catch {}
 }
-const stop = (signal) => {
+const stop = (signal, code = 128 + constants.signals[signal]) => {
+  if (stopping !== undefined) return
+  stopping = code
   group(signal)
   setTimeout(() => group('SIGKILL'), GRACE_MS).unref()
 }
@@ -48,11 +51,10 @@ child.on('error', (error) => {
   console.error(`own-tmp: ${cmd}: ${error.message}`)
   done(127)
 })
-let late = false
 if (deadline)
   setTimeout(() => {
-    late = true
+    if (stopping !== undefined) return
     console.error(`own-tmp: ${cmd} ran past its ${deadline} ms deadline; stopping it`)
-    stop('SIGTERM')
+    stop('SIGTERM', DEADLINE_EXIT)
   }, deadline)
-child.on('exit', (code) => done(late ? DEADLINE_EXIT : code ?? 1))
+child.on('exit', (code) => done(stopping ?? code ?? 1))
