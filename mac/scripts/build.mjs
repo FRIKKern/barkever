@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import {execFileSync} from 'node:child_process'
-import {cpSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs'
+import {createHash} from 'node:crypto'
+import {cpSync, createReadStream, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -61,13 +62,27 @@ try {
 
   const built = join(process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'Barkever.app')
   const dmg = `Barkever-${mac.version}-${process.arch}.dmg`
-  for (const name of [built, dmg]) if (!existsSync(join(output, name))) throw new Error(`not built: ${name}`)
+  const artifacts = [built, dmg]
+  for (const name of artifacts) if (!existsSync(join(output, name))) throw new Error(`not built: ${name}`)
   const {identity} = sign.config.mac
-  verifyApp(join(output, built), identity)
-  if (sign.notaryArgs) notarizeDmg(join(output, dmg), identity, sign.notaryArgs)
+  const app = join(output, built)
+  verifyApp(app, identity)
+  if (sign.notaryArgs) {
+    notarizeDmg(join(output, dmg), identity, sign.notaryArgs)
+    run('xcrun', ['stapler', 'staple', app])
+    run('xcrun', ['stapler', 'validate', app])
+    const name = `Barkever-${mac.version}-${process.arch}.zip`
+    const archive = join(output, name)
+    const manifest = `update-${process.arch}.json`
+    run('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, archive])
+    const hash = createHash('sha256')
+    for await (const chunk of createReadStream(archive)) hash.update(chunk)
+    writeFileSync(join(output, manifest), `${JSON.stringify({version: mac.version, url: `./${name}`, sha256: hash.digest('hex')}, null, 2)}\n`)
+    artifacts.push(name, manifest)
+  }
   rmSync(OUT, {recursive: true, force: true})
   renameSync(output, OUT)
-  console.log(`Built ${join(OUT, built)}\nBuilt ${join(OUT, dmg)}`)
+  for (const name of artifacts) console.log(`Built ${join(OUT, name)}`)
 } finally {
   if (stage) rmSync(stage, {recursive: true, force: true})
   rmSync(work, {recursive: true, force: true})

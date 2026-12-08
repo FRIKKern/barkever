@@ -12,7 +12,7 @@ import {shelve} from '../lib/notebooks.ts'
 import type {World} from './world.ts'
 
 const unregister = register()
-const {AiBody} = await import('./AiEdit.tsx')
+const {AiBar, AiBody} = await import('./AiEdit.tsx')
 const {BodyCanvas} = await import('./BodyCanvas.tsx')
 const {NoteDocument} = await import('./NoteDocument.tsx')
 const {TrashedNote} = await import('./Trash.tsx')
@@ -54,6 +54,10 @@ const linker = {
   preview: () => ({title: '', excerpt: '', subtitle: ''}),
 }
 
+const review = {
+  async start() {}, async decide() {}, async undo() {}, done() {}, accepted: false,
+}
+
 const screens = {
   'editor fallback': (blocks: Block[]) => createElement(BodyCanvas, {note: n(blocks), s, linker, handle: null, toTitle() {}}),
   'trashed note': (blocks: Block[]) => createElement(TrashedNote, {note: n(blocks), w: world, s, back: {to: {}, go() {}}}),
@@ -63,7 +67,7 @@ const screens = {
       run: {pre: [...blocks, {id: 'rewrite', type: 'paragraph', text: 'Original sentence.'}], instruction: 'Revise', items: [
         {block: 'rewrite', before: 'Original sentence.', after: 'Revised sentence.', status: 'pending'},
       ]},
-      async start() {}, async decide() {}, async undo() {}, done() {}, accepted: false,
+      ...review,
     },
   }),
 }
@@ -75,6 +79,27 @@ function render(element: ReactElement) {
   document.body.innerHTML = html
   return document
 }
+
+test('AI Edit offers undo after the first acceptance while other changes are still pending', () => {
+  const pre = [{id: 'a', type: 'paragraph', text: 'First.'}, {id: 'b', type: 'paragraph', text: 'Second.'}]
+  const changes = [{block: 'a', after: 'New first.'}, {block: 'b', after: 'New second.'}]
+  const bar = (accepted: boolean) => render(createElement(AiBar, {w: world, s, edit: {
+    ...review, accepted,
+    run: {
+      instruction: 'Revise', pre,
+      reply: {changes, citations: [], provider: 'claude', model: 'fake-sonnet', tokens: 1, costUsd: null, read: 1},
+      items: [
+        {...changes[0], before: 'First.', status: accepted ? 'accepted' : 'pending'},
+        {...changes[1], before: 'Second.', status: 'pending'},
+      ],
+    },
+  }}))
+  assert.equal(bar(false).querySelector('[data-testid="ai-undo"]'), null)
+  const doc = bar(true)
+  assert.equal(doc.querySelector('[data-testid="ai-undo"]')?.textContent, 'Undo AI Edit ⌘Z')
+  assert.ok(doc.querySelector('[data-testid="ai-accept-all"]'))
+  assert.ok(doc.querySelector('[data-testid="ai-reject-all"]'))
+})
 
 for (const [name, screen] of Object.entries(screens)) {
   test(`${name} renders the full PortableDoc fixture and handles empty and malformed content`, () => {
