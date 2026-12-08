@@ -10,23 +10,36 @@ const worker = self as unknown as Worker
 const CACHE = `barkever-${PRECACHE.build}`
 const SHELL = '/'
 const EDITOR = '/editor-files'
+const EDITOR_ASSETS = '/editor-assets/v/'
 const FOUND = {cacheName: CACHE, ignoreVary: true}
 
 const keep = (e: Waiting, key: RequestInfo, res: Response) => {
-  if (res.ok) e.waitUntil(caches.open(CACHE).then((c) => c.put(key, res)))
+  if (usable(res)) e.waitUntil(caches.open(CACHE).then((c) => c.put(key, res)))
 }
+
+const versionedAsset = (path: unknown): path is string =>
+  typeof path === 'string' && /^\/editor-assets\/v\/[\w./-]+$/.test(path) && !path.includes('..')
+
+async function keepEditor(c: Cache, res: Response) {
+  const files = (await res.clone().json()) as {script?: unknown; styles?: unknown} | null
+  if (!versionedAsset(files?.script) || !Array.isArray(files.styles) || !files.styles.every(versionedAsset)) return
+  const paths = [...new Set([files.script, ...files.styles])]
+  const hits = await Promise.all(paths.map((path) => c.match(path, {ignoreVary: true})))
+  const missing = paths.filter((_, i) => !hits[i])
+  if (missing.length) await c.addAll(missing.map((path) => new Request(new URL(path, location.origin), {redirect: 'error'})))
+  await c.put(EDITOR, res)
+}
+
+const usable = (res: Response) => res.ok && !res.redirected
 
 async function editor(c: Cache) {
   const res = await fetch(EDITOR)
-  if (!res.ok) return
-  const files = (await res.clone().json()) as {script: string; styles: string[]}
-  await c.addAll([files.script, ...files.styles])
-  await c.put(EDITOR, res)
+  if (usable(res)) await keepEditor(c, res)
 }
 
 async function shell(c: Cache) {
   const res = await fetch(SHELL)
-  if (res.ok && !res.redirected) await c.put(SHELL, res)
+  if (usable(res)) await c.put(SHELL, res)
 }
 
 async function install() {
@@ -49,21 +62,24 @@ async function activate() {
 async function page(e: Fetching, url: URL) {
   try {
     const res = await fetch(e.request)
-    if (url.pathname === SHELL) keep(e, SHELL, res.clone())
+    if (url.pathname === SHELL && usable(res)) keep(e, SHELL, res.clone())
     return res
   } catch {
     return (await caches.match(SHELL, FOUND)) ?? Response.error()
   }
 }
 
-async function fresh(e: Fetching) {
-  try {
-    const res = await fetch(e.request)
-    keep(e, e.request, res.clone())
-    return res
-  } catch {
-    return (await caches.match(e.request, FOUND)) ?? Response.error()
+async function freshEditor(e: Fetching) {
+  const res = await fetch(e.request).catch(() => undefined)
+  if (!res || res.status >= 500) {
+    const hit = await caches.match(EDITOR, FOUND).catch(() => undefined)
+    return hit ?? res ?? Response.error()
   }
+  if (usable(res)) {
+    const copy = res.clone()
+    e.waitUntil(caches.open(CACHE).then((c) => keepEditor(c, copy)).catch(() => undefined))
+  }
+  return res
 }
 
 async function stored(e: Fetching) {
@@ -82,6 +98,6 @@ addEventListener('fetch', (event) => {
   const url = new URL(e.request.url)
   if (e.request.method !== 'GET' || url.origin !== location.origin) return
   if (e.request.mode === 'navigate') e.respondWith(page(e, url))
-  else if (url.pathname === EDITOR) e.respondWith(fresh(e))
-  else if (url.pathname.startsWith('/assets/') || url.pathname.startsWith('/editor-assets/v/')) e.respondWith(stored(e))
+  else if (url.pathname === EDITOR) e.respondWith(freshEditor(e))
+  else if (url.pathname.startsWith('/assets/') || url.pathname.startsWith(EDITOR_ASSETS)) e.respondWith(stored(e))
 })
