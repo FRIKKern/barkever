@@ -13,16 +13,16 @@ const recordsIn = (value: unknown, valid: (value: Record<string, unknown>) => bo
 const strings = (value: unknown) => arrayOf(value, isString)
 const ref = (value: unknown) => isRecord(value) && nonemptyString(value._ref) && optionalStrings(value._type, value._key)
 
-const inlines = (value: unknown, allowNumericText = false) => arrayOf(value, (entry) => inline(entry, allowNumericText))
+const inlines = (value: unknown) => arrayOf(value, inline)
 const blocks = (value: unknown) => arrayOf(value, block)
 const body = (value: unknown) => isRecord(value) && blocks(value.blocks)
 
-function inline(value: unknown, allowNumericText = false): boolean {
+function inline(value: unknown): boolean {
   return isRecord(value) && nonemptyString(value.type)
     && (optional(value.value, isString)
-      || (allowNumericText && value.type === 'text' && typeof value.value === 'number' && Number.isFinite(value.value)))
+      || (value.type === 'text' && typeof value.value === 'number' && Number.isFinite(value.value)))
     && optionalStrings(value.text, value.docId, value.target, value.alias)
-    && (value.children === undefined || inlines(value.children, allowNumericText))
+    && (value.children === undefined || inlines(value.children))
 }
 
 function decodeListItem(value: string): unknown[] | undefined {
@@ -35,7 +35,7 @@ function decodeListItem(value: string): unknown[] | undefined {
 }
 
 function listItem(item: unknown): boolean {
-  if (isString(item)) return recordsIn(decodeListItem(item), (entry) => inline(entry, true))
+  if (isString(item)) return recordsIn(decodeListItem(item), inline)
   if (Array.isArray(item)) return recordsIn(item, inline)
   return !isRecord(item) || (optionalStrings(item.text) && recordsIn(item.content, inline)
     && recordsIn(item.children, (child) => optional(child.id, nonemptyString) && blockFields(child, true)))

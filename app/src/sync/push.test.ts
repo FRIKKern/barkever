@@ -138,7 +138,11 @@ for (const stale of [false, true]) {
       ' [{"type":"strong","children":[{"type":"text","value":42}]}] ',
     ]
     const checklist = {id: 'l1', type: 'list', task: true, items: [item, ...otherItems]}
-    const healthy = {...written('n1', 'r1'), title: 'Old', tags: [], links: [], body: {blocks: []}}
+    const untouchedBody: ServerDoc['body'] = {blocks: [
+      {id: 'p1', type: 'paragraph', content: [{type: 'text', value: 42}]},
+      {id: 'l2', type: 'list', items: [[{type: 'strong', children: [{type: 'text', value: -2.5}]}]]},
+    ]}
+    const healthy = {...written('n1', 'r1'), title: 'Old', tags: [], links: [], body: untouchedBody}
     const legacy = {...written('n2', 'r1'), title: 'Checklist', tags: [], links: [], body: {blocks: [checklist]}}
     for (const doc of [healthy, legacy]) {
       d.stores.notes.set(doc._id, doc)
@@ -161,6 +165,7 @@ for (const stale of [false, true]) {
       const patches = ms.map((m) => (m as {patch: {id: string; ifRevisionID: string; set: Record<string, ServerDoc[string]>}}).patch)
       assert.deepEqual(patches.map((patch) => patch.id), ['n1', 'n2'])
       assert.equal(patches[0].set.title, 'Queued')
+      assert.equal('body' in patches[0].set, false)
       assert.deepEqual(patches[1].set.body, tickedBody)
       batches.push(patches.map((patch) => patch.ifRevisionID))
       if (stale && batches.length === 1) return {status: 409, docs: []}
@@ -175,6 +180,7 @@ for (const stale of [false, true]) {
     assert.deepEqual(d.stores.rows.get('n2'), {id: 'n2', rev})
     assert.deepEqual(toNote(d.stores.notes.get('n1') as NoteDoc).tags, remote[0].tags)
     assert.equal(toNote(d.stores.notes.get('n1') as NoteDoc).title, 'Queued')
+    assert.deepEqual((d.stores.notes.get('n1') as NoteDoc).body, untouchedBody)
     assert.equal(toNote(d.stores.notes.get('n2') as NoteDoc).title, remote[1].title)
     assert.deepEqual((d.stores.notes.get('n2') as NoteDoc).body, tickedBody)
   })
@@ -214,6 +220,21 @@ test('an invalid write reply acknowledges none of the batch', async (t) => {
       id: 'l1', type: 'list', task: true, items: ['[{"type":"strong","children":"old"}]'],
     }]}}]],
   ]
+  const invalidDirectInlines: [string, ServerDoc[string][]][] = [
+    ['NaN text value', [{type: 'text', value: NaN}]],
+    ['infinite text value', [{type: 'text', value: Infinity}]],
+    ['boolean text value', [{type: 'text', value: true}]],
+    ['numeric wrapper value', [{type: 'strong', value: 42, children: [{type: 'text', value: 42}]}]],
+    ['malformed nested children', [{type: 'strong', children: [{type: 'text', value: 42}, {type: 'em', children: 'old'}]}]],
+  ]
+  for (const [name, content] of invalidDirectInlines) {
+    const paragraph = {id: 'p1', type: 'paragraph', content}
+    const list = {id: 'l1', type: 'list', items: [content]}
+    replies.push(
+      [`paragraph with ${name}`, [written('n1'), {...written('n2'), body: {blocks: [paragraph]}}]],
+      [`inline-array list item with ${name}`, [written('n1'), {...written('n2'), body: {blocks: [list]}}]],
+    )
+  }
   const invalidEncodedItems = [
     ['non-finite encoded text value', '[{"type":"strong","children":[{"type":"text","value":1e309}]}]'],
     ['boolean encoded text value', '[{"type":"strong","children":[{"type":"text","value":true}]}]'],

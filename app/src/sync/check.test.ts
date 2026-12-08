@@ -77,7 +77,7 @@ test('an empty string refetch reply leaves the synced note and its revision in p
 
 test('a malformed note rejects the entire refetch batch and keeps an uncertain delete queued', async (t) => {
   const copy = {_key: 'copy1', at: '2026-12-08T00:00:00Z', clash: ['title']}
-  const malformed = {
+  const malformed: Record<string, Partial<ServerDoc>> = {
     title: {title: 42},
     tags: {tags: ['harbor', 42]},
     notebook: {notebook: {_ref: 42}},
@@ -86,9 +86,15 @@ test('a malformed note rejects the entire refetch batch and keeps an uncertain d
     blocks: {body: {blocks: 'harbor'}},
     block: {body: {blocks: [null]}},
     blockId: {body: {blocks: [{type: 'list', items: []}]}},
-    inline: {body: {blocks: [{id: 'p1', type: 'paragraph', content: [{type: 'text', value: 42}]}]}},
+    inlineNaNTextValue: {body: {blocks: [{id: 'p1', type: 'paragraph', content: [{type: 'text', value: NaN}]}]}},
+    inlineInfiniteTextValue: {body: {blocks: [{
+      id: 'list1', type: 'list', items: [[{type: 'strong', children: [{type: 'text', value: Infinity}]}]],
+    }]}},
+    inlineBooleanTextValue: {body: {blocks: [{id: 'p1', type: 'paragraph', content: [{type: 'text', value: true}]}]}},
+    inlineNumericWrapperValue: {body: {blocks: [{
+      id: 'list1', type: 'list', items: [[{type: 'strong', value: 42, children: [{type: 'text', value: 42}]}]],
+    }]}},
     listItem: {body: {blocks: [{id: 'list1', type: 'bulletList', items: [{text: 42}]}]}},
-    listInline: {body: {blocks: [{id: 'list1', type: 'list', items: [{content: [{type: 'text', value: 42}]}]}]}},
     listInlineChildren: {body: {blocks: [{
       id: 'list1', type: 'list', task: true, items: [{content: [{type: 'strong', children: 'old'}]}],
     }]}},
@@ -108,7 +114,7 @@ test('a malformed note rejects the entire refetch batch and keeps an uncertain d
       id: 'list1', type: 'list', items: ['[{"type":"strong","children":[{"type":"text","value":42},{"type":"em","children":"old"}]}]'],
     }]}},
     nestedInlineChildren: {body: {blocks: [{
-      id: 'list1', type: 'list', items: [[{type: 'strong', children: [{type: 'link', children: {legacy: 'keep'}}]}]],
+      id: 'list1', type: 'list', items: [[{type: 'strong', children: [{type: 'text', value: 42}, {type: 'link', children: {legacy: 'keep'}}]}]],
     }]}},
     nestedList: {body: {blocks: [{id: 'list1', type: 'list', items: [{children: [{type: 'list', items: [{text: 42}]}]}]}]}},
     listTask: {body: {blocks: [{id: 'list1', type: 'list', task: 'true', items: []}]}},
@@ -121,7 +127,7 @@ test('a malformed note rejects the entire refetch batch and keeps an uncertain d
     conflictClash: {conflicts: [{...copy, clash: [42]}]},
     conflictTitle: {conflicts: [{...copy, title: 42}]},
     conflictBody: {conflicts: [{...copy, body: {blocks: [null]}}]},
-  } satisfies Record<string, Partial<ServerDoc>>
+  }
 
   for (const [field, bad] of Object.entries(malformed)) await t.test(field, async () => {
     const d = newDevice('dev-me')
@@ -198,6 +204,7 @@ test('refetch applies a note with a blank title and a rich text body', async () 
         {checked: false, text: 'Lookout', children: [{id: 'l2', type: 'bulletList', items: ['North']}]},
       ]},
       {id: 'p1', type: 'paragraph', content: [{type: 'strong', children: [{type: 'text', value: 'Harbor'}]}]},
+      {id: 'p2', type: 'paragraph', content: [{type: 'text', value: 42}]},
     ]},
     conflicts: [{_key: 'copy1', by: 'unsigned', at, notebook: null, clash: ['notebook']}],
   }
@@ -223,8 +230,9 @@ test('refetch preserves the legacy list shapes the editor reads or skips', async
     items: [
       ...[null, {legacy: 'keep'}, 'old', 5].map((children) => ({text: 'Kept', children})),
       {text: 'Fallback', content: 'old', checked: 'yes', children},
-      {content: [{type: 'strong', children: [{type: 'text', value: 'Bold'}]}, null, {type: 'text', value: 'Kept'}]},
-      [null, {type: 'text', value: 'Inline item'}], 'Plain item', null, 5, true,
+      {content: [{type: 'strong', children: [{type: 'text', value: 'Bold'}]}, null, {type: 'text', value: 0}]},
+      [null, {type: 'text', value: 'Inline item'}, {type: 'strong', children: [{type: 'text', value: -2.5}]}],
+      'Plain item', null, 5, true,
       '[{"type":"strong","children":[{"type":"text","value":"Bold"}]}]',
       '[{"type":"strong","children":[{"type":"text","value":42}]}]',
       '[]', '[["draft"],{"type":"strong","children":"old"}]', '{"line":"Harbor"}',
