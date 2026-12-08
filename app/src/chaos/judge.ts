@@ -13,7 +13,8 @@ export function unheld(t: Truth, holders: (NoteDoc | undefined)[], step: number)
 }
 
 export function unpicked(c: Conflict, kept: NoteDoc, step: number): Failure | undefined {
-  const off = replacedBy(c).filter((p) => textOf(kept, p) !== textOf(c, p))
+  const hasBlock = (n: NoteDoc | Conflict, part: string) => n.body?.blocks.some((block) => block.id === part.slice(5)) ?? false
+  const off = replacedBy(c).filter((p) => textOf(kept, p) !== textOf(c, p) || (p.startsWith('body:') && hasBlock(kept, p) !== hasBlock(c, p)))
   if (off.length) return {kind: 'pick', step, detail: `Keep this on copy ${c._key} left ${off.join(', ')} not showing the copy: ${show(kept)}`}
 }
 

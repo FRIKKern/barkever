@@ -15,7 +15,7 @@ export function partsOf(n: Held): [string, string][] {
 export function truth() {
   const versions = new Map<string, Version>()
   const retired = new Map<string, Set<string>>()
-  let last: {holders: unknown[]; size: number; out: Version[]} | undefined
+  let last: {holders: (NoteDoc | null | undefined)[]; held: Set<string>} | undefined
   return {
     wrote: (v: Version) => void versions.set(key(v.part, v.text), v),
     editedFrom: (part: string, text: string, by: string) => void retired.set(key(part, text), new Set([...(retired.get(key(part, text)) ?? []), by])),
@@ -25,12 +25,12 @@ export function truth() {
     },
     author: (part: string, text: string) => versions.get(key(part, text))?.by,
     lost(holders: (NoteDoc | null | undefined)[]): Version[] {
-      const size = versions.size + retired.size
-      if (last && last.size === size && last.holders.length === holders.length && last.holders.every((h, i) => h === holders[i])) return last.out
-      const held = new Set(holders.flatMap((n) => (n ? [n, ...(n.conflicts ?? [])] : [])).flatMap((n) => partsOf(n).map(([p, t]) => key(p, t))))
-      const out = [...versions].filter(([k]) => !retired.has(k) && !held.has(k)).map(([, v]) => v)
-      last = {holders, size, out}
-      return out
+      if (!last || last.holders.length !== holders.length || last.holders.some((holder, i) => holder !== holders[i])) {
+        const held = new Set(holders.flatMap((n) => (n ? [n, ...(n.conflicts ?? [])] : [])).flatMap((n) => partsOf(n).map(([p, t]) => key(p, t))))
+        last = {holders: [...holders], held}
+      }
+      const {held} = last
+      return [...versions].filter(([k]) => !retired.has(k) && !held.has(k)).map(([, v]) => v)
     },
   }
 }
