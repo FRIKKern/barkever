@@ -261,3 +261,10 @@ test('a list block with no items is left as it is', () => {
   const bare: Block = {id: 'c', type: 'list', task: true}
   assert.equal(ticked([bare], lineKey('c', 0, {text: 'x'}, 0))[0], bare)
 })
+
+test('a stale box leaves a list alone after its checklist flag is removed', () => {
+  const task = checklist('c', [{text: 'Pump'}])
+  const box = boxIn([task], 'Pump')
+  const plain = [{...task, task: false}]
+  assert.deepEqual(ticked(plain, box), plain)
+})

@@ -69,3 +69,10 @@ test('a link resolves to the note title, Untitled when blank, and missing when t
   assert.deepEqual(linkTitle(byId, 'e'), {title: 'Untitled'})
   assert.deepEqual(linkTitle(byId, 'gone'), {missing: true})
 })
+
+test('canonically equivalent accented titles match and an exact title wins despite extra query spaces', () => {
+  const matching = [note('exact', 'Cafe\u0301  plan', '2026-09-01'), note('more', 'Café plan notes', '2026-09-02')]
+  const found = linkCandidates(matching, 'x', '  Café plan  ', () => '')
+  assert.deepEqual(found.map((n) => n.id), ['exact', 'more'])
+  assert.equal(found[0].title, matching[0].title)
+})

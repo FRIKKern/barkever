@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {indexLinks} from './links.ts'
 import {overlaps} from './labels.ts'
 import {clusterLabels, CLUSTER, layoutCluster} from './cluster-layout.ts'
+import {layoutGraph} from './graph-layout.ts'
 import type {Library, Note} from './model.ts'
 
 const note = (id: string, links: string[] = []) => ({id, title: `Note ${id}`, notebook: null, tags: [], blocks: [], links, updatedAt: '', rev: '', conflicts: [], gen: 0}) as Note
@@ -31,4 +32,13 @@ test('a busy cluster caps each ring, says how many more, keeps labels apart and 
     assert.ok(a.x >= 0 && a.x + a.w <= CLUSTER.W, a.id)
     for (const b of shown.slice(i + 1)) assert.ok(!overlaps(a, b), `${a.id} × ${b.id}`)
   }
+})
+
+test('a graph overflow node has its own key when a real note has the usual overflow key', () => {
+  const peers = ['more-r', 'a', 'b', 'c', 'd'].map((id) => note(id))
+  const g = layoutGraph('hub', indexLinks(lib([note('hub', peers.map((n) => n.id)), ...peers])))
+  const at = new Map(g.nodes.map((n) => [n.key, n]))
+  assert.equal(at.size, g.nodes.length)
+  assert.equal(at.get('more-r')?.id, 'more-r')
+  assert.ok(g.edges.some((e) => e.b === 'more-r'))
 })

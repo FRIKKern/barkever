@@ -9,17 +9,22 @@ type Named = (id: string | null) => string
 
 export const PICKS = 8
 
+const titleMatch = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase().normalize()
+
 export function linkCandidates(notes: Note[], from: string, query: string, notebook: Named): Candidate[] {
-  const ts = terms(query)
+  const exact = titleMatch(query)
+  const ts = terms(exact)
   const q = ts.join(' ')
-  const exact = query.toLowerCase()
-  const title = (n: Note) => n.title.toLowerCase()
-  const rank = (n: Note) => (title(n) === exact ? 0 : title(n).startsWith(q) ? 1 : 2)
   return notes
-    .filter((n) => n.id !== from && n.title.trim() && ts.every((t) => title(n).includes(t)))
-    .sort((a, b) => rank(a) - rank(b) || newest(a, b))
+    .flatMap((n) => {
+      if (n.id === from) return []
+      const title = titleMatch(n.title)
+      if (!title || !ts.every((t) => title.includes(t))) return []
+      return [{n, rank: title === exact ? 0 : title.startsWith(q) ? 1 : 2}]
+    })
+    .sort((a, b) => a.rank - b.rank || newest(a.n, b.n))
     .slice(0, PICKS)
-    .map((n) => ({title: n.title, id: n.id, type: notebook(n.notebook)}))
+    .map(({n}) => ({title: n.title, id: n.id, type: notebook(n.notebook)}))
 }
 
 export const DELETED: Preview = {title: 'Deleted note', excerpt: 'This note was deleted, so the link goes nowhere.', subtitle: '', missing: true}

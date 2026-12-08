@@ -65,7 +65,7 @@ const tickUnder = (it: Item, at: Line): Item => (it && typeof it === 'object' &&
 function tickAll(blocks: Block[], at: Line): Block[] {
   return blocks.map((b) => {
     if (!Array.isArray(b?.items)) return b
-    const hit = b.id === at.block ? itemIn(b, at) : undefined
+    const hit = b.id === at.block && b.task === true ? itemIn(b, at) : undefined
     return {...b, items: b.items.map((it, i) => tickUnder(i === hit ? flip(it) : it, at))}
   })
 }
