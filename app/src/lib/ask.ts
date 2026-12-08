@@ -36,7 +36,11 @@ export function pickNotes(notes: Note[], question: string): Note[] {
     .map((h) => h.n)
 }
 
-export const asked = (n: Note): AskNote => ({id: n.id, title: n.title, text: noteText(n).slice(0, NOTE_CHARS)})
+export function asked(n: Note): AskNote {
+  const text = noteText(n)
+  const cut = (text.codePointAt(NOTE_CHARS - 1) ?? 0) > 0xffff ? NOTE_CHARS - 1 : NOTE_CHARS
+  return {id: n.id, title: n.title, text: text.slice(0, cut)}
+}
 
 export type Part = {cite: number} | {text: string}
 

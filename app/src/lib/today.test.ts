@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {shelve} from './notebooks.ts'
-import {dayId, dayKey, dayTitle, today, untouchedDay} from './today.ts'
+import {dayId, dayKey, dayStart, dayTitle, today, untouchedDay} from './today.ts'
 import type {Note} from './model.ts'
 
 const LATE = new Date('2026-11-18T23:30:00Z')
@@ -46,4 +46,20 @@ test('a day note still holding only its date title is untouched; any words or a 
   assert.equal(untouchedDay(note(id, title, 'x'), 'en-GB'), false)
   assert.equal(untouchedDay(note(id, `${title} plans`), 'en-GB'), false)
   assert.equal(untouchedDay(note('note-123', title), 'en-GB'), false)
+})
+
+test('a daily ID must name a real calendar date before it can supply a blank note', () => {
+  assert.equal(dayStart(dayId('2024-02-29'))?.title, dayTitle('2024-02-29'))
+  for (const invalid of ['2026-02-29', '2026-04-31', '2026-00-01', '2026-12-32']) {
+    const id = dayId(invalid)
+    assert.equal(dayStart(id), null, invalid)
+    assert.equal(untouchedDay(note(id, dayTitle('2026-03-01')), 'en-GB'), false, invalid)
+  }
+})
+
+test('adding only a tag or a link makes a daily note worth keeping', () => {
+  const key = '2026-11-18'
+  const blank = note(dayId(key), dayTitle(key, 'en-GB'))
+  assert.equal(untouchedDay({...blank, tags: ['journal']}, 'en-GB'), false)
+  assert.equal(untouchedDay({...blank, links: ['pier']}, 'en-GB'), false)
 })
