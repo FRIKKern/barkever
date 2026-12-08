@@ -13,7 +13,10 @@ function adopt(main: Block[], copy: Block[], ids: Set<string>): Block[] {
   return out
 }
 
-export const dismiss = (n: NoteDoc, key: string): NoteDoc => ({...n, conflicts: (n.conflicts ?? []).filter((c) => c._key !== key)})
+export function dismiss(n: NoteDoc, key: string): NoteDoc {
+  if (!n.conflicts?.some((c) => c._key === key)) return n
+  return {...n, conflicts: n.conflicts.filter((c) => c._key !== key)}
+}
 
 export function keep(n: NoteDoc, key: string, shown: Pick<NoteDoc, 'title' | 'body'>, at: string, local: string, me: string, server: NoteDoc | null = null): NoteDoc {
   const c = n.conflicts?.find((x) => x._key === key)

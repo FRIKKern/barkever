@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
+import {test, type TestContext} from 'node:test'
+import type {Frame} from './stream.ts'
+
+const hooks = registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier === '../lib/online') return {url: 'data:text/javascript,export const reached = () => {}', shortCircuit: true}
+    return next(specifier === './cursor' ? './cursor.ts' : specifier, context)
+  },
+})
+const {openStream} = await import('./stream.ts')
+hooks.deregister()
+
+function stream(t: TestContext, onFrame: (f: Frame) => void | Promise<void>) {
+  let source!: Source
+  class Source extends EventTarget {
+    closed = false
+    readonly url: string
+    constructor(url: string) {
+      super()
+      this.url = url
+      source = this
+    }
+    close() { this.closed = true }
+  }
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'EventSource')
+  Object.defineProperty(globalThis, 'EventSource', {value: Source, configurable: true})
+  const connection = openStream(10, onFrame)
+  t.after(() => {
+    connection.close()
+    if (original) Object.defineProperty(globalThis, 'EventSource', original)
+    else Reflect.deleteProperty(globalThis, 'EventSource')
+  })
+  const send = (data: string) => source.dispatchEvent(new MessageEvent('mutation', {data}))
+  return {connection, source, send}
+}
+
+test('a malformed frame closes the connection before it can reach the feed', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const received = t.mock.fn()
+  const {connection, source, send} = stream(t, received)
+  assert.equal(source.url, '/api/listen?since=10')
+  send('{"eventId":"11","type":"note"}')
+  assert.equal(source.closed, true)
+  assert.equal(received.mock.callCount(), 0)
+  assert.equal(await connection.closed, 'frame')
+  assert.equal(await connection.opened, false)
+  assert.equal(await connection.caughtUp, false)
+})
+
+test('a rejected frame apply closes an opened stream and lets sync reconnect', async (t) => {
+  t.mock.method(console, 'warn', () => {})
+  const received: number[] = []
+  const failure = Promise.reject(new Error('disk unavailable'))
+  void failure.catch(() => {})
+  const {connection, source, send} = stream(t, (frame) => {
+    received.push(frame.eventId)
+    return failure
+  })
+  source.dispatchEvent(new Event('welcome'))
+  assert.equal(await connection.opened, true)
+  send('{"eventId":11,"type":"note"}')
+  await Promise.resolve()
+  assert.equal(source.closed, true)
+  assert.equal(await connection.closed, 'frame')
+  assert.equal(await connection.caughtUp, false)
+  send('{"eventId":12,"type":"note"}')
+  assert.deepEqual(received, [11])
+})

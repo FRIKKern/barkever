@@ -10,6 +10,7 @@ import type {NoteDoc} from './note.ts'
 const {createNote} = await import('./local.ts')
 const {dropBlankDrafts, dropIfBlank} = await import('./drop.ts')
 const {settle} = await import('./settle.ts')
+const {jot, forgetJournal} = await import('./journal.ts')
 
 const ME = 'dev-me'
 
@@ -66,4 +67,36 @@ test('the app-start sweep keeps the open note even when it holds nothing', async
   const d = await made('n1', BLANK[0][1], 'r1')
   await dropBlankDrafts('n1')
   assert.deepEqual(kept(d, 'n1'), [true, false])
+})
+
+test('a note edited or trashed after the sweep lists it is kept', async () => {
+  for (const update of [{title: 'Typed while the sweep started'}, {trashed: '2026-11-18T10:00:00.000Z'}]) {
+    const d = await made('n1', BLANK[0][1], 'r1')
+    const notes = d.stores.notes
+    const original = notes.get('n1') as NoteDoc
+    notes.values = () => {
+      const before = new Map(notes).values()
+      notes.set('n1', {...original, ...update})
+      return before
+    }
+    await dropBlankDrafts()
+    assert.deepEqual(notes.get('n1'), {...original, ...update})
+    assert.deepEqual(kept(d, 'n1'), [true, false])
+  }
+})
+
+test('a journal edit arriving while the sweep reads the draft marker keeps the note', async () => {
+  const d = await made('n1', BLANK[0][1], 'r1')
+  const meta = d.stores.meta
+  const get = meta.get.bind(meta)
+  meta.get = (key) => {
+    if (key === 'made:n1') jot('n1', {shown: '', title: 'Words from another tab'})
+    return get(key)
+  }
+  try {
+    await dropIfBlank('n1')
+    assert.deepEqual(kept(d, 'n1'), [true, false])
+  } finally {
+    forgetJournal()
+  }
 })

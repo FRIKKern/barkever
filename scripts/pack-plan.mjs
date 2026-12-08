@@ -24,12 +24,16 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8",
 
 export function planSync({ root, checkout, out, summary, checks = defaultChecks, sync: runSync = packSync }) {
   mkdirSync(out, { recursive: true });
+  const planFile = join(out, "plan.json");
+  const bundle = join(out, "sync.bundle");
+  const clear = () => { for (const file of [planFile, bundle]) rmSync(file, { force: true }); };
+  clear();
   const say = (line) => {
     console.log(line);
     if (summary) appendFileSync(summary, `${line}\n`);
   };
   const done = (p) => {
-    writeFileSync(join(out, "plan.json"), `${JSON.stringify(p, null, 2)}\n`);
+    writeFileSync(planFile, `${JSON.stringify(p, null, 2)}\n`);
     say(`pack-plan: ${p.action}`);
     return { status: 0, plan: p };
   };
@@ -51,22 +55,22 @@ export function planSync({ root, checkout, out, summary, checks = defaultChecks,
   const head = git(root, "rev-parse", "HEAD");
   const scratch = mkdtempSync(join(tmpdir(), "pack-plan-"));
   const work = join(scratch, "tree");
-  git(root, "worktree", "add", "-q", "--detach", work, head);
-  try {
+  const prepare = () => {
+    git(root, "worktree", "add", "-q", "--detach", work, head);
     for (const dir of ["node_modules", "app/node_modules", "mac/node_modules"]) if (existsSync(join(root, dir)) && !existsSync(join(work, dir))) symlinkSync(join(root, dir), join(work, dir));
     const sync = runSync(work, checkout, source);
     process.stderr.write(sync.stderr ?? "");
-    if (sync.status === CONFORMANCE_FAILED) {
+    if (sync.status === CONFORMANCE_FAILED && !sync.error) {
       say(`pack-plan: conformance fails on the new pack:\n${`${sync.stdout ?? ""}${sync.stderr ?? ""}`.trim()}`);
-      return done({ action: "report", source, moved: [], failed: ["conformance"] });
+      return { action: "report", source, moved: [], failed: ["conformance"] };
     }
-    if (sync.status !== 0) return stop(`stopped, nothing to push: pack-sync failed on the new pack:\n${`${sync.stdout}${sync.stderr}`.trim()}`);
+    if (sync.status !== 0 || sync.error) throw new Error(`pack-sync failed on the new pack:\n${`${sync.stdout ?? ""}${sync.stderr ?? ""}${sync.error?.message ?? ""}`.trim()}`);
     const moved = [...sync.stdout.matchAll(/^moved: (.+)$/gm)].map((m) => ({ type: m[1], line: `row ${m[1]} moved` }));
     const failed = [];
     for (const [name, [command, args]] of Object.entries(checks(work))) {
       const { NODE_TEST_CONTEXT, ...env } = process.env;
       const r = spawnSync(command, args, { cwd: work, env: { ...env, [NESTED]: "1" }, encoding: "utf8" });
-      if (r.status === 0) continue;
+      if (r.status === 0 && !r.error) continue;
       failed.push(name);
       say(`pack-plan: ${name} fails on the new pack:\n${`${r.stdout ?? ""}${r.stderr ?? ""}${r.error ? r.error.message : ""}`.trim()}`);
     }
@@ -75,14 +79,21 @@ export function planSync({ root, checkout, out, summary, checks = defaultChecks,
     if (next.action === "push") {
       git(work, "add", "-A", "--", PACK_DIR, REPORT);
       git(work, "-c", "user.name=pack-plan", "-c", "user.email=pack-plan@localhost", "commit", "-q", "-m", "sync");
-      git(work, "bundle", "create", "-q", join(out, "sync.bundle"), "HEAD", `^${head}`);
+      git(work, "bundle", "create", "-q", bundle, "HEAD", `^${head}`);
     }
-    return done({ action: next.action, source, ...(next.action === "report" ? { moved: moved.map((m) => m.type), failed } : {}) });
+    return { action: next.action, source, ...(next.action === "report" ? { moved: moved.map((m) => m.type), failed } : {}) };
+  };
+  try {
+    let plan;
+    try { plan = prepare(); }
+    finally {
+      if (existsSync(join(work, ".git"))) git(root, "worktree", "remove", "--force", work);
+      rmSync(scratch, { recursive: true, force: true });
+    }
+    return done(plan);
   } catch (error) {
+    clear();
     return stop(`stopped, nothing to push: ${error.message}`);
-  } finally {
-    git(root, "worktree", "remove", "--force", work);
-    rmSync(scratch, { recursive: true, force: true });
   }
 }
 

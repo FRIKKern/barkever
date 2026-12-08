@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -92,6 +92,46 @@ test("a plan that stops says why in the run summary", () => {
   const { status, summary } = plan("refused", { "pack-compare": GREEN }, odd);
   assert.equal(status, 1);
   assert.match(summary, /^pack-plan: Barkpark's pack is at odds with its own stamp, nothing taken:\nsource goldens\/blocks\/.+: differs from its stamp$/m);
+});
+
+test("a failed retry invalidates the previous push plan and bundle", () => {
+  const name = "retry";
+  assert.equal(plan(name, { "pack-compare": GREEN }).plan.action, "push");
+  const failed = () => ({ status: null, error: new Error("could not start the child") });
+  const { status, out, summary } = plan(name, { "pack-compare": GREEN }, bp, failed);
+  assert.equal(status, 1);
+  assert.deepEqual(readdirSync(out), []);
+  assert.match(summary, /pack-sync failed on the new pack:\ncould not start the child/);
+});
+
+test("a failed worktree checkout leaves no scratch or worktree registration", () => {
+  const root = barkever();
+  copyFileSync(join(here, PACK_DIR, "SOURCE.md"), join(root, PACK_DIR, "SOURCE.md"));
+  git(root, "commit", "-qam", "pack from the fake Barkpark");
+  const hooks = join(root, ".git/hooks");
+  mkdirSync(hooks, { recursive: true });
+  writeFileSync(join(hooks, "post-checkout"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const dirs = () => readdirSync(tmpdir()).filter((name) => name.startsWith("pack-plan-"));
+  const before = dirs();
+  const worktrees = git(root, "worktree", "list", "--porcelain");
+  const result = planSync({ root, checkout: bp, out: join(top, "bad-checkout"), checks: () => ({}) });
+  assert.equal(result.status, 1);
+  assert.equal(git(root, "worktree", "list", "--porcelain"), worktrees);
+  assert.deepEqual(dirs(), before);
+});
+
+test("pack-sync rejects a zero-exit conformance run that leaves the old report", () => {
+  const root = barkever();
+  const checkout = barkpark(root);
+  const stamp = "api/priv/portable_doc/goldens/stamp.json";
+  write(checkout, stamp, readFileSync(join(checkout, stamp), "utf8") + "\n");
+  git(checkout, "commit", "-qam", "new stamp bytes");
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "pnpm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const r = spawnSync(process.execPath, ["scripts/pack-sync.mjs", checkout], { cwd: root, env: { ...env, PATH: `${bin}:${env.PATH}` }, encoding: "utf8", timeout: 10_000 });
+  assert.equal(r.status, 3, r.stderr);
+  assert.match(r.stderr, /conformance report does not match the new pack/);
 });
 
 test("a pack the conformance run cannot use plans a report naming conformance, and carries no commit", () => {
