@@ -23,6 +23,11 @@ test('the request carries the note as its one source', () => {
   assert.deepEqual(req.notes.map((n) => n.id), ['fx-note-00'])
 })
 
+test('a selected block needs an unambiguous ID even if its twin is outside the editable blocks', () => {
+  const blocks = [para('shared'), para('ok'), {id: 'shared', type: 'list', items: ['keep me']}]
+  assert.deepEqual(editable(blocks, ['shared', 'ok']), [{id: 'ok', text: 'ok'}])
+})
+
 test('a rewrite changes that one block and leaves every other block the same object', () => {
   const next = rewrite(kickoff.blocks, {block: 'fx-note-00-p1', after: 'Owner: Ola. Due end of quarter.'})
   assert.deepEqual(next.find((b) => b.id === 'fx-note-00-p1')!.content, [{type: 'text', value: 'Owner: Ola. Due end of quarter.'}])

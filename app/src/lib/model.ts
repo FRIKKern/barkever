@@ -1,3 +1,5 @@
+import {bare} from './note-docs.ts'
+
 export type Inline = {type: string; value?: string; text?: string; docId?: string; target?: string; alias?: string; children?: Inline[]}
 export type Item = Inline[] | string | {content?: Inline[]; text?: string; checked?: boolean; children?: Block[]}
 export type Block = {id: string; type: string; level?: number; text?: string; content?: Inline[]; items?: Item[]; task?: boolean; ordered?: boolean; start?: number; caption?: string; value?: unknown; code?: unknown; lang?: string; src?: string; alt?: string; width?: number | string; height?: number | string}
@@ -51,6 +53,7 @@ export const titleIn =
   }
 
 const stored: Title = () => undefined
+const linkId = (id?: string) => (typeof id === 'string' ? bare(id) || undefined : undefined)
 
 function inline(c: Inline[], title: Title): string {
   return c.map((x) => (x.type === 'wikilink' ? linkWords(x, title) : leafText(x) || inline(childrenOf(x), title))).join('')
@@ -58,10 +61,10 @@ function inline(c: Inline[], title: Title): string {
 
 export function linkWords(x: Inline, title: Title): string {
   const words = inline(childrenOf(x), title)
-  return (x.alias == null && words === x.target && title(x.docId)) || words
+  return (x.alias == null && words === x.target && title(linkId(x.docId))) || words
 }
 
-export const linkMissing = (x: Inline, title: Title): boolean => !title(x.docId)
+export const linkMissing = (x: Inline, title: Title): boolean => !title(linkId(x.docId))
 
 export const inlineText = (c: Inline[] = []): string => inline(inlinesIn(c), stored)
 
@@ -84,7 +87,11 @@ const inlines = (b: Block): Inline[] => (b.type === 'list' ? itemsOf(b).flatMap(
 
 export function wikilinks(blocks: Block[]): string[] {
   const out = new Set<string>()
-  const walk = (c: Inline[]) => c.forEach((x) => (x.type === 'wikilink' && (x.docId || x.target) ? out.add((x.docId || x.target)!) : walk(childrenOf(x))))
+  const walk = (c: Inline[]) => c.forEach((x) => {
+    const id = x.type === 'wikilink' && (linkId(x.docId) ?? linkId(x.target))
+    if (id) out.add(id)
+    else walk(childrenOf(x))
+  })
   blocks.forEach((b) => walk(inlines(b)))
   return [...out]
 }

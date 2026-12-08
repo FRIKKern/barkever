@@ -48,6 +48,17 @@ test('an empty query shows recent notes first, then the commands', () => {
   assert.deepEqual(keys(ask('  ', {here: {n: 'plan'}})), ['new', 'today', 'tasks', 'map', 'all', 'rail'])
 })
 
+test('repeated recent IDs occupy one slot each', () => {
+  assert.deepEqual(keys(ask('', {recents: ['sync', 'sync', 'gone', 'plan', 'sync', 'garden']})).slice(0, 4), ['note:sync', 'note:plan', 'note:garden', 'new'])
+})
+
+test('spacing in a title or notebook name does not demote an exact match', () => {
+  const padded = note('exact', 'Garden   plan', '', '2026-10-01')
+  const prefix = note('prefix', 'Garden plans', '', '2026-10-06')
+  const garden = shelve([{id: 'nb-plan', name: 'Garden\tplan', parent: null}])
+  assert.deepEqual(keys(ask(' Garden plan ', {notes: [prefix, padded], shelf: garden})), ['notebook:nb-plan', 'note:exact', 'note:prefix', 'search'])
+})
+
 test('the palette hides the command for the view you are on', () => {
   assert.ok(!keys(ask('', {here: {view: 'map'}})).includes('map'))
   assert.ok(!keys(ask('graph', {here: {view: 'map'}})).includes('map'))

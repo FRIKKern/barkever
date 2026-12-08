@@ -12,7 +12,15 @@ const plain = (b: Block) => (b.type === 'paragraph' || b.type === 'heading') && 
 
 export const textOf = (b: Block) => inlineText(contentOf(b))
 
-export const editable = (blocks: Block[], ids: string[]): EditBlock[] => blocks.filter((b) => ids.includes(b.id) && plain(b)).map((b) => ({id: b.id, text: textOf(b)}))
+export function editable(blocks: Block[], ids: string[]): EditBlock[] {
+  const selected = new Set(ids)
+  const seen = new Set<string>()
+  for (const b of blocks) {
+    if (seen.has(b.id)) selected.delete(b.id)
+    seen.add(b.id)
+  }
+  return blocks.filter((b) => selected.has(b.id) && plain(b)).map((b) => ({id: b.id, text: textOf(b)}))
+}
 
 export const editRequest = (note: Note, instruction: string, blocks: EditBlock[]): EditRequest => ({instruction, note: {id: note.id, title: note.title}, blocks, notes: [asked(note)]})
 
