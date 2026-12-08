@@ -1,5 +1,5 @@
 import {chromium, expect, test, type Browser, type Page} from '@playwright/test'
-import {execFileSync, spawn, type ChildProcess} from 'node:child_process'
+import {execFileSync, spawn} from 'node:child_process'
 import {once} from 'node:events'
 import {existsSync} from 'node:fs'
 import {createServer} from 'node:http'
@@ -7,6 +7,7 @@ import {createRequire} from 'node:module'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {dropProfiles, profile} from './profiles.ts'
+import {quitApp} from './quit-app.ts'
 
 const HOST = '127.0.0.1'
 const MAC = fileURLToPath(new URL('..', import.meta.url))
@@ -78,22 +79,6 @@ function groupMembers(group: number) {
     .flatMap(([pid, pgid]) => pgid === group ? [pid] : [])
 }
 
-async function quitApp(child: ChildProcess, inspector: string) {
-  const signal = AbortSignal.timeout(6_000)
-  const socket = new WebSocket(inspector)
-  try {
-    const disconnected = [once(socket, 'close', {signal}), once(socket, 'error', {signal})]
-    const [connection] = await Promise.race([once(socket, 'open', {signal}), ...disconnected])
-    if (connection.type === 'open' && socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({id: 1, method: 'Runtime.evaluate', params: {expression: "require('electron').app.quit()", includeCommandLineAPI: true}}))
-      await Promise.race([once(socket, 'message', {signal}), ...disconnected])
-    }
-  } finally {
-    socket.close()
-  }
-  if (child.exitCode === null && child.signalCode === null) await once(child, 'exit', {signal})
-}
-
 async function withApp(home: string, upstream: string, use: (page: Page) => Promise<void>) {
   const child = spawn(ELECTRON, [MAC, '--use-mock-keychain', '--inspect=127.0.0.1:0', '--remote-debugging-port=0', '--disable-background-networking'], {
     detached: true,
@@ -156,7 +141,7 @@ async function withApp(home: string, upstream: string, use: (page: Page) => Prom
   } finally {
     await (browser?.close() ?? Promise.resolve())
       .finally(async () => {
-        if (inspector && child.exitCode === null && child.signalCode === null) await quitApp(child, inspector)
+        if (inspector && child.exitCode === null && child.signalCode === null) await quitApp(child, new WebSocket(inspector))
         expect(child.exitCode, 'Electron exited cleanly').toBe(0)
         await expect.poll(() => groupMembers(group), {message: 'Electron and its helpers exited', timeout: 5_000}).toEqual([])
       })
