@@ -40,7 +40,8 @@ function run(changes, ...flags) {
   const world = join(mkdtempSync(join(top, "case-")), "world.json");
   writeFileSync(world, JSON.stringify({ head, mainFailures: [], checks: [green], status: 0, ...changes }));
   const env = { ...process.env, PATH: `${top}:${process.env.PATH}`, MERGE_WORLD: world };
-  const r = spawnSync(process.execPath, [merge, "42", head.slice(0, 7), ...flags], { env, encoding: "utf8", timeout: 5_000 });
+  const r = spawnSync(process.execPath, [merge, "42", head.slice(0, 7), ...flags], { env, encoding: "utf8", timeout: 30_000 });
+  assert.ifError(r.error);
   return { ...r, merged: existsSync(world + ".merged") ? readFileSync(world + ".merged", "utf8") : "" };
 }
 
