@@ -103,6 +103,13 @@ test('a checklist item whose children are not a list of objects still ticks, and
   }
 })
 
+test('a checklist tick preserves null and other unread list items', () => {
+  const items = [null, 5, true, {text: 'Pier'}] as Block['items']
+  const blocks: Block[] = [{id: 'c', type: 'list', task: true, items}]
+  const tasks = board([note(blocks)], shelve([{id: 'a', name: 'A', parent: null}]), () => undefined).columns.flatMap((c) => c.cards.flatMap((card) => card.tasks))
+  assert.deepEqual(ticked(blocks, tasks[0]!.box)[0]!.items, [null, 5, true, {text: 'Pier', checked: true}])
+})
+
 const BAD_ITEMS: [string, unknown][] = [['a string', 'x'], ['an object', {a: 1}], ['a number', 5], ['true', true], ['null', null], ['missing', undefined]]
 
 for (const [type] of SPELLINGS) {

@@ -28,7 +28,9 @@ export const itemContent = (it: Item): Inline[] => (typeof it === 'string' ? [{t
 const LISTS = ['list', 'bulletList', 'bullet_list', 'bulleted-list', 'bulleted_list', 'ordered-list', 'numbered_list']
 const NUMBERED = ['ordered-list', 'numbered_list']
 
-const asList = (b: Block): Block => (b.type !== 'list' && LISTS.includes(b.type) && Array.isArray(b.items) ? {...b, type: 'list', ordered: b.ordered === true || NUMBERED.includes(b.type)} : b)
+export const isListType = (type: string): boolean => LISTS.includes(type)
+
+const asList = (b: Block): Block => (b.type !== 'list' && isListType(b.type) && Array.isArray(b.items) ? {...b, type: 'list', ordered: b.ordered === true || NUMBERED.includes(b.type)} : b)
 
 export const itemsOf = (b: Block): Item[] => (Array.isArray(b.items) ? b.items : [])
 

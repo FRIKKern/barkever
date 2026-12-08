@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mergeLocal, mergeNote, same} from './merge.ts'
+import {mergeLocal, mergeNote, same, sameContent} from './merge.ts'
 import {move, tagsTo, tickAt, withTag} from './organize.ts'
 import {lineKey} from '../lib/board.ts'
 import {NOTE_FIELDS, type NoteDoc} from './note.ts'
@@ -46,6 +46,15 @@ test('a typed tag matches an existing one in any case, keeps its stored spelling
   assert.deepEqual(withTag([], [], '  #Field Notes '), ['field-notes'])
   const tags = ['a']
   assert.equal(withTag(tags, [], '  '), tags)
+  assert.equal(withTag(tags, [], '## \t '), tags)
+  assert.deepEqual(withTag([], ['Field-Notes'], '# Field Notes'), ['Field-Notes'])
+})
+
+test('choosing the shown notebook again preserves its reference and does not undo a concurrent move', () => {
+  const before = {...server, notebook: {_type: 'reference', _ref: 'nb-work', _key: 'original'}}
+  const after = {...server, notebook: {_type: 'reference', _ref: 'nb-home', _key: 'other'}}
+  assert.deepEqual(move(before, 'nb-work', 'nb-work'), [{notebook: before.notebook}, {notebook: before.notebook}])
+  assert.ok(sameContent(local(after, move(after, 'nb-work', 'nb-work')), after))
 })
 
 test('a tick changes only that line of the body, and a note with no body stays as it is', () => {
