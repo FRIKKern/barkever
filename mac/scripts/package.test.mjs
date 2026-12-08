@@ -1,4 +1,5 @@
 import {strict as assert} from 'node:assert'
+import {spawnSync} from 'node:child_process'
 import {cpSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
@@ -14,6 +15,28 @@ const jane = 'Jane Doe (TEAM111111)'
 const listing = (...rows) => `${rows.map(([hash, name], i) => `  ${i + 1}) ${hash} "${name}"`).join('\n')}\n     ${rows.length} valid identities found\n`
 const pick = (env, ...rows) => signing(env, developerIds(listing(...rows)))
 const devId = (n, name = jane) => [h(n), `Developer ID Application: ${name}`]
+
+test('rehearsal starts without Node type stripping and reaches the missing DMG check', () => {
+  const flags = process.allowedNodeEnvironmentFlags.has('--no-experimental-strip-types') ? ['--no-experimental-strip-types'] : []
+  const run = spawnSync(process.execPath, [...flags, '--input-type=module', '-e', `
+    import assert from 'node:assert/strict'
+    import childProcess from 'node:child_process'
+    import fs from 'node:fs'
+    import {syncBuiltinESMExports} from 'node:module'
+
+    const {existsSync} = fs
+    fs.existsSync = (file) => typeof file === 'string' && file.endsWith('.dmg') ? false : existsSync(file)
+    childProcess.spawnSync = (cmd, args) => {
+      assert.deepEqual([cmd, args], ['hdiutil', ['info']])
+      return {stdout: ''}
+    }
+    syncBuiltinESMExports()
+    await import(${JSON.stringify(new URL('./rehearse.mjs', import.meta.url).href)})
+  `], {env: {PATH: process.env.PATH}, encoding: 'utf8', timeout: 10_000})
+  assert.equal(run.status, 1, run.error ?? run.stderr)
+  assert.match(run.stdout, /\| failed \| FAIL \|  \| no DMG at /, run.stderr)
+  assert.match(run.stdout, /\| clean up \| pass \|/)
+})
 
 test('developer ids keep each Developer ID Application certificate once, by SHA-1, with its name', () => {
   const ids = developerIds(listing([h(1), 'Screenscribe Dev'], devId(3), [h(2), `Apple Development: ${jane}`], devId(3)))

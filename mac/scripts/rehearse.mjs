@@ -5,8 +5,8 @@ import {spawnSync} from 'node:child_process'
 import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
 import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {fakeBin} from '../src/ai/fakes.ts'
-import {NONE} from '../src/ai/first-answer.ts'
+import {NONE} from '../src/ai/messages.mjs'
+import {installFakeBin} from '../test/fake-bin.mjs'
 import {failedRequests} from './failed-requests.mjs'
 import {signedBy} from './signature.mjs'
 
@@ -106,7 +106,7 @@ try {
     const ask = () => page.evaluate((req) => window.barkever.ask(req), request)
     assert.deepEqual(await ask(), {error: NONE})
 
-    const fake = fakeBin({claude: 'login'}, {dir: bin, home})
+    const fake = installFakeBin(bin, {claude: 'login'})
     symlinkSync(process.execPath, join(bin, 'node'))
     const codexLogin = join(home, '.codex', 'auth.json')
     const claudeLogin = join(home, '.claude', '.credentials.json')

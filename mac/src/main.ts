@@ -1,5 +1,4 @@
 import {app, autoUpdater, BrowserWindow, dialog, ipcMain, safeStorage, shell, utilityProcess, type UtilityProcess} from 'electron'
-import {homedir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {budget, DAILY_TOKENS} from './ai/budget.ts'
@@ -47,15 +46,15 @@ function open(origin: string) {
 async function start() {
   await app.whenReady()
   const data = app.getPath('userData')
-  const home = homedir()
+  const path = knownPath()
   const vault = openVault(join(data, 'vault.bin'), safeStorage)
   const port = await installPort(join(data, 'port'))
   const origin = `http://${HOST}:${port}`
-  const server = await startServer(port, serverEnv(process.env, vault.secret, knownPath(home)))
+  const server = await startServer(port, serverEnv(process.env, vault.secret, path))
   app.on('will-quit', () => server.kill())
   const shellPath = loginShellPath()
-  void shellPath.then((path) => path && server.postMessage({path: mergePath(path, knownPath(home))}))
-  let tools = knownPath(home)
+  void shellPath.then((resolved) => resolved && server.postMessage({path: mergePath(resolved, path)}))
+  let tools = path
   void shellPath.then((path) => (tools = mergePath(tools, path)))
   const spend = budget(join(data, 'ai-budget.json'), DAILY_TOKENS)
   const power = aiSwitch(join(data, 'ai-switch.json'))

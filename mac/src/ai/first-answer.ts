@@ -3,12 +3,13 @@ import {mkdtempSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {validTokens, type Budget} from './budget.ts'
+import {NONE} from './messages.mjs'
 import type {Call, Provider, Reply} from './provider.ts'
 
 type Answered<T> = Omit<Reply, 'data'> & {data: T; provider: string}
 
 export const SPENT = 'Today’s AI budget is used up. It starts again tomorrow.'
-export const NONE = 'Neither claude nor codex is installed. Install one and sign in.'
+export {NONE} from './messages.mjs'
 export const GRACE_MS = 2000
 
 export type CancellableCall = Call & {signal?: AbortSignal}

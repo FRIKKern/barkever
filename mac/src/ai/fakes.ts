@@ -1,12 +1,10 @@
 import {spawnSync} from 'node:child_process'
 import {createRequire} from 'node:module'
-import {chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
 import {after} from 'node:test'
-import {fileURLToPath} from 'node:url'
-
-const FAKES = fileURLToPath(new URL('../../test/fake', import.meta.url))
+import {installFakeBin, PARENT_WATCH, type FakeBehavior} from '../../test/fake-bin.mjs'
 
 const DOORS = [
   '.claude/settings.json',
@@ -25,9 +23,6 @@ const DOORS = [
   '.codex/memories/memory_summary.md',
   '.codex/agents/marker.toml',
 ]
-
-type FakeCall = {cli: string; pid: number; cwd: string; env: string[]; home: string; codexHome?: string; links?: string[]; args: string[]; system: string; prompt: string}
-type Behavior = 'answer' | 'fail' | 'hang' | 'quiet' | 'limit' | 'no-turn' | 'login' | {reply: unknown} | {sign: string}
 
 const UNIT = !!process.env.NODE_TEST_CONTEXT
 
@@ -68,19 +63,10 @@ export const until = async (ok: () => boolean, ms: number) => {
   return ok()
 }
 
-export const PARENT_WATCH = join(FAKES, 'parent-watch.cjs')
+export {PARENT_WATCH} from '../../test/fake-bin.mjs'
 
 if (UNIT) createRequire(import.meta.url)(PARENT_WATCH)
 
-export function fakeBin(behavior: Partial<Record<'claude' | 'codex', Behavior>> = {}, {dir = testDir('barkever-fake-bin-', reap), home = ownerHome()} = {}) {
-  mkdirSync(dir, {recursive: true})
-  for (const f of readdirSync(FAKES)) copyFileSync(join(FAKES, f), join(dir, f))
-  for (const f of ['claude', 'codex']) chmodSync(join(dir, f), 0o755)
-  const behave = (b: typeof behavior) => writeFileSync(join(dir, 'behavior.json'), JSON.stringify(b))
-  behave(behavior)
-  const read = (file: string) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8').trim().split('\n') : [])
-  const calls = (): FakeCall[] => read('calls.jsonl').map((l) => JSON.parse(l))
-  const termed = () => Object.fromEntries(read('sigterm').map((l) => l.split(' ').map(Number)))
-  const trapped = (): Record<string, number> => Object.fromEntries(read('trapped').map((l) => l.split(' ')).map(([cli, pid]) => [cli, Number(pid)]))
-  return {dir, home, behave, calls, termed, trapped}
+export function fakeBin(behavior: FakeBehavior = {}, {dir = testDir('barkever-fake-bin-', reap), home = ownerHome()} = {}) {
+  return {dir, home, ...installFakeBin(dir, behavior)}
 }
