@@ -1,15 +1,7 @@
-import {query} from '@anthropic-ai/claude-agent-sdk'
+import {query, type SDKResultMessage} from '@anthropic-ai/claude-agent-sdk'
 import {validTokens} from './budget.ts'
 import {checkExit, startCli, withDeadline, type CancellableCall} from './first-answer.ts'
 import type {Provider} from './provider.ts'
-
-async function answer(messages: ReturnType<typeof query>) {
-  let model = ''
-  for await (const m of messages) {
-    if (m.type === 'system' && m.subtype === 'init') model = m.model
-    if (m.type === 'result') return {result: m, model}
-  }
-}
 
 export const claude = (bin: string) => ({
   name: 'claude',
@@ -36,10 +28,18 @@ export const claude = (bin: string) => ({
         },
       }})
       try {
+        let model = ''
+        let result: SDKResultMessage | undefined
         let streamError: unknown
-        const reply = await answer(messages).catch((error: unknown) => {streamError = error})
+        try {
+          for await (const m of messages) {
+            if (m.type === 'system' && m.subtype === 'init') model = m.model
+            if (m.type === 'result') result = m
+          }
+        } catch (error) {
+          streamError = error
+        }
         const exit = await cli?.closed
-        const result = reply?.result
         if (result && result.subtype !== 'success') {
           const detail = Array.isArray(result.errors) && result.errors.join('; ')
           if (detail) throw new Error(detail)
@@ -47,13 +47,13 @@ export const claude = (bin: string) => ({
         if (result?.subtype === 'success' && result.is_error && result.result) throw new Error(result.result)
         if (exit) checkExit('claude', exit)
         if (streamError) throw streamError
-        if (!reply || reply.result.subtype !== 'success' || reply.result.is_error) throw new Error('claude stopped without an answer')
-        const {usage, structured_output: data, total_cost_usd: costUsd} = reply.result
+        if (!result || result.subtype !== 'success' || result.is_error) throw new Error('claude stopped without an answer')
+        const {usage, structured_output: data, total_cost_usd: costUsd} = result
         const counts = [usage?.input_tokens, usage?.output_tokens, usage?.cache_creation_input_tokens ?? 0, usage?.cache_read_input_tokens ?? 0]
         if (!counts.every(validTokens)) throw new Error('claude reported invalid token usage')
         const tokens = counts.reduce((sum, count) => sum + count, 0)
         if (!validTokens(tokens)) throw new Error('claude reported invalid token usage')
-        return {data, model: reply.model, tokens, costUsd}
+        return {data, model, tokens, costUsd}
       } finally {
         messages.close()
       }

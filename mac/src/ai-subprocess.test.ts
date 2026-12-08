@@ -88,7 +88,9 @@ for (const [name, output, answer, error] of [
   })
 }
 
-function claudeReply(beforeResult = '', usage: object = {input_tokens: 3, output_tokens: 2}) {
+function claudeReply({beforeResult = '', usage = {input_tokens: 3, output_tokens: 2}, emitResult = 'split(process.stdout, result)'}: {
+  beforeResult?: string; usage?: object; emitResult?: string
+} = {}) {
   const result = {
     type: 'result', subtype: 'success', is_error: false, result: '', structured_output: {text: 'Shell 🐚'},
     session_id: 'synthetic', duration_ms: 1, duration_api_ms: 1, num_turns: 1, total_cost_usd: 0, usage,
@@ -105,7 +107,8 @@ require('node:readline').createInterface({input: process.stdin}).on('line', (lin
     process.stdout.write('{"type":"system","subtype":"init","model":"synthetic"}\\n')
     ${beforeResult}
     process.stdin.destroy()
-    split(process.stdout, ${JSON.stringify(JSON.stringify(result))})
+    const result = ${JSON.stringify(JSON.stringify(result))}
+    ${emitResult}
   }
 })
 `
@@ -116,13 +119,24 @@ test('Claude accepts split UTF-8 and EOF after a final result without a newline'
   assert.deepEqual(await cli.provider.run(cli.call), {data: {text: 'Shell 🐚'}, model: 'synthetic', tokens: 5, costUsd: 0})
 })
 
+for (const flushMs of [75, 2500]) {
+  test(`Claude waits for a clean exit ${flushMs} ms after a newline-terminated result`, async (t) => {
+    const cli = fake(t, 'claude', claudeReply({emitResult: `
+      process.stdout.write(result + '\\n')
+      setTimeout(() => write('flushed', ''), ${flushMs})
+    `}))
+    assert.deepEqual(await cli.provider.run(cli.call), {data: {text: 'Shell 🐚'}, model: 'synthetic', tokens: 5, costUsd: 0})
+    assert.ok(existsSync(join(cli.dir, 'flushed')))
+  })
+}
+
 test('Claude reports nonzero exit and split stderr even after receiving a success result', async (t) => {
-  const cli = fake(t, 'claude', claudeReply('process.exitCode = 9; split(process.stderr, "Crashed 🐚")'))
+  const cli = fake(t, 'claude', claudeReply({beforeResult: 'process.exitCode = 9; split(process.stderr, "Crashed 🐚")'}))
   await assert.rejects(cli.provider.run(cli.call), /claude exited with 9: Crashed 🐚/)
 })
 
 test('Claude rejects a result whose usage is missing the input count', async (t) => {
-  const cli = fake(t, 'claude', claudeReply('', {output_tokens: 2}))
+  const cli = fake(t, 'claude', claudeReply({usage: {output_tokens: 2}}))
   await assert.rejects(cli.provider.run(cli.call), /claude reported invalid token usage/)
 })
 
@@ -177,7 +191,12 @@ for (const name of ['claude', 'codex'] as const) {
       for (const file of ['leader', 'worker']) {
         if (!exists(file)) continue
         const pid = Number(read(file))
-        if (running(pid)) process.kill(pid, 'SIGKILL')
+        if (!running(pid)) continue
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+        }
       }
     }
   })

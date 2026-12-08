@@ -122,7 +122,7 @@ export async function firstAnswer<T>(providers: Provider[], budget: Budget, call
         failed.push(`${p.name}: ${reason(e)}`)
       }
     } finally {
-      rmSync(cwd, {recursive: true, force: true})
+      rmSync(cwd, {recursive: true, force: true, maxRetries: 5, retryDelay: 50})
     }
   }
   throw new Error(failed.join(' · '))
