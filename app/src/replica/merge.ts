@@ -158,17 +158,18 @@ const landed = <T>(base: T, sent: T[], theirs: T) => (sent.some((x) => same(x, t
 
 export function baseFor(base: NoteDoc | null, sent: NoteDoc[], theirs: NoteDoc | null): NoteDoc | null {
   if (!theirs || !sent.length) return base
-  if (sent.some((x) => sameContent(x, theirs))) return theirs
-  if (!base) return base
+  const echo = sent.some((x) => sameContent(x, theirs))
+  if (!base) return echo ? theirs : base
   const [was, now] = [made(base), made(theirs)]
   const first = (p: string, i: number) => !was.has(p) && now.has(p) && !sent.slice(0, i).some((y) => made(y).has(p))
   const proven = sent.filter((x, i) => (x.by === theirs.by && x.by !== base.by) || [...made(x)].some((p) => first(p, i)))
   const pushes = proven.length ? proven : sent
+  const incoming = idsOf(theirs.body?.blocks ?? [])
+  const ordered = pushes.some((n) => same(idsOf(n.body?.blocks ?? []), incoming)) ? theirs : proven.at(-1) ?? base
+  if (echo && ordered === theirs) return theirs
   const byId = (n: NoteDoc) => new Map((n.body?.blocks ?? []).map((x) => [x.id, x]))
   const [B, T, S, A] = [byId(base), byId(theirs), pushes.map(byId), sent.map(byId)]
   const pick = <V>(b: V, s: V[], t: V, a: V[]) => (a.some((x) => same(x, t)) ? t : proven.length && s.every((x) => same(x, s[0])) ? s[0] : landed(b, s, t))
-  const incoming = idsOf(theirs.body?.blocks ?? [])
-  const ordered = sent.some((n) => same(idsOf(n.body?.blocks ?? []), incoming)) ? theirs : proven.at(-1) ?? base
   const ids = withMissing(idsOf(ordered.body?.blocks ?? []), incoming)
   const blocks = ids.flatMap((id) => pick(B.get(id), S.map((m) => m.get(id)), T.get(id), A.map((m) => m.get(id))) ?? [])
   const out: NoteDoc = {...base, body: base.body || blocks.length ? {...base.body, blocks} : undefined}

@@ -92,6 +92,20 @@ test('the block order comes from the push that proved it landed, not from a late
   assert.deepEqual(out?.body?.blocks.map((x) => x.id), ['a', 'c', 'b'])
 })
 
+test('a Studio reorder after a landed push survives an older unconfirmed title-only attempt', () => {
+  const [a, b, c] = [p('a', 'A'), p('b', 'B'), p('c', 'C')]
+  const base = sign(note('r1', 'T', [a, b, c]), ME)
+  const queued = sign({...base, title: 'Queued title'}, ME)
+  const landed = sign(note('r1', 'T', [b, a, c]), ME)
+  const studio = {...landed, _rev: 'r3', title: 'Renamed in Studio', body: base.body}
+  const out = merged(base, [queued, landed], landed, studio)
+  assert.deepEqual(out?.body, studio.body)
+  assert.equal(out?.title, studio.title)
+
+  const matchingTitle = {...studio, title: queued.title}
+  assert.deepEqual(merged(base, [queued, landed], landed, matchingTitle)?.body, studio.body)
+})
+
 test('a remote reorder survives a queued title edit whether or not an unconfirmed push also reordered', () => {
   const [a, b, c] = [p('a', 'A'), p('b', 'B'), p('c', 'C')]
   const base = note('r1', 'T', [a, b, c])
