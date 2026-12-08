@@ -5,6 +5,7 @@ import {sign} from '../replica/sign'
 import {bare, content, fromServer, NOTE_FIELDS, type NoteDoc} from '../replica/note'
 import {pushMutations} from './remote'
 import {refetch} from './check'
+import {withSyncDeadline} from './deadline'
 
 const BATCH = 50
 const ROUNDS = 5
@@ -43,21 +44,22 @@ async function prepare(ids: string[]): Promise<Planned[]> {
   return plan
 }
 
-async function healed(sent: Entry[]): Promise<boolean> {
-  await refetch(new Map(sent.map((e) => [e.id, 'note'])))
+async function healed(sent: Entry[], signal?: AbortSignal): Promise<boolean> {
+  await refetch(new Map(sent.map((e) => [e.id, 'note'])), signal)
   const d = await db()
   const now = await Promise.all(sent.map((e) => d.get('outbox', e.id)))
   return now.some((e, j) => !e || e.base?._rev !== sent[j].base?._rev)
 }
 
-async function send(ids: string[]): Promise<boolean> {
+async function send(ids: string[], signal?: AbortSignal): Promise<boolean> {
+  signal?.throwIfAborted()
   const plan = await prepare(ids)
   const unsure = plan.filter(({e, m}) => !m && e.delete && e.sent?.length)
-  if (unsure.length) await refetch(new Map(unsure.map(({e}) => [e.id, 'note'])))
+  if (unsure.length) await refetch(new Map(unsure.map(({e}) => [e.id, 'note'])), signal)
   for (const {e} of plan.filter((p) => !p.m && !unsure.includes(p))) await ack(e, e.delete ? null : e.base)
   const out = plan.filter((p) => p.m)
   if (!out.length) return plan.length > 0
-  const res = await pushMutations({data: {mutations: out.map((p) => p.m)}})
+  const res = await withSyncDeadline(signal, (signal) => pushMutations({data: {mutations: out.map((p) => p.m)}, signal}))
   if (res.status === 200) {
     const invalid = () => new Error('Barkpark returned an invalid mutation reply')
     if (!Array.isArray(res.docs) || res.docs.length !== out.length) throw invalid()
@@ -72,11 +74,11 @@ async function send(ids: string[]): Promise<boolean> {
     return true
   }
   if (res.status === 408 || res.status === 429 || res.status >= 500) throw new Error(`Barkpark ${res.status} on sync write`)
-  if (STALE.has(res.status) && (await healed(out.map((p) => p.e)))) return true
+  if (STALE.has(res.status) && (await healed(out.map((p) => p.e), signal))) return true
   if (out.length > 1) {
     const half = Math.ceil(out.length / 2)
-    const first = await send(out.slice(0, half).map((p) => p.e.id))
-    const second = await send(out.slice(half).map((p) => p.e.id))
+    const first = await send(out.slice(0, half).map((p) => p.e.id), signal)
+    const second = await send(out.slice(half).map((p) => p.e.id), signal)
     return first || second
   }
   await fail(out[0].e, `${res.status} ${res.error ?? ''}`.trim())
@@ -85,12 +87,12 @@ async function send(ids: string[]): Promise<boolean> {
 
 const due = (e: Entry) => !e.failed || e.failed.retryAt <= Date.now()
 
-export async function push(): Promise<number | undefined> {
+export async function push(signal?: AbortSignal): Promise<number | undefined> {
   const d = await db()
   for (let round = 0; round < ROUNDS; round++) {
     const ids = (await d.getAll('outbox')).filter(due).map((e) => e.id)
     let moved = false
-    for (let i = 0; i < ids.length; i += BATCH) moved = (await send(ids.slice(i, i + BATCH))) || moved
+    for (let i = 0; i < ids.length; i += BATCH) moved = (await send(ids.slice(i, i + BATCH), signal)) || moved
     if (!moved) break
   }
   const now = Date.now()

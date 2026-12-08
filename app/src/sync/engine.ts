@@ -57,8 +57,9 @@ function lane(alive: () => boolean) {
           return alive() ? job() : undefined
         })
         .catch((e) => {
+          if (!alive()) return
           console.warn(`sync ${key}`, e)
-          if (alive()) run(key, job, RETRY_MS)
+          run(key, job, RETRY_MS)
         })
     }, delay)
   }
@@ -66,12 +67,13 @@ function lane(alive: () => boolean) {
 }
 
 async function session(lost: AbortSignal) {
-  let alive = true
+  const active = new AbortController()
+  const {signal} = active
   let answered = false
   let live = false
   let retry: ReturnType<typeof setTimeout> | undefined
   const suspects = {note: new Set<string>(), notebook: new Set<string>()}
-  const {run, drained} = lane(() => alive)
+  const {run, drained} = lane(() => !signal.aborted)
   const refetchSuspects = async () => {
     const all: [string, DocType][] = []
     for (const type of ['note', 'notebook'] as const) {
@@ -79,16 +81,16 @@ async function session(lost: AbortSignal) {
       suspects[type].clear()
     }
     try {
-      await refetch(all)
+      await refetch(all, signal)
     } catch (e) {
       for (const [id, type] of all) suspects[type].add(id)
       throw e
     }
   }
   const pushing = async () => {
-    const wait = await push()
+    const wait = await push(signal)
     clearTimeout(retry)
-    if (wait !== undefined && alive) retry = setTimeout(() => run('push', pushing), wait)
+    if (wait !== undefined && !signal.aborted) retry = setTimeout(() => run('push', pushing), wait)
   }
   const feed = await openFeed((type, id) => {
     suspects[type].add(id)
@@ -103,7 +105,7 @@ async function session(lost: AbortSignal) {
   window.addEventListener('offline', stop)
   lost.addEventListener('abort', stop)
   const offLocal = onChange((c) => (c.kind === 'local' || c.queued) && answered && run('push', pushing))
-  const timer = setInterval(() => run('check', () => check({onlyIfCountsDiffer: true})), CHECK_EVERY_MS)
+  const timer = setInterval(() => run('check', () => check({onlyIfCountsDiffer: true, signal})), CHECK_EVERY_MS)
   try {
     if (!(await stream.opened)) return
     answered = true
@@ -113,13 +115,13 @@ async function session(lost: AbortSignal) {
     feed.caughtUp()
     live = true
     run('catch-up', async () => {
-      await check()
+      await check({signal})
       await pushing()
     })
     if (suspects.note.size || suspects.notebook.size) run('refetch', refetchSuspects, 500)
     await stream.closed
   } finally {
-    alive = false
+    active.abort()
     feed.close()
     clearTimeout(retry)
     window.removeEventListener('offline', stop)

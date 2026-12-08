@@ -47,7 +47,11 @@ const stream = await import(network) as {
 }
 hooks.deregister()
 
-test('sync retries startup and suspect reads, and drains writes before reconnecting', async (t) => {
+const stall = (signal?: AbortSignal) => new Promise<never>((_done, reject) => {
+  signal?.addEventListener('abort', () => reject(signal.reason), {once: true})
+})
+
+test('sync retries suspect reads and reconnects after stalled RPCs while retaining uncertain writes', async (t) => {
   const page = new EventTarget()
   const channel = Object.getOwnPropertyDescriptor(globalThis, 'BroadcastChannel')!
   Object.defineProperty(globalThis, 'window', {value: page, configurable: true})
@@ -69,17 +73,34 @@ test('sync retries startup and suspect reads, and drains writes before reconnect
   }) as unknown as Navigator)
   t.mock.method(console, 'warn', () => {})
   t.mock.timers.enable({apis: ['setTimeout', 'setInterval']})
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    const controller = new AbortController()
+    setTimeout(() => controller.abort(new DOMException('Timed out', 'TimeoutError')), ms)
+    return controller.signal
+  })
   const d = newDevice('dev')
   const reads: string[][] = []
-  let finishWrite: ((response: Pushed) => void) | undefined
+  const writes: (AbortSignal | undefined)[] = []
+  const accepted = {status: 200, docs: [{_id: 'n1', _type: 'note', _rev: 'r1', title: 'Queued'}]}
+  let finishAbandoned!: (response: Pushed) => void
+  let suspectRead: AbortSignal | undefined
   answer({
-    mutate: () => new Promise((done) => { finishWrite = done }),
+    mutate: async (_ms, signal): Promise<Pushed> => {
+      writes.push(signal)
+      if (writes.length === 1) return new Promise((done) => { finishAbandoned = done })
+      if (writes.length === 2) return stall(signal)
+      return accepted
+    },
     manifest: async () => ({note: [], notebook: []}),
-    docs: async (_type, ids) => {
+    docs: async (_type, ids, signal) => {
       reads.push(ids)
       if (reads.length === 1) {
         stream.suspect('note', 'during')
         throw new Error('retry this read')
+      }
+      if (ids.includes('work')) {
+        suspectRead = signal
+        return stall(signal)
       }
       return []
     },
@@ -108,16 +129,28 @@ test('sync retries startup and suspect reads, and drains writes before reconnect
   notify({kind: 'local', ids: ['n1']})
   t.mock.timers.tick(0)
   await setImmediate()
-  assert.ok(finishWrite)
+  assert.equal(writes.length, 1)
   stream.close()
   await setImmediate()
   t.mock.timers.tick(2000)
   await setImmediate()
-  assert.equal(stream.sessions, 1)
-  finishWrite({status: 200, docs: [{_id: 'n1', _type: 'note', _rev: 'r1', title: 'Queued'}]})
+  assert.equal(stream.sessions, 2)
+  assert.equal(writes[0]?.reason?.name, 'AbortError')
+  finishAbandoned(accepted)
   await setImmediate()
+  assert.ok(d.stores.outbox.has('n1'))
+
+  t.mock.timers.tick(0)
+  await setImmediate()
+  assert.equal(writes.length, 2)
+  t.mock.timers.tick(15_000)
+  await setImmediate()
+  assert.equal(writes[1]?.reason?.name, 'TimeoutError')
+  assert.ok(d.stores.outbox.has('n1'))
   t.mock.timers.tick(2000)
   await setImmediate()
+  assert.equal(writes.length, 3)
+  assert.equal(d.stores.outbox.size, 0)
   assert.equal(stream.sessions, 2)
 
   stream.suspect('notebook', 'work')
@@ -129,6 +162,14 @@ test('sync retries startup and suspect reads, and drains writes before reconnect
 
   stream.close()
   await setImmediate()
+  t.mock.timers.tick(2000)
+  await setImmediate()
+  assert.equal(suspectRead?.reason?.name, 'AbortError')
+  assert.equal(stream.sessions, 3)
+
+  stream.caught(false)
+  stream.close()
+  await setImmediate()
   stream.pauseFeed()
   t.mock.timers.tick(2000)
   await setImmediate()
@@ -136,5 +177,5 @@ test('sync retries startup and suspect reads, and drains writes before reconnect
   await setImmediate()
   stream.resume()
   await setImmediate()
-  assert.equal(stream.sessions, 2)
+  assert.equal(stream.sessions, 3)
 })
