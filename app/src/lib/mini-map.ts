@@ -47,7 +47,7 @@ export function layoutMap({notes, notebooks}: Library, links: Links): MiniMap {
       slots.splice(slots.indexOf(best), 1)
     }
   }
-  return {boxes, pos, W, H: y - M.gapY}
+  return {boxes, pos, W, H: Math.max(0, y - M.gapY)}
 }
 
 export function curve(a: {x: number; y: number}, b: {x: number; y: number}, ra: number, rb: number): string {

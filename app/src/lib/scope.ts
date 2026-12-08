@@ -49,7 +49,8 @@ export function withOpenAt(notes: Note[], count: number, open: string | undefine
 
 export function visibleNotes(notes: Note[], s: Search, shelf: Shelf): Found {
   if (terms(s.q).length) return find(notes, s.q!)
-  const inScope = s.nb ? (n: Note) => !!n.notebook && shelf.scope(s.nb!).includes(n.notebook) : s.tag ? (n: Note) => n.tags.some((t) => sameTag(t, s.tag!)) : () => true
+  const notebooks = s.nb ? new Set(shelf.scope(s.nb)) : undefined
+  const inScope = notebooks ? (n: Note) => !!n.notebook && notebooks.has(n.notebook) : s.tag ? (n: Note) => n.tags.some((t) => sameTag(t, s.tag!)) : () => true
   return {notes: notes.filter(inScope).sort(newest), marks: []}
 }
 

@@ -86,6 +86,7 @@ const THIN_BELOW = 10
 const THIN_CHARS = 16
 
 export function mapLabels(map: NotesMap, k: number, first: string[] = []): LabelBox[] {
+  if (!(k > 0) || !Number.isSafeInteger(Math.ceil(Math.max(map.W, map.H) * k))) return []
   const lead = first.map((id) => map.at.get(id)).filter((n) => !!n)
   const ranked = [...lead, ...map.nodes.filter((n) => !first.includes(n.id))]
   const fits = Math.min(LABEL.chars, Math.floor((MAP.dx * k - 2 * MAP.r) / (LABEL.px * 0.56)))

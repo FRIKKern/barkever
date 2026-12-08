@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {indexLinks} from './links.ts'
 import {overlaps, type LabelBox} from './labels.ts'
 import {layoutNotesMap, mapLabels, MAP, ZOOMS, type NotesMap} from './map-layout.ts'
+import {layoutMap} from './mini-map.ts'
 import type {Library, Note} from './model.ts'
 
 function library(count: number, notebooks: number, seed = 7): Library {
@@ -82,4 +83,14 @@ test('5,000 notes lay out, with labels picked, in under 1 s', () => {
   assert.ok(labels.length > 0)
   assert.ok(ms < 1000, `${ms.toFixed(0)} ms`)
   assert.ok(map.W * map.H < 5000 * MAP.dx * MAP.dy * 3, 'packed without big holes')
+})
+
+test('empty maps have zero width and height', () => {
+  const empty = {notes: [], notebooks: []}
+  for (const {W, H} of [build(empty), layoutMap(empty, indexLinks(empty))]) assert.deepEqual({W, H}, {W: 0, H: 0})
+})
+
+test('labels have no geometry at invalid scales', () => {
+  const map = build(library(3, 1))
+  for (const scale of [NaN, 0, -1, Infinity, Number.MAX_VALUE]) assert.deepEqual(mapLabels(map, scale), [], String(scale))
 })

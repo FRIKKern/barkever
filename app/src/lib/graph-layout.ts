@@ -30,7 +30,11 @@ export function layoutGraph(id: string, links: Links): Graph {
         edges.push(side === 'l' ? {a: d, b: nid, kind: 'd2'} : {a: nid, b: d, kind: 'd2'})
       })
     })
-    if (more) nodes.push({key: `more-${side}`, id: null, x, y: cy + ((n - 1) / 2) * gap, kind: 'more', r: 5, label: `+${more} more`})
+    if (more) {
+      let key = `more-${side}`
+      while (links.byId.has(key)) key += '-'
+      nodes.push({key, id: null, x, y: cy + ((n - 1) / 2) * gap, kind: 'more', r: 5, label: `+${more} more`})
+    }
   }
   column(left, colX, 'l')
   column(right, W - colX, 'r')

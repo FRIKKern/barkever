@@ -1,6 +1,8 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {tagTally, visibleNotes, withOpenAt} from './scope.ts'
+import {shelve} from './notebooks.ts'
+import {when} from './when.ts'
 import type {Note} from './model.ts'
 
 const note = (id: string, tags: string[] = []) => ({id, tags, title: id, notebook: null, blocks: [], links: [], updatedAt: id}) as unknown as Note
@@ -20,4 +22,28 @@ test('an open note outside the window keeps its row as the window grows', () => 
   assert.deepEqual(ids(withOpenAt(notes, 8, 'g', 3)), ['a', 'b', 'c', 'g', 'd', 'e', 'f', 'h'])
   assert.deepEqual(ids(withOpenAt(notes, 3, 'b', -1)), ['a', 'b', 'c'])
   assert.deepEqual(ids(withOpenAt(notes, 3, 'gone', 3)), ['a', 'b', 'c'])
+})
+
+test('a notebook cycle leaves each member accessible and keeps its ordinary children', () => {
+  const stack = shelve([
+    {id: 'a', name: 'A', parent: 'b'},
+    {id: 'b', name: 'B', parent: 'c'},
+    {id: 'c', name: 'C', parent: 'a'},
+    {id: 'd', name: 'D', parent: 'a'},
+  ])
+  assert.deepEqual(stack.roots.map((nb) => nb.id), ['a', 'b', 'c'])
+  assert.deepEqual(stack.children('a').map((nb) => nb.id), ['d'])
+  assert.deepEqual(stack.path('a'), ['A'])
+  assert.deepEqual(stack.path('d'), ['A', 'D'])
+  const notes = ['a', 'b', 'c', 'd'].map((id) => ({...note(id), notebook: id}))
+  assert.deepEqual(ids(visibleNotes(notes, {nb: 'a'}, stack).notes), ['d', 'a'])
+})
+
+test('yesterday is the previous local calendar date even across years 99 and 100', () => {
+  const now = new Date(2000, 0, 1, 12)
+  now.setFullYear(100)
+  const previous = new Date(now)
+  previous.setDate(0)
+  assert.equal(when(previous.toISOString(), now), 'Yesterday')
+  assert.equal(when(previous.toISOString(), new Date(NaN)), '')
 })

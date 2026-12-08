@@ -42,13 +42,18 @@ let loading: Promise<void> | null = null
 export class Outdated extends Error {}
 
 const CANVAS_CONTRACT = '1.20.0'
+const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[\da-z-]+(?:\.[\da-z-]+)*)?(?:\+[\da-z-]+(?:\.[\da-z-]+)*)?$/i
 
 export const retryIn = (tries: number) => Math.min(60_000, 2000 * 2 ** tries)
 
-export function atLeast(version: string | undefined, want: string): boolean {
-  const [a, b] = [version ?? '', want].map((v) => v.split('.').map(Number))
+export function atLeast(version: unknown, want: string): boolean {
+  const got = typeof version === 'string' ? VERSION.exec(version) : null
+  const minimum = VERSION.exec(want)
+  if (!got || !minimum || minimum[4]) return false
+  const [a, b] = [got, minimum].map((v) => v.slice(1, 4).map(Number))
+  if (![...a, ...b].every(Number.isSafeInteger)) return false
   const i = b.findIndex((n, k) => a[k] !== n)
-  return i === -1 || a[i] > b[i]
+  return i === -1 ? !got[4] : a[i] > b[i]
 }
 
 async function canvasFiles(): Promise<CanvasFiles> {
