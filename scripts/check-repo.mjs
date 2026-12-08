@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { extname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { packNameCheck } from "./pack.mjs";
@@ -8,12 +9,63 @@ import { secretPatterns } from "./secrets.mjs";
 
 export const IMG = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif"]);
 const words = (s) => s.replace(/```[\s\S]*?```/g, "").split(/\s+/).filter(Boolean).length;
+const appRequire = createRequire(new URL("../app/package.json", import.meta.url));
+const { decodeHTMLAttribute } = createRequire(appRequire.resolve("happy-dom"))("entities");
+
+const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/s;
+const standaloneBlock = /^ {0,3}#{1,6}(?:[ \t]|$)|^[ \t]*$|^ {0,3}(?:=+|-+|(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$/;
+const htmlBlockStart = /^ {0,3}(?:<!|<\?|<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|pre|script|search|section|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(?=[ \t/>]|$))/i;
+const listItem = /^ {0,3}(?:([*+-])|([0-9]{1,9})([.)]))(?:[ \t]+(\S.*)|[ \t]*$)/;
+
+function delimitReadmeBlocks(readme) {
+  let fence = "";
+  let fenceDepth = 0;
+  let htmlCommentDepth;
+  let quoteDepth = 0;
+  let listMarker;
+  let afterBlock = true;
+  return readme.replaceAll("\0", "\uFFFD").split(/\r\n?|\n/).map((line) => {
+    const quote = line.match(/^(?: {0,3}>[ \t]?)+/)?.[0] ?? "";
+    const depth = quote.split(">").length - 1;
+    const content = line.slice(quote.length);
+    const [, marker, info] = content.match(fenceLine) ?? [];
+    if (fence && depth >= fenceDepth) {
+      if (depth === fenceDepth && marker?.startsWith(fence) && /^[ \t]*$/.test(info)) fence = "";
+      return "\0";
+    }
+    fence = "";
+    if (htmlCommentDepth !== undefined && depth >= htmlCommentDepth) {
+      if (content.includes("-->")) htmlCommentDepth = undefined;
+      return `\0${line}\0`;
+    }
+    htmlCommentDepth = undefined;
+    if (marker && (marker[0] === "~" || !info.includes("`"))) {
+      fence = marker;
+      fenceDepth = depth;
+      afterBlock = true;
+      return "\0";
+    }
+    if (/^ {0,3}<!--/.test(content) && !content.includes("-->")) htmlCommentDepth = depth;
+
+    const [, bullet, number, punctuation, item] = content.match(listItem) ?? [];
+    const kind = bullet ?? punctuation;
+    const standalone = standaloneBlock.test(content);
+    const startsList = kind && (afterBlock || (kind === listMarker && depth === quoteDepth) || (item && (bullet || Number(number) === 1)));
+    const startsBlock = standalone || startsList || depth > quoteDepth || htmlBlockStart.test(content);
+    if (startsBlock) {
+      quoteDepth = depth;
+      listMarker = startsList ? kind : undefined;
+    }
+    afterBlock = standalone;
+    return `${startsBlock ? "\0" : ""}${line}${standalone ? "\0" : ""}`;
+  }).join("\n");
+}
 
 function* readmeImageTargets(readme) {
-  const blocks = /^ {0,3}(`{3,})[^`\r\n]*\r?\n[\s\S]*?(?:^ {0,3}\1`*[ \t]*\r?$|(?![\s\S]))|<!--[\s\S]*?-->/gm;
-  const inlineLiterals = /(<!--[\s\S]*?-->)|\\[\\`]|(`+)(?!`)(?:(?!\n[ \t]*\r?\n)[\s\S])*?(?<!`)\2(?!`)|`+/g;
-  const text = readme.replace(blocks, (match, fence) => fence ? "\n\n" : match)
-    .replace(inlineLiterals, (match, comment, ticks) => comment || ticks ? " " : match);
+  const inlineLiterals = /(<!--[\s\S]*?-->)|\\[\\`]|(`+)(?!`)[^\0]*?(?<!`)\2(?!`)|`+/g;
+  const text = delimitReadmeBlocks(readme)
+    .replace(inlineLiterals, (match, comment, ticks) => comment || ticks ? " " : match)
+    .replaceAll("\0", "");
   const tags = /<(img|source)(?=[\s/>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/gi;
   const attributes = /\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g;
   for (const [, tag, attrs] of text.matchAll(tags)) {
@@ -21,7 +73,7 @@ function* readmeImageTargets(readme) {
     for (const [, name, doubleQuoted, singleQuoted, bare] of attrs.matchAll(attributes)) {
       const attribute = name.toLowerCase();
       if (!wanted.delete(attribute)) continue;
-      const value = doubleQuoted ?? singleQuoted ?? bare ?? "";
+      const value = decodeHTMLAttribute(doubleQuoted ?? singleQuoted ?? bare ?? "");
       if (attribute === "src") yield value.trim();
       else {
         for (const [, url] of value.matchAll(/([^\s,]\S*)(?:(?<=,)|[^,]*)/g)) yield url.replace(/,+$/, "");

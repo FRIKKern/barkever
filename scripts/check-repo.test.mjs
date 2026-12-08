@@ -147,10 +147,112 @@ test("README checks images after unmatched and escaped backticks", () => {
   ]);
 });
 
+const readmeBlockStarts = {
+  "an ATX heading": "# Heading `",
+  "a thematic break": "* * *\nAnother paragraph `",
+  "a setext underline": "===\nAnother paragraph `",
+  "a block quote": "> Quote `",
+  "a list item": "- Item `",
+  "an HTML block": "<div>\nHTML block `\n</div>",
+};
+for (const [block, start] of Object.entries(readmeBlockStarts)) {
+  test(`README checks images before ${block}`, () => {
+    const readme = `A lone \` before ![Real](missing.png)\n${start}\n`;
+    assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+      'README.md: image target "missing.png" is not a tracked file',
+    ]);
+  });
+}
+
+test("README checks images after a heading with an unmatched backtick", () => {
+  const readme = "   ###### Heading `\n![Real](missing.png) and another `\n";
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing.png" is not a tracked file',
+  ]);
+});
+
+test("README allows multiline code spans within a paragraph and within a quote", () => {
+  const readme = [
+    "An example `first line",
+    "2. ![Example](missing-ordered.png)`",
+    "",
+    "> An example `first line",
+    "> ![Example](missing-quoted.png)`",
+    "",
+    "![Real](docs/img/hero-light.webp)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), []);
+});
+
+test("README removes fences before interpreting inline code and HTML comments", () => {
+  const readme = [
+    "Use `<!--` to start a comment.",
+    "```md",
+    "",
+    "![Example](missing.png)",
+    "```",
+    "<!-- a real comment -->",
+    "![Real](docs/img/hero-light.webp)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), []);
+});
+
+test("README checks images after a fence marker inside an HTML comment block", () => {
+  const readme = "<!--\n```md\n-->\n![Real](missing.png)\n";
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing.png" is not a tracked file',
+  ]);
+});
+
+test("README fences close with the same character, sufficient length, and at most three spaces of indent", () => {
+  const readme = [
+    "   ````md",
+    "```",
+    "",
+    "![Example](missing-backtick-fence.png)",
+    "~~~",
+    "  `````\t",
+    "  ~~~~md `example`",
+    "   ~~~~~ trailing text",
+    "    ~~~~",
+    "",
+    "![Example](missing-tilde-fence.png)",
+    "   ~~~~",
+    "<!-- a real comment",
+    "",
+    "![Example](missing-comment.png)",
+    "-->",
+    "![Real](missing-after-fences.png)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-after-fences.png" is not a tracked file',
+  ]);
+});
+
 test("README checks a missing img srcset candidate alongside a tracked src", () => {
   assert.deepEqual(checked((d) => d.write("README.md",
     '<img src="docs/img/hero-light.webp" srcset="docs/img/missing.webp 2x">\n',
   )), ['README.md: image target "docs/img/missing.webp" is not a tracked file']);
+});
+
+for (const comma of ["&#44;", "&#x2c;", "&#X2C;", "&comma;"]) {
+  test(`README checks srcset candidates separated by ${comma}`, () => {
+    const readme = `<img srcset="docs/img/hero-light.webp 1x${comma} docs/img/missing.webp 2x">\n`;
+    assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+      'README.md: image target "docs/img/missing.webp" is not a tracked file',
+    ]);
+  });
+}
+
+test("README decodes HTML attributes once before checking their image paths", () => {
+  assert.deepEqual(checked((d) => {
+    d.write(`docs/img/a&<>'".svg`, "<svg/>");
+    d.write("README.md", [
+      '<img src="docs&sol;img&sol;a&amp;&lt;&gt;&apos;&quot;.svg">',
+      '<img src="docs/img/&amp;amp;.webp">',
+      '<source srcset="docs/img/hero-dark.webp&quest;size=1200&comma;800 1x, docs/img/hero-light.webp 2x">',
+    ].join("\n"));
+  }), ['README.md: image target "docs/img/&amp;.webp" is not a tracked file']);
 });
 
 test("README accepts tracked img srcset candidates", () => {
