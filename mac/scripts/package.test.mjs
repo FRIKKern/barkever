@@ -1,30 +1,31 @@
 import {strict as assert} from 'node:assert'
-import {mkdirSync, mkdtempSync, symlinkSync, writeFileSync} from 'node:fs'
+import {mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
+import {fileURLToPath} from 'node:url'
 import {bareImports, bundlePackages} from './bundle-imports.mjs'
 import {installedClosure} from './installed.mjs'
-import {assertSigned, signedBy} from './signature.mjs'
-import {developerIds, NOTARY_PROFILE, signing} from './signing.mjs'
+import {assessApp, runApple, verifyApp, verifyDmg} from './signature.mjs'
+import {developerIds, NOTARY_PROFILE, notarizeDmg, sign as signApp, signing} from './signing.mjs'
 
 const h = (n) => n.toString(16).toUpperCase().padStart(40, '0')
 const jane = 'Jane Doe (TEAM111111)'
 const listing = (...rows) => `${rows.map(([hash, name], i) => `  ${i + 1}) ${hash} "${name}"`).join('\n')}\n     ${rows.length} valid identities found\n`
 const pick = (env, ...rows) => signing(env, developerIds(listing(...rows)))
 const devId = (n, name = jane) => [h(n), `Developer ID Application: ${name}`]
+const signHook = fileURLToPath(new URL('./signing.mjs', import.meta.url))
 
 test('developer ids keep each Developer ID Application certificate once, by SHA-1, with its name', () => {
-  const ids = developerIds(listing([h(1), 'Screenscribe Dev'], devId(3), [h(2), `Apple Development: ${jane}`], devId(3)))
-  assert.deepEqual(ids, [{hash: h(3), name: jane}])
+  const ids = developerIds(listing([h(1), 'Screenscribe Dev'], devId(10), [h(2), `Apple Development: ${jane}`], [h(10).toLowerCase(), devId(10)[1]]))
+  assert.deepEqual(ids, [{hash: h(10), name: jane}])
 })
 
 test('C1 auto: the one Developer ID signs by its SHA-1, past a dev cert and a self-made cert with the same name', () => {
   const sign = pick({}, [h(1), 'Apple Development: Jane Doe (PERS222222)'], [h(2), `${jane} local`], devId(3))
-  assert.deepEqual(sign.config, {forceCodeSigning: true, mac: {identity: h(3), hardenedRuntime: true, notarize: true}})
-  assert.equal(sign.signer, jane)
-  assert.deepEqual(sign.env, {APPLE_KEYCHAIN_PROFILE: 'barkever-notary'})
-  assert.equal(sign.says, `Signing with Developer ID ${jane} (${h(3)}) from the keychain; notarizing with keychain profile barkever-notary.`)
+  assert.deepEqual(sign.config, {forceCodeSigning: true, mac: {identity: h(3), hardenedRuntime: true, notarize: false, sign: signHook}})
+  assert.deepEqual(sign.notaryArgs, ['--keychain-profile', NOTARY_PROFILE])
+  assert.equal(sign.says, `Signing with Developer ID ${jane} (${h(3)}) from the keychain; notarizing the DMG.`)
 })
 
 test('C2 a CSC_NAME shorthand that is not one exact Developer ID name refuses and lists the candidates', () => {
@@ -49,6 +50,8 @@ test('C5 CSC_NAME holding the SHA-1 of a non-Developer-ID cert refuses', () => {
 
 test('C6 CSC_NAME with a typo refuses instead of building unsigned', () => {
   assert.throws(() => pick({CSC_NAME: 'Jane Doe (TEAM11111X)'}, devId(3)), /matches 0/)
+  assert.throws(() => pick({CSC_NAME: 'Jane Developer ID Application: Doe (TEAM111111)'}, devId(3)), /matches 0/)
+  assert.throws(() => pick({CSC_NAME: ''}), /matches 0/)
 })
 
 test('C7 auto: a self-made cert listed first with the Developer ID name does not change the pick', () => {
@@ -58,72 +61,209 @@ test('C7 auto: a self-made cert listed first with the Developer ID name does not
 test('C8 a renewal: two certs with one name refuse by name and list both hashes; either SHA-1 picks it', () => {
   assert.throws(() => pick({}, devId(7), devId(3)), new RegExp(`2 Developer ID Application identities.*${h(7)} \\| .*${h(3)}`))
   assert.throws(() => pick({CSC_NAME: jane}, devId(7), devId(3)), /matches 2/)
-  const sign = pick({CSC_NAME: h(3)}, devId(7), devId(3))
-  assert.equal(sign.config.mac.identity, h(3))
-  assert.match(sign.says, /from CSC_NAME/)
+  for (const hash of [h(7), h(10).toLowerCase()]) {
+    const sign = pick({CSC_NAME: hash}, devId(7), devId(10))
+    assert.equal(sign.config.mac.identity, hash.toUpperCase())
+    assert.match(sign.says, /from CSC_NAME/)
+  }
 })
 
 test('C9 no Developer ID under -p codesigning signs ad hoc with the hardened runtime and never notarizes, whatever notary settings are around', () => {
   for (const env of [{}, {APPLE_API_KEY: 'k', APPLE_API_KEY_ID: 'i', APPLE_API_ISSUER: 's'}, {APPLE_KEYCHAIN_PROFILE: NOTARY_PROFILE}, {APPLE_ID: 'a@b.c'}]) {
     const sign = pick(env, [h(1), 'Screenscribe Dev'])
-    assert.deepEqual(sign.config, {mac: {identity: '-', hardenedRuntime: true, notarize: false}})
-    assert.equal(sign.signer, null)
-    assert.deepEqual(sign.env, {CSC_IDENTITY_AUTO_DISCOVERY: 'false'})
+    assert.deepEqual(sign.config, {mac: {identity: '-', hardenedRuntime: true, notarize: false, sign: signHook}})
+    assert.equal(sign.notaryArgs, undefined)
     assert.match(sign.says, /ad hoc/)
   }
+  assert.throws(() => signing({}, [], {release: true}), /Release signing requires a Developer ID Application identity/)
 })
 
 test('CSC_NAME as an exact name, with or without a copied prefix, picks that cert by SHA-1', () => {
   for (const name of [jane, `Developer ID Application: ${jane}`]) {
     const sign = pick({CSC_NAME: name}, devId(4, 'Jane Doe Consulting AS (TEAM999999)'), devId(3))
     assert.equal(sign.config.mac.identity, h(3))
-    assert.equal(sign.signer, jane)
   }
 })
 
 test('CSC_LINK is refused, with or without CSC_NAME, so a certificate file never silently builds ad hoc', () => {
-  for (const env of [{CSC_LINK: '/x.p12'}, {CSC_LINK: '/x.p12', CSC_NAME: jane}]) assert.throws(() => pick(env, devId(3)), /CSC_LINK is not supported/)
-})
-
-test('APPLE_ID or its app-specific password wins over the API key and the profile, the order electron-builder checks them in', () => {
-  for (const env of [{APPLE_ID: 'a@b.c'}, {APPLE_APP_SPECIFIC_PASSWORD: 'x'}, {APPLE_ID: 'a@b.c', APPLE_API_KEY: 'k'}]) {
-    const sign = pick(env, devId(3))
-    assert.deepEqual(sign.env, {})
-    assert.match(sign.says, /notarizing with APPLE_ID and its app-specific password\.$/)
+  for (const env of [{CSC_LINK: '/x.p12'}, {CSC_LINK: ''}, {CSC_LINK: '/x.p12', CSC_NAME: jane}]) {
+    assert.throws(() => pick(env), /CSC_LINK is not supported/)
+    assert.throws(() => pick(env, devId(3)), /CSC_LINK is not supported/)
   }
 })
 
-test('any APPLE_API_* variable means the API key path, so a partial key fails in electron-builder instead of falling back to the profile', () => {
-  for (const name of ['APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER']) {
-    const sign = pick({[name]: 'x'}, devId(3))
-    assert.equal(sign.config.mac.identity, h(3))
-    assert.deepEqual(sign.env, {})
-    assert.match(sign.says, /APPLE_API_\* key/)
+test('the signing hook passes the chosen SHA-1 to the signer and refuses a same-name renewal or name fallback', () => {
+  const {config} = pick({CSC_NAME: h(3)}, devId(3), devId(7))
+  const packager = {platformSpecificBuildOptions: config.mac}
+  const options = {identity: h(3), app: 'Barkever.app', optionsForFile: () => ({hardenedRuntime: true})}
+  const received = signApp(options, packager, (value) => value)
+  assert.deepEqual(received, {...options, identityValidation: false})
+  for (const identity of [h(7), jane, '-', undefined]) {
+    assert.throws(() => signApp({...options, identity}, packager, assert.fail), /did not resolve the selected Developer ID SHA-1/)
   }
 })
 
-test('what signing prints names the identity and the notary path, never a key value', () => {
-  const says = pick({APPLE_API_KEY: '/keys/AuthKey_SECRET.p8', APPLE_API_KEY_ID: 'KEYID123', APPLE_API_ISSUER: 'issuer-uuid', APPLE_ID: 'x@y.z', APPLE_APP_SPECIFIC_PASSWORD: 'pw-secret'}, devId(3)).says
-  for (const secret of ['AuthKey_SECRET', 'KEYID123', 'issuer-uuid', 'x@y.z', 'pw-secret']) assert.ok(!says.includes(secret))
+test('the signing hook keeps an ad hoc build ad hoc even if electron-builder discovers a local certificate', () => {
+  const {config} = pick({}, [h(1), 'Local-Developer'])
+  const options = {identity: h(1), app}
+  assert.deepEqual(signApp(options, {platformSpecificBuildOptions: config.mac}, (value) => value), {...options, identity: '-', identityValidation: false})
 })
 
-test('a built app must carry the hardened runtime and exactly the signer the build chose', () => {
-  const adhoc = signedBy('flags=0x10002(adhoc,runtime)')
-  const developer = signedBy(`flags=0x10000(runtime)\nAuthority=Developer ID Application: ${jane}\nAuthority=Developer ID Certification Authority`)
-  assertSigned(adhoc, null)
-  assertSigned(developer, jane)
-  assert.throws(() => assertSigned(signedBy('flags=0x20002(adhoc,linker-signed)'), null), /signed ad hoc without the hardened runtime/)
-  assert.throws(() => assertSigned(adhoc, jane), new RegExp(`expected Developer ID Application: Jane Doe \\(TEAM111111\\), the app is signed ad hoc`))
-  assert.throws(() => assertSigned(developer, null), /expected signed ad hoc, the app is Developer ID Application/)
-  assert.throws(() => assertSigned(developer, 'Jane Doe Consulting AS (TEAM999999)'), /the app is Developer ID Application: Jane Doe \(TEAM111111\)/)
+const appleId = {APPLE_ID: 'dev@example.invalid', APPLE_APP_SPECIFIC_PASSWORD: 'mock-password', APPLE_TEAM_ID: 'MOCKTEAM'}
+const apiKey = {APPLE_API_KEY: '/keys/mock key.p8', APPLE_API_KEY_ID: 'MOCKKEY', APPLE_API_ISSUER: 'mock-issuer'}
+const profile = {APPLE_KEYCHAIN_PROFILE: 'mock-profile', APPLE_KEYCHAIN: '/keys/mock.keychain-db'}
+
+test('each complete credential set maps to the matching notarytool arguments', () => {
+  assert.deepEqual(pick(appleId, devId(3)).notaryArgs, ['--apple-id', appleId.APPLE_ID, '--password', appleId.APPLE_APP_SPECIFIC_PASSWORD, '--team-id', appleId.APPLE_TEAM_ID])
+  assert.deepEqual(pick(apiKey, devId(3)).notaryArgs, ['--key', apiKey.APPLE_API_KEY, '--key-id', apiKey.APPLE_API_KEY_ID, '--issuer', apiKey.APPLE_API_ISSUER])
+  assert.deepEqual(pick(profile, devId(3)).notaryArgs, ['--keychain-profile', profile.APPLE_KEYCHAIN_PROFILE, '--keychain', profile.APPLE_KEYCHAIN])
+  assert.deepEqual(pick({APPLE_KEYCHAIN: profile.APPLE_KEYCHAIN}, devId(3)).notaryArgs, ['--keychain-profile', NOTARY_PROFILE, '--keychain', profile.APPLE_KEYCHAIN])
 })
 
-test('the signature reader tells ad hoc, Developer ID and the runtime flag apart', () => {
-  assert.deepEqual(signedBy('CodeDirectory v=20500 size=630 flags=0x10002(adhoc,runtime) hashes=9+7\nSignature=adhoc'), {runtime: true, developerId: false, label: 'signed ad hoc'})
-  assert.deepEqual(signedBy('CodeDirectory v=20500 flags=0x2(adhoc) hashes=9+7'), {runtime: false, developerId: false, label: 'signed ad hoc'})
-  assert.deepEqual(signedBy(`CodeDirectory v=20500 flags=0x10000(runtime) hashes=9+7\nAuthority=Developer ID Application: ${jane}\nAuthority=Developer ID Certification Authority`), {runtime: true, developerId: true, label: `Developer ID Application: ${jane}`})
-  assert.deepEqual(signedBy('code object is not signed at all'), {runtime: false, developerId: false, label: 'unsigned'})
-  assert.deepEqual(signedBy(`flags=0x10000(runtime)\nAuthority=Apple Development: ${jane}\nAuthority=Apple Worldwide Developer Relations Certification Authority`), {runtime: true, developerId: false, label: `Apple Development: ${jane}`})
+test('partial and blank credentials fail at signing selection', () => {
+  for (const credentials of [appleId, apiKey]) {
+    const entries = Object.entries(credentials)
+    for (let mask = 1; mask < 7; mask++) {
+      const partial = Object.fromEntries(entries.filter((_, index) => mask & (1 << index)))
+      const missing = Object.keys(credentials).filter((key) => !(key in partial))
+      assert.throws(() => pick(partial, devId(3)), {message: `Missing notarization credentials: ${missing.join(', ')}`})
+    }
+  }
+  for (const credentials of [appleId, apiKey, profile]) {
+    for (const key of Object.keys(credentials)) {
+      for (const value of ['', ' \t']) assert.throws(() => pick({...credentials, [key]: value}, devId(3)), {message: `Missing notarization credentials: ${key}`})
+    }
+  }
+})
+
+test('mixed credential sets fail even if one set is complete', () => {
+  for (const credentials of [{...appleId, ...apiKey}, {...appleId, ...profile}, {...apiKey, ...profile}, {...apiKey, APPLE_TEAM_ID: 'MOCKTEAM'}, {...appleId, APPLE_KEYCHAIN_PROFILE: ''}]) {
+    assert.throws(() => pick(credentials, devId(3)), {message: 'Choose one notarization credential set: Apple ID, API key, or keychain profile'})
+  }
+})
+
+test('status and errors omit notary credential values', () => {
+  for (const credentials of [appleId, apiKey, profile]) {
+    const status = pick(credentials, devId(3)).says
+    for (const value of Object.values(credentials)) assert.ok(!status.includes(value))
+  }
+  const detail = Object.values(appleId).join(' ')
+  const spawn = () => ({status: null, error: Object.assign(new Error(detail), {code: 'ENOENT'}), stdout: detail, stderr: detail})
+  assert.throws(() => runApple('xcrun', ['notarytool', ...Object.values(appleId)], {sensitive: true, spawn}), {message: 'xcrun notarytool failed'})
+})
+
+const app = 'Barkever.app'
+const dmg = 'Barkever-1.0.0-arm64.dmg'
+const authority = `Developer ID Application: ${jane}`
+const developer = `CodeDirectory v=20500 flags=0x10000(runtime) hashes=9+7\nAuthority=${authority}\nAuthority=Developer ID Certification Authority\n`
+const adHoc = 'CodeDirectory v=20500 flags=0x10002(adhoc,runtime) hashes=9+7\nSignature=adhoc\n'
+const notarized = 'source=Notarized Developer ID'
+const strictVerify = ['codesign', '--verify', '--deep', '--strict', app]
+const display = ['codesign', '-dv', '--verbose=2', app]
+const requirement = '=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+const developerIdVerify = (path, hash) => ['codesign', '--verify', '--strict', '-R', hash ? `${requirement} and certificate leaf = H"${hash}"` : requirement, path]
+const appAssessment = ['spctl', '--assess', '--type', 'execute', '--verbose', app]
+const dmgAssessment = ['spctl', '--assess', '--type', 'open', '--context', 'context:primary-signature', '--verbose', dmg]
+const validateStaple = ['xcrun', 'stapler', 'validate', dmg]
+
+function mockApple(commands, responses = {}) {
+  const calls = []
+  const spawn = (cmd, args) => {
+    const index = calls.length
+    calls.push([cmd, ...args])
+    assert.deepEqual(calls[index], commands[index])
+    return {status: 0, stdout: '', stderr: '', ...responses[index]}
+  }
+  return {calls, run: (cmd, args, options) => runApple(cmd, args, {...options, spawn})}
+}
+
+test('strict app verification and signature display both stop on a command failure', () => {
+  for (const [index, failure] of [[0, {status: 1, stderr: 'invalid nested signature'}], [1, {status: null, signal: 'SIGTERM', stderr: developer}]]) {
+    const commands = [strictVerify, display].slice(0, index + 1)
+    const {calls, run} = mockApple(commands, {[index]: failure})
+    assert.throws(() => verifyApp(app, h(3), run), /codesign (?:--verify|-dv) failed/)
+    assert.deepEqual(calls, commands)
+  }
+})
+
+test('the app needs the hardened runtime and the expected signing mode', () => {
+  const commands = [strictVerify, display]
+  const local = mockApple(commands, {1: {stderr: adHoc}})
+  assert.equal(verifyApp(app, '-', local.run), 'signed ad hoc')
+  assert.deepEqual(local.calls, commands)
+  for (const [output, identity, error] of [
+    [developer.replace('0x10000', '0x0'), h(3), /without the hardened runtime/],
+    [developer.replace('CodeDirectory', 'Other'), h(3), /without the hardened runtime/],
+    [developer.replace('Developer ID Application:', 'Apple Development:'), undefined, /expected a Developer ID Application signature/],
+    [developer.split('\n')[0], undefined, /expected a Developer ID Application signature/],
+    [adHoc, undefined, /expected a Developer ID Application signature/],
+    [adHoc.replace('Signature=adhoc', 'Authority=signed ad hoc'), '-', /expected an ad hoc app/],
+    [developer, '-', /expected an ad hoc app/],
+  ]) {
+    const {calls, run} = mockApple(commands, {1: {stderr: output}})
+    assert.throws(() => verifyApp(app, identity, run), error)
+    assert.deepEqual(calls, commands)
+  }
+})
+
+test('release app verification cryptographically pins the selected leaf even when the displayed name matches', () => {
+  const commands = [strictVerify, display, developerIdVerify(app, h(3))]
+  const pass = mockApple(commands, {1: {stderr: developer}})
+  assert.equal(verifyApp(app, h(3), pass.run), authority)
+  assert.deepEqual(pass.calls, commands)
+  const fail = mockApple(commands, {1: {stderr: developer}, 2: {status: 1, stderr: 'failed to satisfy code requirement'}})
+  assert.throws(() => verifyApp(app, h(3), fail.run), /failed to satisfy code requirement/)
+  assert.deepEqual(fail.calls, commands)
+  const rehearsal = mockApple([strictVerify, display, developerIdVerify(app)], {1: {stderr: developer}})
+  assert.equal(verifyApp(app, undefined, rehearsal.run), authority)
+  assert.equal(rehearsal.calls.length, 3)
+})
+
+test('Gatekeeper needs a successful assessment and one exact notarized source line', () => {
+  const commands = [appAssessment]
+  assert.equal(assessApp(app, mockApple(commands, {0: {stderr: `${app}: accepted\n${notarized}\r\n`}}).run), notarized)
+  assert.throws(() => assessApp(app, mockApple(commands, {0: {status: 1, stderr: notarized}}).run), /spctl --assess failed/)
+  for (const output of ['', 'source=Developer ID', `prefix ${notarized}`, `${notarized} (custom)`, `${notarized}\nsource=Developer ID`]) {
+    assert.throws(() => assessApp(app, mockApple(commands, {0: {stderr: output}}).run), /did not report a notarized Developer ID/)
+  }
+})
+
+test('release rehearsal verifies the DMG signature and requires a valid staple before Gatekeeper', () => {
+  const commands = [developerIdVerify(dmg), validateStaple, dmgAssessment]
+  const pass = mockApple(commands, {2: {stdout: notarized}})
+  assert.equal(verifyDmg(dmg, undefined, pass.run), notarized)
+  assert.deepEqual(pass.calls, commands)
+  const fail = mockApple(commands.slice(0, 2), {1: {status: 65, stderr: 'no stapled ticket'}})
+  assert.throws(() => verifyDmg(dmg, undefined, fail.run), /no stapled ticket/)
+  assert.deepEqual(fail.calls, commands.slice(0, 2))
+})
+
+test('release signs the actual DMG, submits it, staples it and verifies it by the same SHA-1', () => {
+  const args = pick({}, devId(3)).notaryArgs
+  const commands = [
+    ['codesign', '--sign', h(3), '--timestamp', dmg],
+    ['xcrun', 'notarytool', 'submit', dmg, '--wait', '--output-format', 'json', ...args],
+    ['xcrun', 'stapler', 'staple', dmg],
+    developerIdVerify(dmg, h(3)),
+    validateStaple,
+    dmgAssessment,
+  ]
+  const responses = {1: {stdout: '{"status":"Accepted"}'}, 5: {stderr: notarized}}
+  const pass = mockApple(commands, responses)
+  notarizeDmg(dmg, h(3), args, pass.run)
+  assert.deepEqual(pass.calls, commands)
+  for (const [index, command] of commands.entries()) {
+    const expected = commands.slice(0, index + 1)
+    const fail = mockApple(expected, {...responses, [index]: {...responses[index], status: 1}})
+    assert.throws(() => notarizeDmg(dmg, h(3), args, fail.run), {message: `${command[0]} ${command[1]} failed` + (index === 5 ? `: ${notarized}` : '')})
+    assert.deepEqual(fail.calls, expected)
+  }
+  for (const stdout of ['{"status":"Invalid"}', '{"status":"In Progress"}', '{}', 'null', 'not json']) {
+    const expected = commands.slice(0, 2)
+    const {calls, run} = mockApple(expected, {1: {stdout}})
+    assert.throws(() => notarizeDmg(dmg, h(3), args, run), /notarytool (did not accept|returned an invalid response)/)
+    assert.deepEqual(calls, expected)
+  }
 })
 
 test('bundle imports keep bare package names and drop relative, absolute, node: and non-package strings', () => {
@@ -131,8 +271,9 @@ test('bundle imports keep bare package names and drop relative, absolute, node: 
   assert.deepEqual(bareImports(code), ['react', 'idb', '@tanstack/react-router', '@scope/pkg'])
 })
 
-test('bundle packages read every .js file under the folder, nested ones too, and nothing else', () => {
+test('bundle packages read every .js file under the folder, nested ones too, and nothing else', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'barkever-bundle-'))
+  t.after(() => rmSync(dir, {recursive: true, force: true}))
   mkdirSync(join(dir, 'assets'))
   writeFileSync(join(dir, 'server.js'), 'import "react"; import a from "./assets/a.js"')
   writeFileSync(join(dir, 'assets/a.js'), 'import {b} from "idb"; import {c} from "react"')
@@ -141,8 +282,9 @@ test('bundle packages read every .js file under the folder, nested ones too, and
   assert.deepEqual(bundlePackages(dir), ['idb', 'react'])
 })
 
-function tree() {
+function tree(t) {
   const root = mkdtempSync(join(tmpdir(), 'barkever-installed-'))
+  t.after(() => rmSync(root, {recursive: true, force: true}))
   const pkg = (dir, json) => (mkdirSync(dir, {recursive: true}), writeFileSync(join(dir, 'package.json'), JSON.stringify(json)), dir)
   const store = join(root, 'store')
   pkg(join(store, 'a@1/node_modules/a'), {version: '1.0.0', dependencies: {b: '^2'}, peerDependencies: {c: '3'}})
@@ -155,16 +297,16 @@ function tree() {
   return {root, app, pkg}
 }
 
-test('the installed closure follows symlinks to each dependency and peer as installed', () => {
-  const {app} = tree()
+test('the installed closure follows symlinks to each dependency and peer as installed', (t) => {
+  const {app} = tree(t)
   const picked = installedClosure([['a', app]])
   assert.deepEqual([...picked].map(([n, {version}]) => [n, version]), [['a', '1.0.0'], ['b', '2.0.0'], ['c', '3.0.0']])
   assert.match(picked.get('b').dir, /store\/a@1\/node_modules\/b$/)
   assert.match(picked.get('c').dir, /store\/c@3\/node_modules\/c$/)
 })
 
-test('the installed closure refuses a missing dependency and two versions of one package', () => {
-  const {root, app, pkg} = tree()
+test('the installed closure refuses a missing dependency and two versions of one package', (t) => {
+  const {root, app, pkg} = tree(t)
   assert.throws(() => installedClosure([['nope', app]]), /nope is not installed/)
   pkg(join(root, 'store/a@1/node_modules/b'), {version: '2.0.0', peerDependencies: {gone: '1'}})
   assert.throws(() => installedClosure([['a', app]]), /gone is not installed/)

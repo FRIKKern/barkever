@@ -1,21 +1,31 @@
+import {createRequire} from 'node:module'
+import {fileURLToPath} from 'node:url'
+import {runApple, verifyDmg} from './signature.mjs'
+
 export const NOTARY_PROFILE = 'barkever-notary'
 const PREFIX = 'Developer ID Application: '
-const APPLE_ID = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD']
-const API_KEY = ['APPLE_API_KEY', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER']
-const DEVELOPER_ID = /^\s*\d+\) ([0-9A-F]{40}) "Developer ID Application: (.+)"$/gm
+const DEVELOPER_ID = /^[ \t]*\d+\) ([0-9a-fA-F]{40}) "Developer ID Application: (.+)"[ \t]*\r?$/gm
+const APPLE_ID = {APPLE_ID: '--apple-id', APPLE_APP_SPECIFIC_PASSWORD: '--password', APPLE_TEAM_ID: '--team-id'}
+const API_KEY = {APPLE_API_KEY: '--key', APPLE_API_KEY_ID: '--key-id', APPLE_API_ISSUER: '--issuer'}
+const PROFILE = {APPLE_KEYCHAIN_PROFILE: '--keychain-profile', APPLE_KEYCHAIN: '--keychain'}
+const SIGN_HOOK = fileURLToPath(import.meta.url)
 
 export function developerIds(findIdentity) {
-  const byHash = new Map([...findIdentity.matchAll(DEVELOPER_ID)].map((m) => [m[1], {hash: m[1], name: m[2]}]))
+  const byHash = new Map()
+  for (const [, fingerprint, name] of findIdentity.matchAll(DEVELOPER_ID)) {
+    const hash = fingerprint.toUpperCase()
+    byHash.set(hash, {hash, name})
+  }
   return [...byHash.values()]
 }
 
 const listed = (ids) => ids.map((id) => `${id.name} ${id.hash}`).join(' | ') || 'none'
 
 function identityFrom(env, ids) {
-  if (env.CSC_LINK) throw new Error('CSC_LINK is not supported: put the Developer ID Application identity in the login keychain instead')
-  if (env.CSC_NAME) {
-    const wanted = env.CSC_NAME.replace(PREFIX, '')
-    const matches = ids.filter((id) => id.name === wanted || id.hash === wanted)
+  if (env.CSC_LINK !== undefined) throw new Error('CSC_LINK is not supported: put the Developer ID Application identity in the login keychain instead')
+  if (env.CSC_NAME !== undefined) {
+    const name = env.CSC_NAME.startsWith(PREFIX) ? env.CSC_NAME.slice(PREFIX.length) : env.CSC_NAME
+    const matches = ids.filter((id) => id.name === name || id.hash === env.CSC_NAME.toUpperCase())
     if (matches.length !== 1)
       throw new Error(`CSC_NAME="${env.CSC_NAME}" matches ${matches.length} Developer ID Application identities in the keychain; give one exact name or SHA-1: ${listed(ids)}`)
     return {...matches[0], from: 'CSC_NAME'}
@@ -25,25 +35,56 @@ function identityFrom(env, ids) {
 }
 
 function notaryFrom(env) {
-  if (APPLE_ID.some((name) => env[name])) return {env: {}, says: 'APPLE_ID and its app-specific password'}
-  if (API_KEY.some((name) => env[name])) return {env: {}, says: 'the APPLE_API_* key'}
-  return {env: {APPLE_KEYCHAIN_PROFILE: NOTARY_PROFILE}, says: `keychain profile ${NOTARY_PROFILE}`}
+  const modes = [APPLE_ID, API_KEY, PROFILE].filter((mode) => Object.keys(mode).some((name) => env[name] !== undefined))
+  if (modes.length > 1) throw new Error('Choose one notarization credential set: Apple ID, API key, or keychain profile')
+  const mode = modes[0] ?? PROFILE
+  const values = mode === PROFILE ? {APPLE_KEYCHAIN_PROFILE: env.APPLE_KEYCHAIN_PROFILE ?? NOTARY_PROFILE, APPLE_KEYCHAIN: env.APPLE_KEYCHAIN} : env
+  const entries = Object.entries(mode).filter(([name]) => name !== 'APPLE_KEYCHAIN' || values[name] !== undefined)
+  const missing = entries.filter(([name]) => !values[name]?.trim()).map(([name]) => name)
+  if (missing.length) throw new Error(`Missing notarization credentials: ${missing.join(', ')}`)
+  return entries.flatMap(([name, flag]) => [flag, values[name]])
 }
 
-export function signing(env, ids) {
+export function signing(env, ids, {release = false} = {}) {
   const identity = identityFrom(env, ids)
-  if (!identity)
+  if (!identity) {
+    if (release) throw new Error('Release signing requires a Developer ID Application identity in the keychain')
     return {
-      signer: null,
-      config: {mac: {identity: '-', hardenedRuntime: true, notarize: false}},
-      env: {CSC_IDENTITY_AUTO_DISCOVERY: 'false'},
+      config: {mac: {identity: '-', hardenedRuntime: true, notarize: false, sign: SIGN_HOOK}},
       says: 'Signing ad hoc: no Developer ID Application identity in the keychain and no CSC_NAME.',
     }
-  const notary = notaryFrom(env)
-  return {
-    signer: identity.name,
-    config: {forceCodeSigning: true, mac: {identity: identity.hash, hardenedRuntime: true, notarize: true}},
-    env: notary.env,
-    says: `Signing with Developer ID ${identity.name} (${identity.hash}) from ${identity.from}; notarizing with ${notary.says}.`,
   }
+  return {
+    config: {forceCodeSigning: true, mac: {identity: identity.hash, hardenedRuntime: true, notarize: false, sign: SIGN_HOOK}},
+    notaryArgs: notaryFrom(env),
+    says: `Signing with Developer ID ${identity.name} (${identity.hash}) from ${identity.from}; notarizing the DMG.`,
+  }
+}
+
+export function sign(options, {platformSpecificBuildOptions}, signApp = signWithElectronBuilder) {
+  const identity = platformSpecificBuildOptions.identity
+  if (identity !== '-' && (!/^[0-9A-F]{40}$/.test(identity) || options.identity !== identity)) {
+    throw new Error('Electron-builder did not resolve the selected Developer ID SHA-1')
+  }
+  return signApp({...options, identity, identityValidation: false})
+}
+
+function signWithElectronBuilder(options) {
+  const require = createRequire(import.meta.url)
+  const fromBuilder = createRequire(require.resolve('electron-builder/package.json'))
+  return fromBuilder('app-builder-lib/out/codeSign/macCodeSign.js').sign(options)
+}
+
+export function notarizeDmg(dmg, hash, notaryArgs, run = runApple) {
+  run('codesign', ['--sign', hash, '--timestamp', dmg])
+  const {stdout} = run('xcrun', ['notarytool', 'submit', dmg, '--wait', '--output-format', 'json', ...notaryArgs], {sensitive: true})
+  let status
+  try {
+    status = JSON.parse(stdout)?.status
+  } catch {
+    throw new Error('notarytool returned an invalid response')
+  }
+  if (status !== 'Accepted') throw new Error('notarytool did not accept the DMG')
+  run('xcrun', ['stapler', 'staple', dmg])
+  verifyDmg(dmg, hash, run)
 }

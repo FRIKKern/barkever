@@ -5,7 +5,11 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {failedRequests} from './failed-requests.mjs'
-import {signedBy} from './signature.mjs'
+import {assessApp, verifyApp, verifyDmg} from './signature.mjs'
+
+const args = process.argv.slice(2)
+if (args.length && (args.length !== 1 || args[0] !== '--ad-hoc')) throw new Error('Usage: node mac/scripts/rehearse.mjs [--ad-hoc]')
+const adHoc = args[0] === '--ad-hoc'
 
 const MAC = fileURLToPath(new URL('..', import.meta.url))
 const {version} = JSON.parse(readFileSync(join(MAC, 'package.json'), 'utf8'))
@@ -33,6 +37,7 @@ let barkever
 let child
 try {
   if (!existsSync(dmg)) throw new Error(`no DMG at ${dmg}; run node mac/scripts/build.mjs first`)
+  if (!adHoc) await step('DMG signature, stapler validate and spctl --assess', () => verifyDmg(dmg))
   await step('mount DMG', () => (sh('hdiutil', ['attach', dmg, '-nobrowse', '-readonly', '-mountpoint', mount]), dmg))
   await step('copy to Applications', () => {
     mkdirSync(join(home, 'Applications'))
@@ -40,20 +45,8 @@ try {
     sh('hdiutil', ['detach', mount])
     return app
   })
-  const signer = signedBy(sh('codesign', ['-dv', '--verbose=2', app]))
-  await step('codesign --verify --deep --strict', () => (sh('codesign', ['--verify', '--deep', '--strict', app]), signer.label))
-  await step('hardened runtime flag', () => {
-    if (!signer.runtime) throw new Error('the runtime flag is not set')
-    return 'flags include runtime'
-  })
-  if (signer.developerId) {
-    await step('spctl --assess --type execute', () => {
-      const said = sh('spctl', ['--assess', '--type', 'execute', '--verbose', app])
-      if (!said.includes('source=Notarized Developer ID')) throw new Error(`spctl did not see a notarized Developer ID: ${said.trim()}`)
-      return 'accepted, source=Notarized Developer ID'
-    })
-    await step('xcrun stapler validate', () => sh('xcrun', ['stapler', 'validate', app]).trim().split('\n').pop())
-  }
+  await step('app signature, codesign --verify --deep --strict and hardened runtime', () => verifyApp(app, adHoc ? '-' : undefined))
+  if (!adHoc) await step('spctl --assess --type execute', () => assessApp(app))
   await step('launch', async () => {
     barkever = await electron.launch({
       executablePath: join(app, 'Contents/MacOS/Barkever'),
