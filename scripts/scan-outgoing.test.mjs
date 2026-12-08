@@ -15,7 +15,7 @@ const long = "A1b2C3d4".repeat(5);
 const known = "known-value-".concat(long);
 const knownMail = "owner-".concat(long, "@example.test");
 
-function outgoing(commit, envLocal = `export X_TOKEN=${known}\nBARKEVER_E2E_EMAIL=${knownMail}\n`, config) {
+function outgoing(commit, envLocal = `export X_TOKEN=${known}\nBARKEVER_E2E_EMAIL=${knownMail}\n`, config, args = []) {
   const top = mkdtempSync(join(temp, "scan-"));
   const origin = join(top, "origin.git");
   const repo = join(top, "repo");
@@ -36,7 +36,7 @@ function outgoing(commit, envLocal = `export X_TOKEN=${known}\nBARKEVER_E2E_EMAI
     mkdirSync(join(top, ".config/barkpark"), { recursive: true });
     writeFileSync(join(top, ".config/barkpark/config.json"), JSON.stringify(config));
   }
-  return spawnSync("node", ["scripts/scan-outgoing.mjs"], { cwd: repo, env: { ...env, HOME: top }, encoding: "utf8" });
+  return spawnSync("node", ["scripts/scan-outgoing.mjs", ...args], { cwd: repo, env: { ...env, HOME: top }, encoding: "utf8" });
 }
 const file = (name, text, attrs) => (repo, git) => {
   if (attrs) writeFileSync(join(repo, ".gitattributes"), attrs);
@@ -92,4 +92,44 @@ test("no env and no config still scans for key patterns, and says it had no know
   assert.equal(clean.status, 0, clean.stdout + clean.stderr);
   assert.match(clean.stderr, /scan-outgoing: no known tokens .* key patterns only/);
   assert.equal(outgoing(file("a.txt", "gho_".concat(long)), "").status, 1);
+});
+
+test("catches a token introduced by a merge and keeps it out of output", () => {
+  const r = outgoing((repo, git) => {
+    git("switch", "-qc", "side");
+    file("b.txt", "side")(repo, git);
+    git("switch", "-q", "main");
+    file("a.txt", "main")(repo, git);
+    git("merge", "-q", "--no-commit", "side");
+    file("resolution.txt", known)(repo, git);
+  });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /1 commit\(s\) hold secrets/);
+  assert.ok(!(r.stdout + r.stderr).includes(known));
+});
+
+test("scans the commit Git will push even when a local replacement points to a clean tree", () => {
+  const r = outgoing((repo, git) => {
+    file("a.txt", known)(repo, git);
+    git("replace", "HEAD", "HEAD~1");
+  });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /1 commit\(s\) hold secrets/);
+  assert.ok(!(r.stdout + r.stderr).includes(known));
+});
+
+test("dotenv comments do not become part of the token", () => {
+  const r = outgoing(file("a.txt", known), `X_TOKEN="${known}" # synthetic token\n`);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /1 known token\(s\)/);
+  assert.ok(!(r.stdout + r.stderr).includes(known));
+});
+
+test("rejects option-like revisions and hides invalid revision text", () => {
+  const option = outgoing(() => {}, undefined, undefined, ["--all"]);
+  assert.equal(option.status, 2, option.stdout + option.stderr);
+  const invalid = outgoing(() => {}, undefined, undefined, [known]);
+  assert.equal(invalid.status, 1, invalid.stdout + invalid.stderr);
+  assert.match(invalid.stderr, /could not read outgoing commits/);
+  assert.ok(!(invalid.stdout + invalid.stderr).includes(known));
 });

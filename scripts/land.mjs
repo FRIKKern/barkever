@@ -4,10 +4,12 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { RISKY } from "./risky.mjs";
 
-const [branch, ...rest] = process.argv.slice(2);
-const flag = (name) => (rest.includes(name) ? rest[rest.indexOf(name) + 1] : null);
-const reviewed = flag("--reviewed");
-if (!branch || branch === "main" || branch === "staging") { console.error("usage: node scripts/land.mjs <branch> --reviewed <sha>"); process.exit(2); }
+const [branch, option, reviewed, ...extra] = process.argv.slice(2);
+if (!branch || branch.startsWith("-") || ["main", "staging"].includes(branch) ||
+    (option !== undefined && (option !== "--reviewed" || !reviewed || reviewed.startsWith("-"))) || extra.length) {
+  console.error("usage: node scripts/land.mjs <branch> --reviewed <sha>");
+  process.exit(2);
+}
 
 const git = (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 const step = (label, cmd, args, cwd, undo = () => "", state = "main is untouched") => {
@@ -17,8 +19,13 @@ const step = (label, cmd, args, cwd, undo = () => "", state = "main is untouched
 };
 
 const here = git(["rev-parse", "--show-toplevel"]);
-const dir = execFileSync("node", [`${here}/scripts/worktree.mjs`, branch, "--reuse"], { encoding: "utf8" }).trim().split("\n").at(-1);
-const main = git(["worktree", "list", "--porcelain"]).match(/^worktree (.+)$/m)[1];
+let dir;
+try {
+  dir = execFileSync(process.execPath, [`${here}/scripts/worktree.mjs`, branch, "--reuse"], { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] }).slice(0, -1);
+} catch (error) {
+  process.exit(error.status ?? 1);
+}
+const main = git(["worktree", "list", "--porcelain", "-z"]).split("\0")[0].slice("worktree ".length);
 for (const name of [branch, "main"]) {
   if (git(["tag", "--list", name], main)) { console.error(`land: a tag named ${name} would stand in for the branch, and the land could push the wrong commit; rename the tag; nothing changed`); process.exit(1); }
 }
@@ -68,7 +75,18 @@ if (holder && isAlive(holder)) { console.error(`land: another land is running (p
 writeFileSync(landMark, String(process.pid));
 process.on("exit", () => rmSync(landMark, { force: true }));
 
-step("bring main up to origin", "git", ["pull", "--rebase", "-q", "origin", "main"], main);
+const abortRebase = (cwd, name, original) => () => {
+  if (!["rebase-merge", "rebase-apply"].includes(unfinished(cwd))) return "";
+  const conflicts = git(["diff", "--name-only", "--diff-filter=U"], cwd).replaceAll("\n", ", ");
+  const files = conflicts ? ` on ${conflicts}` : "";
+  try {
+    git(["rebase", "--abort"], cwd);
+    return `${files}; rebase aborted, ${name} is back at ${original.slice(0, 10)}`;
+  } catch {
+    return `${files}; could not abort the rebase in ${cwd}`;
+  }
+};
+step("bring main up to origin", "git", ["pull", "--rebase", "-q", "origin", "main"], main, abortRebase(main, "main", git(["rev-parse", "HEAD"], main)));
 step("fetch staging", "git", ["fetch", "-q", "origin", "staging"], main);
 const within = (a, b) => { try { git(["merge-base", "--is-ancestor", a, b], main); return true; } catch { return false; } };
 const split = !within("origin/staging", "origin/main") && !within("origin/main", "origin/staging");
@@ -78,15 +96,9 @@ if (unreviewedRisky) {
   console.error(`land: ${unreviewedRisky} is on the risky list, and a commit marked Trial: unreviewed changes it. Get one fresh review, take the mark off the commit, and land with --reviewed <the sha the reviewer passed> (docs/decisions/0044); nothing landed; main is untouched`);
   process.exit(1);
 }
-const abortRebase = () => {
-  if (!existsSync(resolve(dir, git(["rev-parse", "--git-path", "rebase-merge"], dir)))) return "";
-  const conflicts = git(["diff", "--name-only", "--diff-filter=U"], dir).replaceAll("\n", ", ");
-  git(["rebase", "--abort"], dir);
-  return ` on ${conflicts}; rebase aborted, ${branch} is back at ${head.slice(0, 10)}`;
-};
 if (git(["rev-parse", branch], dir) !== head) { console.error(`land: ${branch} moved before the rebase; nothing landed; main is untouched`); process.exit(1); }
 stopIfUnfinished("branch", dir);
-step(`rebase onto ${base.slice(7)}`, "git", ["rebase", "-q", "--rebase-merges", base], dir, abortRebase);
+step(`rebase onto ${base.slice(7)}`, "git", ["rebase", "-q", "--rebase-merges", base], dir, abortRebase(dir, branch, head));
 if (!isText(changedSince(base)) && !reviewPassed) {
   git(["reset", "-q", "--keep", head], dir);
   console.error(`land: ${branch} would send more than docs: it carries commits local main holds and ${base} does not. Pass --reviewed <the sha the reviewer passed>; ${branch} is back at ${head.slice(0, 10)}; nothing landed; main is untouched`);
