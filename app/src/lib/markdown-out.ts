@@ -19,7 +19,7 @@ function wrap(inner: string, [open, close]: [string, string]) {
 function codeSpan(s: string) {
   const longest = Math.max(0, ...(s.match(/`+/g) ?? []).map((r) => r.length))
   const ticks = '`'.repeat(longest + 1)
-  const pad = s.startsWith('`') || s.endsWith('`') ? ' ' : ''
+  const pad = s.startsWith('`') || s.endsWith('`') || (s.startsWith(' ') && s.endsWith(' ') && s.trim()) ? ' ' : ''
   return `${ticks}${pad}${s}${pad}${ticks}`
 }
 
@@ -61,9 +61,12 @@ function list(b: Block, title: Title): string[] {
   return itemsOf(b).flatMap((it, i) => {
     const marker = b.ordered ? `${start + i}. ` : b.task ? `- [${checked(it) ? 'x' : ' '}] ` : '- '
     const pad = ' '.repeat(b.ordered ? marker.length : 2)
-    const [first, ...rest] = prose(itemContent(it), title).split('\n')
-    const kids = nestedOf(it).flatMap((c) => lines(c, title))
-    return [marker + first, ...[...rest, ...kids].map((l) => (l ? pad + l : l))]
+    const content = prose(itemContent(it), title)
+    const [first, ...rest] = content.split('\n')
+    const children = bodyMarkdown(nestedOf(it), title)
+    const separator = content.trim() || b.task ? [''] : []
+    const continuation = children ? [...rest, ...separator, ...children.split('\n')] : rest
+    return [marker + first, ...continuation.map((l) => (l ? pad + l : l))]
   })
 }
 
@@ -105,20 +108,29 @@ export function toMarkdown(n: Note, {title, notebook}: {title: Title; notebook?:
   return parts.length ? `${parts.join('\n\n')}\n` : ''
 }
 
-const safe = (t: string) =>
-  t
-    .replace(/\s*[/\\:*?"<>|\x00-\x1f]+\s*/g, ' - ')
+const utf8 = new TextEncoder()
+
+function safe(t: string, bytes: Uint8Array) {
+  const cleaned = t
+    .replace(/\s*[/\\:*?"<>|\x00-\x1f\x7f]+\s*/g, ' - ')
+    .replace(/[\uD800-\uDFFF]/gu, '\uFFFD')
     .replace(/^[\s.-]+|[\s-]+$/g, '')
-    .slice(0, 100)
-    .trim() || 'Untitled'
+  const stem = Array.from(cleaned).slice(0, 100).join('')
+  const {read} = utf8.encodeInto(stem, bytes)
+  return stem.slice(0, read).trim() || 'Untitled'
+}
+
+const nameKey = (name: string) => name.toLowerCase().normalize('NFC')
 
 export function fileNames(titles: string[]): string[] {
+  const extension = '.md'
+  const bytes = new Uint8Array(255 - extension.length - ` ${titles.length}`.length)
   const used = new Set<string>()
   return titles.map((t) => {
-    const stem = safe(t)
+    const stem = safe(t, bytes)
     let name = stem
-    for (let k = 2; used.has(name.toLowerCase()); k++) name = `${stem} ${k}`
-    used.add(name.toLowerCase())
-    return `${name}.md`
+    for (let k = 2; used.has(nameKey(name)); k++) name = `${stem} ${k}`
+    used.add(nameKey(name))
+    return name + extension
   })
 }

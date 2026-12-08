@@ -11,12 +11,19 @@ export function split(all: Note[]): Split {
 }
 
 export function withFresh(lib: Split, fresh: Note[], ids: string[]): Split {
-  const others = (xs: Note[]) => xs.filter((n) => !ids.includes(n.id))
-  const {notes, trash} = split(fresh)
+  const byId = new Map(fresh.map((n) => [n.id, n]))
+  const changed = new Set([...ids, ...byId.keys()])
+  const others = (xs: Note[]) => xs.filter((n) => !changed.has(n.id))
+  const {notes, trash} = split([...byId.values()])
   return {notes: [...notes, ...others(lib.notes)], trash: [...trash, ...others(lib.trash)]}
 }
 
-export const newestTrashed = (trash: Note[]) => [...trash].sort((a, b) => (b.trashed ?? '').localeCompare(a.trashed ?? '') || a.id.localeCompare(b.id))
+const when = (n: Note) => {
+  const at = Date.parse(n.trashed ?? '')
+  return Number.isNaN(at) ? -Infinity : at
+}
+
+export const newestTrashed = (trash: Note[]) => [...trash].sort((a, b) => when(b) - when(a) || a.id.localeCompare(b.id))
 
 export const linkedFrom = (notes: Note[], ids: string[]) => notes.filter((n) => !ids.includes(n.id) && [...n.links, ...wikilinks(n.blocks)].some((to) => ids.includes(to))).length
 

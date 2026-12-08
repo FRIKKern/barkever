@@ -12,12 +12,12 @@ const cost = (a: Asked) => (a.costUsd === null ? `${a.tokens.toLocaleString('en'
 
 function Answer({w, s, turn, a}: {w: World; s: Search; turn: Turn; a: Asked}) {
   const sent = new Map(turn.sent.map((n) => [n.id, n]))
-  const cite = (i: number) => (
-    <Link key={`c${i}`} to="/" search={{...s, n: a.citations[i - 1].id}} className="cite" data-testid="ask-cite">
+  const cite = (i: number, key: number) => (
+    <Link key={key} to="/" search={{...s, n: a.citations[i - 1].id}} className="cite" data-testid="ask-cite">
       {i}
     </Link>
   )
-  const text = parts(a.answer).map((p, i) => ('cite' in p ? cite(p.cite) : <span key={i}>{p.text}</span>))
+  const text = parts(a.answer).map((p, i) => ('cite' in p ? cite(p.cite, i) : <span key={i}>{p.text}</span>))
   return (
     <div className="a" data-testid="ask-answer">
       {a.found ? <p>{text}</p> : <div className="nf"><b>Not in your notes.</b>{text}</div>}

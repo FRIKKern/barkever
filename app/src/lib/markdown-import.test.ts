@@ -94,6 +94,15 @@ test('script and data link targets come in as plain words', () => {
   assert.deepEqual(img.content, [text('pic')])
 })
 
+test('parsing a link inside a label keeps the outer link cursor after its destination', () => {
+  const [p] = fromMarkdown('Read [the [guide](data:text/plain,guide)](https://example.com/guide) next.', read()).blocks
+  assert.deepEqual(p.content, [
+    text('Read '),
+    {type: 'link', href: 'https://example.com/guide', children: [text('the guide')]},
+    text(' next.'),
+  ])
+})
+
 test('round trips at the edges: tags with commas, image alt with a bracket, a heading ending in #, empty front matter, a bare # line', () => {
   const odd = note('o', 'Odd', [{id: 'h', type: 'heading', level: 2, content: [text('Notes #')]}, {id: 'i', type: 'image', src: 'https://example.com/a.png', alt: 'a]b'} as Block], ['a, b', 'c'])
   const back = fromMarkdown(toMarkdown(odd, {title: titleIn(new Map())}), read())

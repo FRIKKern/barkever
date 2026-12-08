@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname } from "node:path";
-import { buildModel, readHeading, readJourneys, readPlan } from "./roadmap/model.mjs";
+import { buildModel, readHeading, readJourneys, readP7Triage, readPlan } from "./roadmap/model.mjs";
 import { renderRoute } from "./roadmap/route.mjs";
 import { renderJourneys } from "./roadmap/journeys.mjs";
 import { planIssues, planLabels, planMilestones, refuseSecrets, wantedIssues, wantedMilestones } from "./roadmap/github.mjs";
@@ -53,6 +53,12 @@ test("the real ROADMAP table parses: P0 to P7 in order, and every After names a 
   assert.deepEqual(rows[7].after, ["P4", "P6"]);
   assert.ok(rows.every((r) => r.reward.length > 0));
   assert.match(readHeading(file("docs/ROADMAP.md")), /signed off/);
+});
+
+test("the roadmap accounts for all five P7 ideas and records why Entire was dropped", () => {
+  const triage = new Map(readP7Triage(file("docs/ROADMAP.md")));
+  assert.deepEqual([...triage.keys()], ["Semantic search", "Meeting notes", "MCP server", "Entire gates and CI", "Reminders"]);
+  assert.match(triage.get("Entire gates and CI"), /GitHub checks/);
 });
 
 test("the real JOURNEYS table parses to ten rows and keeps the first clause of each rule", () => {
@@ -105,6 +111,56 @@ test("a stamp alone moves a milestone, with no task closed", () => {
   const stampOnly = { ...details, P3: detail("task-a3", "open", [{ criterion: "Later", met: true, evidence: "ran" }]) };
   const row = buildModel({ plan, heading: "", journeys, goal, details: stampOnly, specs: new Set(), asOf: "x" });
   assert.equal(row.milestones[3].status, "moving");
+});
+
+const later = (title, doc_id, lifecycle_status = "open") => ({ title, doc_id, lifecycle_status });
+const filed = [later("Find related notes", "task-a2"), later("Meeting starter", "task-a3", "done")];
+const p7Model = ({ children = filed, p7Triage = [["Old review tool", "GitHub checks replaced it."]], title = "P7 Later: find related notes, meeting starter, old review tool", met = true } = {}) =>
+  buildModel({
+    plan: [...plan, { id: "P7", name: "Later", after: ["P3"], reward: "More ideas" }],
+    heading: "all signed off",
+    journeys,
+    goal: { children: [...goal.children, later(title, "task-a7", "done")] },
+    details: { ...details, P7: detail("task-a7", "done", [{ criterion: "Each idea has an outcome", met, evidence: "reviewed" }], children) },
+    p7Triage,
+    specs: new Set(),
+    asOf: "2026-01-02",
+  });
+
+test("P7 mirrors a stamp when each idea has its own task or a recorded reason", () => {
+  assert.equal(wantedIssues(p7Model()).at(-1).state, "closed");
+  assert.equal(wantedMilestones(p7Model()).at(-1).state, "closed");
+  const unstamped = p7Model({ met: false });
+  assert.equal(wantedIssues(unstamped).at(-1).state, "open");
+  assert.equal(wantedMilestones(unstamped).at(-1).state, "open");
+});
+
+test("P7 stays open when a listed idea has no task or a blank reason, even with a board stamp", () => {
+  for (const input of [{ children: filed.slice(0, 1) }, { p7Triage: [["Old review tool", " \t "]] }]) {
+    const p7 = p7Model(input);
+    assert.equal(wantedIssues(p7).at(-1).state, "open");
+    assert.equal(wantedMilestones(p7).at(-1).state, "open");
+    assert.equal(p7.milestones.at(-1).criteria[0].evidenced, false);
+  }
+});
+
+test("P7 needs a distinct real child task and exactly one outcome per idea", () => {
+  for (const input of [
+    { children: [filed[0], later("Meeting starter", "task-a3", "cancelled")] },
+    { children: [filed[0], later("Meeting starter", undefined)] },
+    { children: [filed[0], later("Meeting starter", filed[0].doc_id)] },
+    { children: [...filed, later("Meeting starter", "task-a4")] },
+    { children: [...filed, later("Old review tool", "task-a4")] },
+    { p7Triage: [["Old review tool", "GitHub checks replaced it."], ["Old review tool", "The contract ended."]] },
+  ]) assert.equal(wantedIssues(p7Model(input)).at(-1).state, "open");
+});
+
+test("P7 checks ideas from its Barkpark title and the roadmap table", () => {
+  for (const input of [
+    { title: "P7 Later: find related notes, meeting starter, old review tool, extra idea" },
+    { p7Triage: [["Old review tool", "GitHub checks replaced it."], ["Extra idea", ""]] },
+    { title: "P7 Later:" },
+  ]) assert.equal(wantedIssues(p7Model(input)).at(-1).state, "open");
 });
 
 test("a stamp with no evidence is not a sign-off", () => {
