@@ -55,3 +55,10 @@ test('an answer splits into text and numbered citations', () => {
   assert.deepEqual(parts('Dropped [1], logged [2].'), [{text: 'Dropped '}, {cite: 1}, {text: ', logged '}, {cite: 2}, {text: '.'}])
   assert.deepEqual(parts('No citation.'), [{text: 'No citation.'}])
 })
+
+test('the note character cap never cuts a surrogate pair in half', () => {
+  const body = 'x'.repeat(NOTE_CHARS - 1)
+  const note = {...fixtures[0], blocks: [{id: 'p', type: 'paragraph', text: `${body}🧭 more`}]}
+  assert.equal(asked(note).text, body)
+  assert.equal(asked({...note, blocks: [{id: 'p', type: 'paragraph', text: `${body.slice(1)}🧭 more`}]}).text, `${body.slice(1)}🧭`)
+})

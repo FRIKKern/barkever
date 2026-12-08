@@ -26,8 +26,10 @@ function backend(t: TestContext) {
   const prior = process.env
   process.env = {BARKPARK_URL: origin}
   t.after(() => { process.env = prior })
-  return t.mock.method(globalThis, 'fetch', async (_url: string, _init: RequestInit) =>
-    Response.json({results: [{document: note}], result: {documents: [note], hasMore: false, total: 1}})).mock
+  return t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const mutation = init.body && JSON.parse(String(init.body)).mutations[0]
+    return Response.json({results: [{id: note._id, operation: mutation && Object.keys(mutation)[0], document: note}], result: {documents: [note], hasMore: false, total: 1}})
+  }).mock
 }
 
 test('checklist writes and note sync use the same Barkever dataset', async (t) => {

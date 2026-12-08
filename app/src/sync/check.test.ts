@@ -1,0 +1,269 @@
+import '../chaos/hooks.ts'
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {newDevice, use} from '../chaos/fake-db.ts'
+import {answer} from '../chaos/fake-remote.ts'
+import {toNote} from '../lib/note-docs.ts'
+import {onChange, type Change} from '../replica/bus.ts'
+import type {Entry} from '../replica/db.ts'
+import type {DocType, NoteDoc} from '../replica/note.ts'
+import type {ServerDoc} from '../server/sync.ts'
+
+const {check, refetch} = await import('./check.ts')
+const row = (_type: DocType, _id: string, _rev = 'r2') => ({_type, _id, _rev})
+const idle = {mutate: async () => ({status: 200, docs: []}), manifest: async () => ({note: [], notebook: []})}
+
+test('applying notebooks still notifies listeners when the note read fails', async (t) => {
+  const d = newDevice('dev-me')
+  use(d)
+  const changes: Change[] = []
+  t.after(onChange((c) => { changes.push(c) }))
+  answer({...idle, docs: async (type) => {
+    if (type === 'note') throw new Error('read failed')
+    return [row('notebook', 'work')]
+  }})
+  await assert.rejects(refetch(new Map([['work', 'notebook'], ['n1', 'note']])), /read failed/)
+  assert.equal(d.stores.notebooks.size, 1)
+  assert.deepEqual(changes, [{kind: 'remote', ids: ['work']}])
+})
+
+test('a check visits both document types when their IDs match', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  const requests: string[] = []
+  answer({...idle, manifest: async () => ({note: [{id: 'shared', rev: 'r2'}], notebook: [{id: 'shared', rev: 'r2'}]}), docs: async (type, ids) => {
+    requests.push(type)
+    assert.deepEqual(ids, ['shared'])
+    return [row(type as DocType, 'shared')]
+  }})
+  await check()
+  assert.deepEqual(requests, ['notebook', 'note'])
+  assert.ok(d.stores.notes.has('shared'))
+  assert.ok(d.stores.notebooks.has('shared'))
+})
+
+test('a mismatched reply leaves a local note in place', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  const note = row('note', 'n1', 'r1')
+  d.stores.notes.set('n1', note)
+  d.stores.rows.set('n1', {id: 'n1', rev: 'r1'})
+  const replies: unknown[] = [
+    [row('notebook', 'n1')], [row('note', 'n2')], [row('note', 'n1', '')],
+    [{_id: 'n1', _type: 'note'}], [row('note', 'n1'), null],
+    [row('note', 'n1'), row('note', 'drafts.n1')],
+  ]
+  for (const reply of replies) {
+    answer({...idle, docs: async () => reply as ServerDoc[]})
+    await assert.rejects(refetch(new Map([['n1', 'note']])), /document/)
+    assert.equal(d.stores.notes.get('n1'), note)
+    assert.equal(d.stores.notes.size, 1)
+  }
+})
+
+test('an empty string refetch reply leaves the synced note and its revision in place', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  const note = row('note', 'n1', 'r1')
+  const revision = {id: 'n1', rev: 'r1'}
+  d.stores.notes.set('n1', note)
+  d.stores.rows.set('n1', revision)
+  answer({...idle, docs: async () => '' as unknown as ServerDoc[]})
+
+  await assert.rejects(check(), /document/)
+  assert.deepEqual(d.stores.notes.get('n1'), note)
+  assert.deepEqual(d.stores.rows.get('n1'), revision)
+})
+
+test('a malformed note rejects the entire refetch batch and keeps an uncertain delete queued', async (t) => {
+  const copy = {_key: 'copy1', at: '2026-12-08T00:00:00Z', clash: ['title']}
+  const malformed: Record<string, Partial<ServerDoc>> = {
+    title: {title: 42},
+    tags: {tags: ['harbor', 42]},
+    notebook: {notebook: {_ref: 42}},
+    links: {links: [null]},
+    body: {body: []},
+    blocks: {body: {blocks: 'harbor'}},
+    block: {body: {blocks: [null]}},
+    blockId: {body: {blocks: [{type: 'list', items: []}]}},
+    inlineNaNTextValue: {body: {blocks: [{id: 'p1', type: 'paragraph', content: [{type: 'text', value: NaN}]}]}},
+    inlineInfiniteTextValue: {body: {blocks: [{
+      id: 'list1', type: 'list', items: [[{type: 'strong', children: [{type: 'text', value: Infinity}]}]],
+    }]}},
+    inlineBooleanTextValue: {body: {blocks: [{id: 'p1', type: 'paragraph', content: [{type: 'text', value: true}]}]}},
+    inlineNumericWrapperValue: {body: {blocks: [{
+      id: 'list1', type: 'list', items: [[{type: 'strong', value: 42, children: [{type: 'text', value: 42}]}]],
+    }]}},
+    listItem: {body: {blocks: [{id: 'list1', type: 'bulletList', items: [{text: 42}]}]}},
+    listInlineChildren: {body: {blocks: [{
+      id: 'list1', type: 'list', task: true, items: [{content: [{type: 'strong', children: 'old'}]}],
+    }]}},
+    encodedListInlineChildren: {body: {blocks: [{
+      id: 'list1', type: 'list', task: true, items: ['[{"type":"strong","children":"old"}]'],
+    }]}},
+    encodedNonFiniteTextValue: {body: {blocks: [{
+      id: 'list1', type: 'list', items: ['[{"type":"strong","children":[{"type":"text","value":-1e309}]}]'],
+    }]}},
+    encodedBooleanTextValue: {body: {blocks: [{
+      id: 'list1', type: 'list', items: ['[{"type":"strong","children":[{"type":"text","value":true}]}]'],
+    }]}},
+    encodedNumericWrapperValue: {body: {blocks: [{
+      id: 'list1', type: 'list', items: ['[{"type":"strong","value":42,"children":[{"type":"text","value":42}]}]'],
+    }]}},
+    encodedNestedInlineChildren: {body: {blocks: [{
+      id: 'list1', type: 'list', items: ['[{"type":"strong","children":[{"type":"text","value":42},{"type":"em","children":"old"}]}]'],
+    }]}},
+    nestedInlineChildren: {body: {blocks: [{
+      id: 'list1', type: 'list', items: [[{type: 'strong', children: [{type: 'text', value: 42}, {type: 'link', children: {legacy: 'keep'}}]}]],
+    }]}},
+    nestedList: {body: {blocks: [{id: 'list1', type: 'list', items: [{children: [{type: 'list', items: [{text: 42}]}]}]}]}},
+    listTask: {body: {blocks: [{id: 'list1', type: 'list', task: 'true', items: []}]}},
+    updatedAt: {_updatedAt: 42},
+    trashed: {trashed: 42},
+    by: {by: 42},
+    conflicts: {conflicts: {}},
+    conflictKey: {conflicts: [{...copy, _key: 42}]},
+    conflictTime: {conflicts: [{...copy, at: 42}]},
+    conflictClash: {conflicts: [{...copy, clash: [42]}]},
+    conflictTitle: {conflicts: [{...copy, title: 42}]},
+    conflictBody: {conflicts: [{...copy, body: {blocks: [null]}}]},
+  }
+
+  for (const [field, bad] of Object.entries(malformed)) await t.test(field, async () => {
+    const d = newDevice('dev-me')
+    use(d)
+    const notes = ['omitted', 'good', 'bad'].map((id) => [id, {...row('note', id, 'r1'), title: id}] as const)
+    const revisions = notes.map(([id]) => [id, {id, rev: 'r1'}] as const)
+    const sent = {_id: 'deleted', _type: 'note' as const, title: 'Made offline'}
+    const deletion: Entry = {id: 'deleted', base: null, delete: true, v: 2, at: 0, sent: [sent]}
+    d.stores.notes = new Map(notes)
+    d.stores.rows = new Map(revisions)
+    d.stores.outbox.set(deletion.id, deletion)
+    answer({...idle, docs: async (_type, ids) => {
+      assert.deepEqual(ids, ['omitted', 'good', 'bad', 'deleted'])
+      return [{...row('note', 'good'), title: 'Updated'}, {...row('note', 'bad'), ...bad}]
+    }})
+
+    await assert.rejects(refetch([['omitted', 'note'], ['good', 'note'], ['bad', 'note'], ['deleted', 'note']]), /document/)
+    assert.deepEqual([...d.stores.notes], notes)
+    assert.deepEqual([...d.stores.rows], revisions)
+    assert.deepEqual([...d.stores.outbox], [[deletion.id, deletion]])
+  })
+})
+
+test('a malformed notebook keeps an omitted notebook in place', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  const notebooks = ['omitted', 'bad'].map((id) => [id, {...row('notebook', id, 'r1'), name: id}] as const)
+  d.stores.notebooks = new Map(notebooks)
+  const bad = row('notebook', 'bad')
+  const replies: ServerDoc[] = [{...bad, name: 42}, {...bad, parent: {_ref: 42}}, {...bad, _updatedAt: 42}]
+  for (const reply of replies) {
+    answer({...idle, docs: async () => [reply]})
+    await assert.rejects(refetch([['omitted', 'notebook'], ['bad', 'notebook']]), /document/)
+    assert.deepEqual([...d.stores.notebooks], notebooks)
+  }
+})
+
+test('refetch settles an omitted note and merges a queued edit with null remote links', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  const base = {
+    _id: 'queued', _type: 'note', _rev: 'r1', title: 'Before', tags: ['harbor'],
+    links: [{_ref: 'old'}],
+    body: {blocks: [{id: 'p1', type: 'paragraph', content: [{type: 'wikilink', docId: 'old'}]}]},
+  } satisfies NoteDoc
+  d.stores.notes.set('omitted', row('note', 'omitted', 'r1'))
+  d.stores.notes.set('queued', {...base, title: 'Local edit'})
+  d.stores.rows.set('omitted', {id: 'omitted', rev: 'r1'})
+  d.stores.rows.set('queued', {id: 'queued', rev: 'r1'})
+  d.stores.outbox.set('queued', {id: 'queued', base, v: 1, at: 0})
+  answer({...idle, docs: async () => [{
+    ...row('note', 'queued'), title: base.title, links: null, tags: null, conflicts: null,
+    body: {blocks: [{id: 'p1', type: 'paragraph', content: [{type: 'wikilink', docId: 'new'}]}]},
+  }]})
+
+  await refetch([['omitted', 'note'], ['queued', 'note']])
+
+  assert.equal(d.stores.notes.has('omitted'), false)
+  assert.deepEqual([...d.stores.rows], [['queued', {id: 'queued', rev: 'r2'}]])
+  const merged = toNote(d.stores.notes.get('queued') as NoteDoc)
+  assert.deepEqual([merged.title, merged.links, merged.tags, merged.conflicts], ['Local edit', ['new'], [], []])
+  assert.equal((d.stores.outbox.get('queued') as Entry).base?._rev, 'r2')
+})
+
+test('refetch applies a note with a blank title and a rich text body', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  const at = '2026-12-08T00:00:00Z'
+  const doc: ServerDoc = {
+    ...row('note', 'n1'), _updatedAt: at, title: null, trashed: null, tags: ['harbor'], notebook: {_ref: 'work'},
+    links: [{_ref: 'n2', _key: 'n2', _type: 'reference'}],
+    body: {blocks: [
+      {id: 'l1', type: 'list', task: true, items: [
+        {checked: false, text: 'Lookout', children: [{id: 'l2', type: 'bulletList', items: ['North']}]},
+      ]},
+      {id: 'p1', type: 'paragraph', content: [{type: 'strong', children: [{type: 'text', value: 'Harbor'}]}]},
+      {id: 'p2', type: 'paragraph', content: [{type: 'text', value: 42}]},
+    ]},
+    conflicts: [{_key: 'copy1', by: 'unsigned', at, notebook: null, clash: ['notebook']}],
+  }
+  answer({...idle, docs: async () => [doc]})
+
+  await refetch([['n1', 'note']])
+  assert.deepEqual(d.stores.notes.get('n1'), {...doc, _gen: 1})
+  assert.deepEqual(d.stores.rows.get('n1'), {id: 'n1', rev: 'r2'})
+})
+
+test('refetch preserves the legacy list shapes the editor reads or skips', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  const spellings = ['list', 'bulletList', 'bullet_list', 'bulleted-list', 'bulleted_list', 'ordered-list', 'numbered_list']
+  const children: ServerDoc[string] = [
+    null, 'old', [], 5,
+    ...spellings.map((type) => ({type, items: ['Nested']})),
+    {id: 'paragraph', type: 'paragraph', text: 'Fallback', content: 'old'},
+    {id: 'unknown', type: 5, items: ['Kept']},
+  ]
+  const checklist: ServerDoc[string] = {
+    id: 'checklist', type: 'list', task: true,
+    items: [
+      ...[null, {legacy: 'keep'}, 'old', 5].map((children) => ({text: 'Kept', children})),
+      {text: 'Fallback', content: 'old', checked: 'yes', children},
+      {content: [{type: 'strong', children: [{type: 'text', value: 'Bold'}]}, null, {type: 'text', value: 0}]},
+      [null, {type: 'text', value: 'Inline item'}, {type: 'strong', children: [{type: 'text', value: -2.5}]}],
+      'Plain item', null, 5, true,
+      '[{"type":"strong","children":[{"type":"text","value":"Bold"}]}]',
+      '[{"type":"strong","children":[{"type":"text","value":42}]}]',
+      '[]', '[["draft"],{"type":"strong","children":"old"}]', '{"line":"Harbor"}',
+      {text: '[{"type":"strong","children":"old"}]', checked: true},
+    ],
+  }
+  const lists = ['old', {legacy: 'keep'}, 5, true, null, undefined].map((items, i): ServerDoc[string] => ({
+    id: `list-${i}`, type: 'list', ordered: 'true', start: '5', ...(items === undefined ? {} : {items}),
+  }))
+  const doc: ServerDoc = {...row('note', 'n1'), _updatedAt: '2026-12-08T00:00:00Z', body: {blocks: [checklist, ...lists]}}
+  answer({...idle, docs: async () => [doc]})
+
+  await refetch([['n1', 'note']])
+  assert.deepEqual(d.stores.notes.get('n1'), {...doc, _gen: 1})
+})
+
+test('a check refetches a missing synced note and leaves a never-sent create queued', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  d.stores.notes.set('n1', row('note', 'n1', 'r1'))
+  d.stores.rows.set('n1', {id: 'n1', rev: 'r1'})
+  d.stores.notes.set('n2', {_id: 'n2', _type: 'note', title: 'Queued'})
+  d.stores.outbox.set('n2', {id: 'n2', base: null, v: 1, at: 0})
+  const requested: string[] = []
+  answer({...idle, docs: async (_type, ids) => {
+    requested.push(...ids)
+    return []
+  }})
+  await check()
+  assert.deepEqual(requested, ['n1'])
+  assert.equal(d.stores.notes.has('n1'), false)
+  assert.ok(d.stores.notes.has('n2'))
+  assert.ok(d.stores.outbox.has('n2'))
+})

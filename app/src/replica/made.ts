@@ -17,5 +17,3 @@ export const empty = (doc: NoteDoc) => {
   const n = toNote(doc)
   return !doc.conflicts?.length && (isBlank(n) || untouchedDay(n))
 }
-
-export const droppable = async (doc: NoteDoc) => empty(doc) && (!doc._rev || (await (await db()).get('meta', madeKey(doc._id))) === true)

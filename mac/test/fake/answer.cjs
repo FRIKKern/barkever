@@ -68,7 +68,9 @@ function refusal(cli, args, flags, own = []) {
   if (missing.length) return `fake ${cli}: refused, ${missing.map((f) => f.name).join(', ')}`
   const leaked = leaks(cli, args)
   if (leaked.length) return `fake ${cli}: refused, user config reached the model: ${leaked.join(', ')}`
-  if (cli === 'codex' && !existsSync(join(process.env.CODEX_HOME, 'auth.json'))) return `fake codex: not signed in`
+  const login = cli === 'codex' ? join(process.env.CODEX_HOME, 'auth.json') :
+    behavior(cli) === 'login' ? join(process.env.CLAUDE_CONFIG_DIR || join(process.env.HOME, '.claude'), '.credentials.json') : undefined
+  if (login && (!existsSync(login) || readFileSync(login, 'utf8') !== '{"auth_mode":"synthetic"}')) return `fake ${cli}: not signed in`
   if (behavior(cli) === 'fail') return `fake ${cli}: not signed in`
 }
 

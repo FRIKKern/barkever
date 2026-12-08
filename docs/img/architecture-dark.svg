@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="492" viewBox="0 0 760 492" role="img" aria-labelledby="title desc">
+  <title id="title">One app, two ways to run it</title>
+  <desc id="desc">A web browser or the Electron shell in mac/ runs the React app. On each device, IndexedDB stores notes and queued edits offline. Online, the sync engine pushes edits and streams changes through app/src/server/, the app’s only connection to Barkpark.</desc>
+  <style>
+    text { font-family: system-ui, sans-serif; fill: #f3eee4; }
+    .headline { font-size: 28px; font-weight: 650; }
+    .name { font-size: 20px; font-weight: 650; }
+    .detail { font-size: 17px; fill: #b9afa4; }
+    .path { font-family: ui-monospace, monospace; font-size: 17px; font-weight: 600; }
+    .panel { fill: #201c19; stroke: #51473f; }
+    .card { fill: #141210; stroke: #51473f; }
+    .flow { fill: none; stroke: #a69e94; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+  <rect x="0.5" y="0.5" width="759" height="491" rx="16" class="card"/>
+  <path d="M30 37h5v5h5v5h-5v-5h-5z" fill="#e5577a" shape-rendering="crispEdges"/>
+  <text x="51" y="51" class="headline">One app, two ways to run it</text>
+
+  <g class="panel">
+    <rect x="30" y="80" width="335" height="68" rx="9"/>
+    <rect x="395" y="80" width="335" height="68" rx="9"/>
+    <rect x="30" y="186" width="700" height="204" rx="9"/>
+  </g>
+  <text x="50" y="110" class="name">Web browser</text>
+  <text x="50" y="133" class="detail">Opens the hosted app</text>
+  <text x="415" y="110" class="name">Electron shell</text>
+  <text x="415" y="133" class="detail"><tspan class="path">mac/</tspan><tspan> · Runs its own app server</tspan></text>
+  <path d="M197 148v18h366v-18M380 166v19m-4-5 4 5 4-5" class="flow"/>
+
+  <text x="50" y="222" class="name">Shared React app</text>
+  <text x="50" y="246" class="detail"><tspan class="path">app/</tspan><tspan> · Notes, projects, and links</tspan></text>
+
+  <g class="card">
+    <rect x="50" y="279" width="200" height="92" rx="7"/>
+    <rect x="280" y="279" width="186" height="92" rx="7"/>
+    <rect x="496" y="279" width="214" height="92" rx="7"/>
+    <rect x="496" y="418" width="214" height="53" rx="7"/>
+  </g>
+  <g class="flow">
+    <path d="M150 257v21m-4-16 4-5 4 5m-8 11 4 5 4-5"/>
+    <path d="M251 325h28m-23-4-5 4 5 4m18-8 5 4-5 4"/>
+    <path d="M467 325h28m-23-4-5 4 5 4m18-8 5 4-5 4"/>
+    <path d="M603 372v45m-4-40 4-5 4 5m-8 35 4 5 4-5"/>
+  </g>
+  <text x="66" y="308" class="name">IndexedDB</text>
+  <text x="66" y="332" class="detail">Notes and edits<tspan x="66" dy="21">saved on this device</tspan></text>
+  <text x="296" y="308" class="name">Sync engine</text>
+  <text x="296" y="332" class="detail">Sends edits and<tspan x="296" dy="21">streams changes</tspan></text>
+  <text x="512" y="308" class="path">src/server/</text>
+  <text x="512" y="332" class="detail">Barkpark bridge</text>
+  <text x="512" y="451" class="name">Barkpark</text>
+</svg>

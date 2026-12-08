@@ -24,13 +24,9 @@ function pick<T>(base: T, mine: T, theirs: T, clash: () => void, picked = false)
   return mine
 }
 
-function order(base: Block[], mine: Block[], theirs: Block[]): string[] {
-  const ids = (xs: Block[]) => xs.map((x) => x.id)
-  const inBase = new Set(ids(base))
-  const kept = ids(mine).filter((id) => inBase.has(id))
-  const keptSet = new Set(kept)
-  const mineMoved = !same(kept, ids(base).filter((id) => keptSet.has(id)))
-  const [spine, other] = mineMoved ? [ids(mine), ids(theirs)] : [ids(theirs), ids(mine)]
+const idsOf = (blocks: Block[]) => blocks.map((block) => block.id)
+
+function withMissing(spine: string[], other: string[]): string[] {
   const out = [...spine]
   let prev: string | undefined
   for (const id of other) {
@@ -38,6 +34,15 @@ function order(base: Block[], mine: Block[], theirs: Block[]): string[] {
     prev = id
   }
   return out
+}
+
+function order(base: Block[], mine: Block[], theirs: Block[]): string[] {
+  const [before, local, remote] = [base, mine, theirs].map(idsOf)
+  const inBase = new Set(before)
+  const kept = local.filter((id) => inBase.has(id))
+  const keptSet = new Set(kept)
+  const mineMoved = !same(kept, before.filter((id) => keptSet.has(id)))
+  return mineMoved ? withMissing(local, remote) : withMissing(remote, local)
 }
 
 export function mergeBlocks(base: Block[], mine: Block[], theirs: Block[], picked: string[] = []): {blocks: Block[]; clash: string[]} {
@@ -64,8 +69,9 @@ function mergeConflicts(base: Conflict[], mine: Conflict[], theirs: Conflict[]):
   return [...mine.filter(keep), ...theirs.filter((c) => !M.has(c._key) && keep(c))]
 }
 
-function linksFor(blocks: Block[], had: Ref[] = []): Ref[] {
+function linksFor(blocks: Block[], previous?: Ref[] | null): Ref[] {
   const ids = wikilinks(blocks)
+  const had = previous ?? []
   const old = had.map((l) => l._ref)
   return ids.length === old.length && ids.every((id) => old.includes(id)) ? had : linkRefs(ids)
 }
@@ -153,16 +159,31 @@ const landed = <T>(base: T, sent: T[], theirs: T) => (sent.some((x) => same(x, t
 
 export function baseFor(base: NoteDoc | null, sent: NoteDoc[], theirs: NoteDoc | null): NoteDoc | null {
   if (!theirs || !sent.length) return base
-  if (sent.some((x) => sameContent(x, theirs))) return theirs
-  if (!base) return base
+  const echo = sent.some((x) => sameContent(x, theirs))
+  if (!base) return echo ? theirs : base
+  const signed = sent.filter((x) => x.by === theirs.by && x.by !== base.by)
   const [was, now] = [made(base), made(theirs)]
   const first = (p: string, i: number) => !was.has(p) && now.has(p) && !sent.slice(0, i).some((y) => made(y).has(p))
-  const proven = sent.filter((x, i) => (x.by === theirs.by && x.by !== base.by) || [...made(x)].some((p) => first(p, i)))
+  const proven = signed.length ? signed : sent.filter((x, i) => [...made(x)].some((p) => first(p, i)))
   const pushes = proven.length ? proven : sent
   const byId = (n: NoteDoc) => new Map((n.body?.blocks ?? []).map((x) => [x.id, x]))
   const [B, T, S, A] = [byId(base), byId(theirs), pushes.map(byId), sent.map(byId)]
+  const blockEchoes = proven.length ? [] : sent.filter((n) =>
+    n.body?.blocks.some((b) => !B.has(b.id) && same(b, T.get(b.id))),
+  )
+  const incoming = idsOf(theirs.body?.blocks ?? [])
+  const incomingIds = new Set(incoming)
+  const attempts = (blockEchoes.length ? blockEchoes : pushes).map((n) => idsOf(n.body?.blocks ?? []))
+  const exact = attempts.some((ids) => same(ids, incoming))
+  if (echo && exact) return theirs
+  const echoed = exact ? incoming : attempts.reverse().find((ids) => {
+    const attemptIds = new Set(ids)
+    const shared = ids.filter((id) => incomingIds.has(id))
+    return shared.length > 1 && same(shared, incoming.filter((id) => attemptIds.has(id)))
+  })
+  const ordered = echoed ?? idsOf((proven.at(-1) ?? blockEchoes.at(-1) ?? base).body?.blocks ?? [])
   const pick = <V>(b: V, s: V[], t: V, a: V[]) => (a.some((x) => same(x, t)) ? t : proven.length && s.every((x) => same(x, s[0])) ? s[0] : landed(b, s, t))
-  const ids = order(base.body?.blocks ?? [], pushes[pushes.length - 1].body?.blocks ?? [], theirs.body?.blocks ?? [])
+  const ids = withMissing(ordered, incoming)
   const blocks = ids.flatMap((id) => pick(B.get(id), S.map((m) => m.get(id)), T.get(id), A.map((m) => m.get(id))) ?? [])
   const out: NoteDoc = {...base, body: base.body || blocks.length ? {...base.body, blocks} : undefined}
   for (const f of FIELDS) (out as Record<string, unknown>)[f] = pick(base[f], pushes.map((x) => x[f]), theirs[f], sent.map((x) => x[f]))

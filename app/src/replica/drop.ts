@@ -1,14 +1,9 @@
-import {db, type LocalNote} from './db.ts'
-import {deleteNote, journalHoldsWords, owesWords} from './local.ts'
-import {droppable} from './made.ts'
+import {db} from './db.ts'
+import {deleteBlankDraft} from './local.ts'
+import {empty} from './made.ts'
 
-const blank = async (doc: LocalNote) => !doc.trashed && !owesWords(doc._id) && !journalHoldsWords(doc._id) && (await droppable(doc))
-
-export async function dropIfBlank(id: string) {
-  const doc = await (await db()).get('notes', id)
-  if (doc && (await blank(doc))) await deleteNote(id)
-}
+export const dropIfBlank = deleteBlankDraft
 
 export async function dropBlankDrafts(open?: string) {
-  for (const doc of await (await db()).getAll('notes')) if (doc._id !== open && (await blank(doc))) await deleteNote(doc._id)
+  for (const doc of await (await db()).getAll('notes')) if (doc._id !== open && !doc.trashed && empty(doc)) await dropIfBlank(doc._id)
 }

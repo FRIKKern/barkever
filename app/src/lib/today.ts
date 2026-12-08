@@ -7,6 +7,13 @@ type Where = {locale?: string; timeZone?: string}
 
 const DAY_ID = /^note-day-(\d{4}-\d{2}-\d{2})$/
 
+function dateIn(id: string): string | undefined {
+  const key = DAY_ID.exec(id)?.[1]
+  if (!key) return undefined
+  const at = new Date(`${key}T12:00:00Z`)
+  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) === key ? key : undefined
+}
+
 export function dayKey(at: Date, timeZone?: string): string {
   const parts = new Intl.DateTimeFormat('en-US', {timeZone, year: 'numeric', month: '2-digit', day: '2-digit'}).formatToParts(at)
   const part = (type: string) => parts.find((p) => p.type === type)!.value
@@ -29,11 +36,11 @@ export function today(at: Date, shelf: Shelf, {locale, timeZone}: Where = {}): D
 }
 
 export function untouchedDay(n: Note, locale?: string): boolean {
-  const key = DAY_ID.exec(n.id)?.[1]
-  return !!key && n.title === dayTitle(key, locale) && n.blocks.every(holdsNothing)
+  const key = dateIn(n.id)
+  return !!key && !n.tags.length && !n.links.length && n.title === dayTitle(key, locale) && n.blocks.every(holdsNothing)
 }
 
 export function dayStart(id: string): NoteDoc | null {
-  const key = DAY_ID.exec(id)?.[1]
+  const key = dateIn(id)
   return key ? {_id: id, _type: 'note', title: dayTitle(key), tags: [], links: [], body: {blocks: [emptyParagraph(`${id}-p0`)]}} : null
 }

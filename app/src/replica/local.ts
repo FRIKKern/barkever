@@ -5,7 +5,7 @@ import {notify} from './bus'
 import {failed, forgetJot, forgetJournal, forgetOldMarks, jotJoined, jotted, replayedHere, unjot, unjotReplayed, type Jot, type Jotted, type Step} from './journal'
 import {mergeLocal} from './merge'
 import {dismiss, keep} from './resolve'
-import {markMade, unmark} from './made'
+import {empty, madeKey, markMade, unmark} from './made'
 import {emptyParagraph, holdsNothing, type Block} from '../lib/model'
 import type {Day} from '../lib/today'
 
@@ -13,17 +13,26 @@ const now = () => new Date().toISOString()
 
 type Change = (note: NoteDoc | undefined, entry: Entry | undefined, notebooks: NotebookDoc[]) => {note: NoteDoc | null; entry: Entry | null} | null
 
-async function write(id: string, change: Change, adopt = false) {
-  const tx = (await db()).transaction([...NOTE_STORES, 'notebooks'] as const, 'readwrite')
+async function write(id: string, change: Change, mode?: 'adopt' | 'drop') {
+  const tx = (await db()).transaction([...NOTE_STORES, 'notebooks', ...(mode === 'drop' ? ['meta'] as const : [])] as const, 'readwrite')
   const [notes, rows, outbox] = [tx.objectStore('notes'), tx.objectStore('rows'), tx.objectStore('outbox')]
   const [local, entry] = await Promise.all([notes.get(id), outbox.get(id)])
+  const meta = mode === 'drop' ? tx.objectStore('meta') : undefined
+  let blankJot: Jotted | undefined
+  if (meta) {
+    if (!local || local.trashed || !empty(local) || (local._rev && (await meta.get(madeKey(id))) !== true)) return tx.done
+    blankJot = jottedOf(id)
+    if (owesWords(id) || (blankJot && holdsWords(blankJot))) return tx.done
+  }
   const next = change(local && stored(local), entry, local ? [] : await tx.objectStore('notebooks').getAll())
   if (!next) return tx.done
   await Promise.all([
-    ...(next.note ? [notes.put({...next.note, _gen: adopt ? (local?._gen ?? 0) + 1 : local?._gen}), rows.put(toRow(next.note))] : [notes.delete(id), rows.delete(id)]),
+    ...(next.note ? [notes.put({...next.note, _gen: mode === 'adopt' ? (local?._gen ?? 0) + 1 : local?._gen}), rows.put(toRow(next.note))] : [notes.delete(id), rows.delete(id)]),
     next.entry ? outbox.put(next.entry) : outbox.delete(id),
+    ...(meta ? [meta.delete(madeKey(id))] : []),
     tx.done,
   ])
+  if (blankJot) unjotReplayed(id, blankJot.seq, false)
   notify({kind: 'local', ids: [id]})
 }
 
@@ -34,10 +43,13 @@ type Edit = (note: NoteDoc, server: NoteDoc | null) => NoteDoc
 
 const edited =
   (id: string, change: Edit): Change =>
-  (note, entry) =>
-    note ? {note: {...change(note, entry ? entry.base : note._rev ? note : null), _updatedAt: now()}, entry: bump(id, note, entry)} : null
+  (note, entry) => {
+    if (!note) return null
+    const next = change(note, entry ? entry.base : note._rev ? note : null)
+    return next === note ? null : {note: {...next, _updatedAt: now()}, entry: bump(id, note, entry)}
+  }
 
-const edit = (id: string, change: Edit, adopt = false) => write(id, edited(id, change), adopt)
+const edit = (id: string, change: Edit, mode?: 'adopt') => write(id, edited(id, change), mode)
 
 const jottedOf = (id: string) => jotted().find(([each]) => each === id)?.[1]
 
@@ -81,11 +93,6 @@ const applied = (j: Jotted): Edit => (n, server) => {
 const addsWords = ({base, after}: Step) => after.some((b) => !holdsNothing(b) && !base.some((x) => JSON.stringify(x) === JSON.stringify(b)))
 
 const holdsWords = (j: Jotted) => (j.titles ?? []).some((t) => t.title.trim() && t.title !== t.shown) || (j.steps ?? []).some(addsWords)
-
-export const journalHoldsWords = (id: string) => {
-  const j = jottedOf(id)
-  return !!j && holdsWords(j)
-}
 
 const LATE_SAVE_MS = 5000
 const deletedAt = new Map<string, number>()
@@ -145,15 +152,19 @@ export const retag = (id: string, shown: string[], tags: string[]) => edit(id, (
 
 export const tick = (id: string, box: string) => edit(id, (n) => tickAt(n, box))
 
-const toTrash: Edit = (n) => ({...n, trashed: now()})
+const toTrash: Edit = (n) => n.trashed ? n : {...n, trashed: now()}
 
 export const trashNote = (id: string) => edit(id, toTrash)
 
-export const restoreNote = (id: string) => edit(id, ({trashed: _, ...n}) => n)
+export const restoreNote = (id: string) => edit(id, (note) => {
+  if (!note.trashed) return note
+  const {trashed: _, ...n} = note
+  return n
+})
 
 export const savedTitle = async (id: string) => (await (await db()).get('notes', id))?.title ?? ''
 
-export const keepVersion = (id: string, key: string, shown: Pick<NoteDoc, 'title' | 'body'>) => edit(id, (n, server) => keep(n, key, shown, now(), `local-${crypto.randomUUID()}`, deviceId(), server), true)
+export const keepVersion = (id: string, key: string, shown: Pick<NoteDoc, 'title' | 'body'>) => edit(id, (n, server) => keep(n, key, shown, now(), `local-${crypto.randomUUID()}`, deviceId(), server), 'adopt')
 
 export const dismissVersion = (id: string, key: string) => edit(id, (n) => dismiss(n, key))
 
@@ -181,7 +192,10 @@ export function replayJournal() {
       })
       if (seq) unjotReplayed(id, seq, wrote)
     }
-  })()
+  })().catch((error) => {
+    replaying = undefined
+    throw error
+  })
   return replaying
 }
 
@@ -221,6 +235,8 @@ export async function deleteNote(id: string) {
   await write(id, erased(id))
   await forget(id)
 }
+
+export const deleteBlankDraft = (id: string) => write(id, erased(id), 'drop')
 
 export async function deleteForever(id: string): Promise<boolean> {
   let gone = false
