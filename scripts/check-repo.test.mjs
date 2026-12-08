@@ -236,10 +236,10 @@ test("README matches the full backtick run in a multiline code span inside a lis
 for (const [name, separator] of Object.entries({ "a blank line": "", "an ATX heading": "# Heading" })) {
   test(`README ends the search for a matching backtick at ${name}`, () => {
     const readme = [
-      "An unmatched ` delimiter",
+      "An unmatched ` delimiter before ![Visible](missing-before-boundary.svg).",
       separator,
       '<a title="` in an attribute',
-      '<!-- still in the attribute">link</a>',
+      '    <!-- still in the attribute">link</a>',
       "",
       "~~~md",
       "![Example](missing-example.svg)",
@@ -247,6 +247,7 @@ for (const [name, separator] of Object.entries({ "a blank line": "", "an ATX hea
       "![Real](missing-after-fence.svg)",
     ].join("\n");
     assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+      'README.md: image target "missing-before-boundary.svg" is not a tracked file',
       'README.md: image target "missing-after-fence.svg" is not a tracked file',
     ]);
   });
@@ -347,8 +348,8 @@ test("README checks an img with a comment opener in a quoted attribute", () => {
 });
 
 for (const [name, tag] of Object.entries({
-  double: ['<a title="foo', '<!-- bar">link</a>'],
-  single: ["<a", " title='foo", "<!-- bar >", "baz'>link</a>"],
+  double: ['<a title="foo', '    <!-- bar">link</a>'],
+  single: ["<a", " title='foo", "    <!-- bar >", "baz'>link</a>"],
 })) {
   test(`README recognizes fences after multiline ${name}-quoted HTML attributes`, () => {
     const readme = [
@@ -451,11 +452,12 @@ for (const tag of ["pre", "script", "style", "textarea"]) {
   });
 }
 
-test("README treats quote, fence, and comment markers in a pre block as raw text", () => {
+test("README treats quote and fence markers and an HTML comment in a pre block as raw HTML", () => {
   const readme = [
     "> - <PRE>",
     ">   > ~~~md",
     ">   <!-- literal text",
+    ">   -->",
     ">   </PRE>",
     ">   ~~~md",
     ">   ![Example](missing-example.svg)",
@@ -484,14 +486,15 @@ test("README checks the image between a textarea placeholder and a real comment"
   ]);
 });
 
-test("README checks HTML images inside pre and stops a comment at the block boundary", () => {
+test("README checks images inside pre and after an HTML comment that outlasts the block", () => {
   const readme = [
     "<pre>",
     '<img src="missing-in-pre.svg">',
     "<!-- literal placeholder",
     "</pre>",
-    "![Real](missing-after-pre.svg)",
+    "![Hidden](missing-example.svg)",
     "Notes <!-- details -->",
+    "![Real](missing-after-pre.svg)",
   ].join("\n");
   assert.deepEqual(checked((d) => d.write("README.md", readme)), [
     'README.md: image target "missing-in-pre.svg" is not a tracked file',
@@ -596,6 +599,77 @@ test("README treats a terminated comment as a block even if it contains an attri
   ]);
 });
 
+test("README treats a line-leading unclosed comment as a block through EOF", () => {
+  const readme = [
+    'Example <span title="',
+    "<!-- Real comment",
+    '">',
+    '<img src="missing-example.svg">',
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), []);
+});
+
+test("README ignores HTML images inside a comment spanning raw blocks across a blank line", () => {
+  const readme = [
+    "<div>",
+    "<!-- Notes",
+    "",
+    '<img src="missing-example.svg">',
+    "-->",
+    '<img src="missing-real.svg">',
+    "</div>",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-real.svg" is not a tracked file',
+  ]);
+});
+
+test("README only scans inline HTML tags that match the opening and closing tag grammar", () => {
+  const readme = [
+    'Use <img / src="missing-example.svg"> as a counterexample.',
+    'Malformed <img src="missing-adjacent.svg"alt="Example"> is literal too.',
+    'Closing </img title="![Visible](missing-in-literal.svg)"> is literal.',
+    'Valid <img src="missing-real.svg" /> still renders.',
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-real.svg" is not a tracked file',
+    'README.md: image target "missing-in-literal.svg" is not a tracked file',
+  ]);
+});
+
+test("README respects inline comments, declarations, processing instructions, and CDATA", () => {
+  const readme = [
+    'Text <!-- Normal <img src="missing-comment.svg"> -->',
+    'Text <?note <img src="missing-instruction.svg"> ?>',
+    'Text <!DOCTYPE <img src="missing-declaration.svg"> trailing>',
+    'Text <![CDATA[ <img src="missing-cdata.svg"> ]]>',
+    "Text <!--> ![Real](missing-empty-comment.svg)",
+    "Text <!---> ![Real](missing-short-comment.svg)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-empty-comment.svg" is not a tracked file',
+    'README.md: image target "missing-short-comment.svg" is not a tracked file',
+  ]);
+});
+
+test("README ignores images in complete reference definition titles", () => {
+  const readme = [
+    '[guide]: https://example.test "![Example](missing-double.svg)"',
+    "[notes]:",
+    "    <docs/notes.md>",
+    "    '![Example](missing-single.svg)'",
+    String.raw`[handbook]: docs/handbook.md (title ![Example]\(missing-paren.svg\))`,
+    '[draft]: docs/draft.md',
+    '"![Visible](missing-invalid-title.svg)" trailing text',
+    "",
+    "![Real](missing-real.svg)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-invalid-title.svg" is not a tracked file',
+    'README.md: image target "missing-real.svg" is not a tracked file',
+  ]);
+});
+
 for (const [name, block] of Object.entries({
   "a standalone img tag": '<img src="docs/img/hero-light.webp">',
   "a picture": '<picture>\n<img src="docs/img/hero-light.webp">\n</picture>',
@@ -682,6 +756,23 @@ test("README distinguishes Setext underlines from one-column GFM table delimiter
     ":---",
     "| ` |",
     "| ![Real](missing-real.svg) ` |",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-real.svg" is not a tracked file',
+  ]);
+});
+
+test("README ends a GFM table at a pipe-only line", () => {
+  const readme = ["| Note |", "| --- |", "|", "left | ![Real](missing-real.svg)"].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-real.svg" is not a tracked file',
+  ]);
+});
+
+test("README ignores image-like syntax inside bare FTP autolinks", () => {
+  const readme = [
+    "URL ftp://example.test/![Example](missing-example.svg)",
+    "![Real](missing-real.svg)",
   ].join("\n");
   assert.deepEqual(checked((d) => d.write("README.md", readme)), [
     'README.md: image target "missing-real.svg" is not a tracked file',
