@@ -6,6 +6,7 @@ import {bare, content, fromServer, NOTE_FIELDS, type NoteDoc} from '../replica/n
 import {pushMutations} from './remote'
 import {refetch} from './check'
 import {withSyncDeadline} from './deadline'
+import {validDocumentFields} from './document-fields'
 
 const BATCH = 50
 const ROUNDS = 5
@@ -67,7 +68,7 @@ async function send(ids: string[], signal?: AbortSignal): Promise<boolean> {
       const doc = res.docs[j]
       if (e.delete && doc === null) return null
       if (e.delete || doc?._type !== 'note' || typeof doc._rev !== 'string' || !doc._rev
-        || typeof doc._id !== 'string' || bare(doc._id) !== e.id) throw invalid()
+        || typeof doc._id !== 'string' || bare(doc._id) !== e.id || !validDocumentFields(doc, 'note')) throw invalid()
       return fromServer(doc) as NoteDoc
     })
     for (const [j, {e}] of out.entries()) await ack(e, accepted[j])

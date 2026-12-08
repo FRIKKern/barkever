@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {newDevice, use} from '../chaos/fake-db.ts'
 import {answer} from '../chaos/fake-remote.ts'
+import {toNote} from '../lib/note-docs.ts'
 import {onChange, type Change} from '../replica/bus.ts'
 import type {Entry} from '../replica/db.ts'
-import type {DocType} from '../replica/note.ts'
+import type {DocType, NoteDoc} from '../replica/note.ts'
 import type {ServerDoc} from '../server/sync.ts'
 
 const {check, refetch} = await import('./check.ts')
@@ -132,6 +133,33 @@ test('a malformed notebook keeps an omitted notebook in place', async () => {
     await assert.rejects(refetch([['omitted', 'notebook'], ['bad', 'notebook']]), /document/)
     assert.deepEqual([...d.stores.notebooks], notebooks)
   }
+})
+
+test('refetch settles an omitted note and merges a queued edit with null remote links', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  const base = {
+    _id: 'queued', _type: 'note', _rev: 'r1', title: 'Before', tags: ['harbor'],
+    links: [{_ref: 'old'}],
+    body: {blocks: [{id: 'p1', type: 'paragraph', content: [{type: 'wikilink', docId: 'old'}]}]},
+  } satisfies NoteDoc
+  d.stores.notes.set('omitted', row('note', 'omitted', 'r1'))
+  d.stores.notes.set('queued', {...base, title: 'Local edit'})
+  d.stores.rows.set('omitted', {id: 'omitted', rev: 'r1'})
+  d.stores.rows.set('queued', {id: 'queued', rev: 'r1'})
+  d.stores.outbox.set('queued', {id: 'queued', base, v: 1, at: 0})
+  answer({...idle, docs: async () => [{
+    ...row('note', 'queued'), title: base.title, links: null, tags: null, conflicts: null,
+    body: {blocks: [{id: 'p1', type: 'paragraph', content: [{type: 'wikilink', docId: 'new'}]}]},
+  }]})
+
+  await refetch([['omitted', 'note'], ['queued', 'note']])
+
+  assert.equal(d.stores.notes.has('omitted'), false)
+  assert.deepEqual([...d.stores.rows], [['queued', {id: 'queued', rev: 'r2'}]])
+  const merged = toNote(d.stores.notes.get('queued') as NoteDoc)
+  assert.deepEqual([merged.title, merged.links, merged.tags, merged.conflicts], ['Local edit', ['new'], [], []])
+  assert.equal((d.stores.outbox.get('queued') as Entry).base?._rev, 'r2')
 })
 
 test('refetch applies a note with a blank title and a rich text body', async () => {

@@ -139,7 +139,7 @@ test('an empty string refetch reply keeps the delete queued after an uncertain c
   assert.equal(d.stores.notes.size, 0)
 })
 
-test('an incomplete or mismatched write reply acknowledges none of the batch', async (t) => {
+test('an invalid write reply acknowledges none of the batch', async (t) => {
   const replies: [string, unknown][] = [
     ['short', [written('n1')]],
     ['extra', [written('n1'), written('n2'), written('n3')]],
@@ -148,15 +148,23 @@ test('an incomplete or mismatched write reply acknowledges none of the batch', a
     ['null patch', [written('n1'), null]],
     ['missing revision', [written('n1'), written('n2', '')]],
     ['wrong type', [written('n1'), {...written('n2'), _type: 'notebook'}]],
+    ['numeric title', [written('n1'), {...written('n2'), title: 42}]],
+    ['invalid blocks', [written('n1'), {...written('n2'), body: {blocks: [null]}}]],
   ]
   for (const [name, docs] of replies) {
     await t.test(name, async () => {
-      const d = pending(['n1', 'n2'])
+      const ids = ['n1', 'n2']
+      const d = pending(ids)
+      for (const id of ids) d.stores.rows.set(id, {id, rev: 'r1'})
+      const notes = [...d.stores.notes]
+      const rows = [...d.stores.rows]
       answer({...quiet, mutate: async () => ({status: 200, docs: docs as Pushed['docs']})})
       await assert.rejects(push(), /mutation reply/)
-      for (const id of ['n1', 'n2']) {
+      assert.deepEqual([...d.stores.notes], notes)
+      assert.deepEqual([...d.stores.rows], rows)
+      for (const id of ids) {
         const entry = d.stores.outbox.get(id) as Entry
-        assert.deepEqual([entry.base?._rev, entry.sent?.[0].title, (d.stores.notes.get(id) as NoteDoc).title], ['r1', 'Queued', 'Queued'])
+        assert.deepEqual([entry.base?._rev, entry.sent?.[0].title], ['r1', 'Queued'])
       }
       answer({...quiet, mutate: async () => ({status: 200, docs: [written('drafts.n1'), written('n2')]})})
       await push()
