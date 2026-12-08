@@ -10,11 +10,13 @@ import { secretPatterns } from "./secrets.mjs";
 export const IMG = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif"]);
 const words = (s) => s.replace(/```[\s\S]*?```/g, "").split(/\s+/).filter(Boolean).length;
 const appRequire = createRequire(new URL("../app/package.json", import.meta.url));
-const { decodeHTMLAttribute } = createRequire(appRequire.resolve("happy-dom"))("entities");
+const { decodeHTMLAttribute, decodeHTMLStrict } = createRequire(appRequire.resolve("happy-dom"))("entities");
 
 const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/s;
-const standaloneBlock = /^ {0,3}#{1,6}(?:[ \t]|$)|^[ \t]*$|^ {0,3}(?:=+|-+|(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$/;
 const blankLine = /^ *$/;
+const atxHeading = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+const setextUnderline = /^ {0,3}(?:=+|-+)[ \t]*$/;
+const thematicBreak = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const commentBlock = { start: /^<!--/, end: /-->/ };
 const htmlMarkup = [
   commentBlock,
@@ -26,7 +28,6 @@ const htmlBlocks = [
   { start: /^<(?:pre|script|style|textarea)(?=[ \t>]|$)/i, end: /<\/(?:pre|script|style|textarea)>/i },
   ...htmlMarkup,
   { start: /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t>]|\/>|$)/i, endsAtBlank: true },
-  { start: /^<picture(?:[ \t]+[^<>]*)?>[ \t]*$/i, end: /^ {0,3}<\/picture>[ \t]*$/i, endsAtBlank: true, requiresBlockStart: true },
   { start: /^(?:<\/[a-z][a-z\d-]*[ \t]*>|<(?!(?:pre|script|style|textarea)(?![a-z\d-]))[a-z][a-z\d-]*(?:[ \t]+[a-z_:][a-z\d_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|"[^"]*"|'[^']*'))?)*[ \t]*\/?>)[ \t]*$/i, endsAtBlank: true, requiresBlockStart: true },
 ];
 const listItem = /^( {0,3})(?:([*+-])|([0-9]{1,9})([.)]))(?:([ \t]+)(\S.*)|[ \t]*$)/;
@@ -79,7 +80,7 @@ function openingFence(content) {
 
 function openingListItem(content, atBlockStart, previousKind) {
   const match = content.match(listItem);
-  if (!match || standaloneBlock.test(content)) return;
+  if (!match || thematicBreak.test(content) || (!atBlockStart && setextUnderline.test(content))) return;
   const [, , bullet, number, punctuation, , item] = match;
   if (atBlockStart || previousKind === (bullet ?? punctuation) || (item && (bullet || Number(number) === 1))) return match;
 }
@@ -101,7 +102,7 @@ function htmlTokenAt(text, start) {
     if (!opener) continue;
     const tail = rest.slice(opener[0].length);
     const close = rule.end.exec(tail);
-    if (!close) return { start, end: text.length, rule, incomplete: true };
+    if (!close) return { start, end: text.length, incomplete: true };
     return { start, end: start + opener[0].length + close.index + close[0].length };
   }
   htmlTag.lastIndex = start;
@@ -124,39 +125,172 @@ function* htmlTokens(text) {
   }
 }
 
+const markdownEscape = /[!-/:-@[-`{-~]/;
+
+function escapesMarkdown(text, index) {
+  return text[index] === "\\" && markdownEscape.test(text[index + 1] ?? "");
+}
+
+function afterAutolink(text, start) {
+  const autolink = /<(?:[a-z][a-z\d+.-]{1,31}:[^\x00-\x20<>]*|[a-z\d.!#$%&'*+/=?^_`{|}~-]+@[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?(?:\.[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?)*)>/iy;
+  autolink.lastIndex = start;
+  if (autolink.exec(text)) return autolink.lastIndex;
+}
+
+function afterGfmUrl(text, start, prefix) {
+  const www = prefix.toLowerCase() === "www.";
+  const before = text[start - 1] ?? "";
+  if (www ? (before && !/[\s*_~(]/.test(before)) : /[a-z\d]/i.test(before)) return;
+  const domain = /[a-z\d_-]+(?:\.[a-z\d_-]+)*/iy;
+  domain.lastIndex = start + prefix.length;
+  const labels = domain.exec(text)?.[0].split(".");
+  if (!labels || labels.slice(-2).some((label) => label.includes("_"))) return;
+  const path = /[^\s<]*/y;
+  path.lastIndex = domain.lastIndex;
+  path.exec(text);
+  return path.lastIndex;
+}
+
+function decodeMarkdownDestination(text) {
+  return text.replace(/&(?:#([0-9]{1,7}|x[0-9a-f]{1,6})|[a-z][a-z\d]*);/gi, (match, numeric) => {
+    if (!numeric) return decodeHTMLStrict(match);
+    const code = Number(numeric[0].toLowerCase() === "x" ? "0" + numeric : numeric);
+    if (!code || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return "\uFFFD";
+    return String.fromCodePoint(code);
+  }).replace(/\\([!-/:-@[-`{-~])/g, "$1");
+}
+
+function afterLinkSpace(text, start) {
+  const spacing = /[ \t]*(?:\n[ \t]*)?/y;
+  spacing.lastIndex = start;
+  spacing.exec(text);
+  return spacing.lastIndex;
+}
+
+function closingDelimiter(text, start, close, forbidden) {
+  for (let index = start + 1; index < text.length; index++) {
+    if (escapesMarkdown(text, index)) index++;
+    else if (text[index] === close) return index;
+    else if (forbidden.includes(text[index])) return;
+  }
+}
+
+function bareDestinationEnd(text, start) {
+  let depth = 0;
+  let index = start;
+  for (; index < text.length; index++) {
+    const char = text[index];
+    if (/[\x00-\x20\x7f]/.test(char)) break;
+    if (escapesMarkdown(text, index)) index++;
+    else if (char === "(") depth++;
+    else if (char === ")") {
+      if (!depth) break;
+      depth--;
+    }
+  }
+  if (!depth) return index;
+}
+
+function inlineLinkDestination(text, opening) {
+  if (text[opening] !== "(") return;
+  const start = afterLinkSpace(text, opening + 1);
+  const angle = text[start] === "<";
+  const last = angle ? closingDelimiter(text, start, ">", "<\n") : bareDestinationEnd(text, start);
+  if (last === undefined) return;
+  const afterDestination = last + Number(angle);
+  const next = afterLinkSpace(text, afterDestination);
+  const target = text.slice(start + Number(angle), last);
+  if (text[next] === ")") return { target, end: next + 1 };
+  if (next === afterDestination) return;
+
+  const delimiter = text[next];
+  if (delimiter !== '"' && delimiter !== "'" && delimiter !== "(") return;
+  const titleEnd = closingDelimiter(text, next, delimiter === "(" ? ")" : delimiter, delimiter === "(" ? "(" : "");
+  if (titleEnd === undefined) return;
+  const close = afterLinkSpace(text, titleEnd + 1);
+  if (text[close] === ")") return { target, end: close + 1 };
+}
+
+function imageLabelEnd(text, start) {
+  const markers = /\\[!-/:-@[-`{-~]|`+|[<[\]]/g;
+  markers.lastIndex = start + 1;
+  let depth = 1;
+  for (let marker; (marker = markers.exec(text));) {
+    if (marker[0] === "[") depth++;
+    else if (marker[0] === "]") {
+      if (!--depth) return marker.index;
+    }
+    else if (marker[0][0] === "`") {
+      const end = closingBackticks(text, marker[0], markers.lastIndex);
+      if (end !== undefined) markers.lastIndex = end;
+    } else if (marker[0] === "<") {
+      const autolinkEnd = afterAutolink(text, marker.index);
+      if (autolinkEnd !== undefined) {
+        markers.lastIndex = autolinkEnd;
+        continue;
+      }
+      const token = htmlTokenAt(text, marker.index);
+      if (token && !token.incomplete) markers.lastIndex = token.end;
+    }
+  }
+}
+
 function* markdownTokens(text) {
-  const markers = /\\[!-/:-@[-`{-~]|`+|[<!]/g;
-  const image = /!\[(?:\\.|[^[\]\\]|\[[^[\]]*\])*\]\(\s*(?:<([^<>\n]*)>|((?:\\.|[^\s()\\]|\([^()\s]*\))*))(?=\s|\))/y;
+  const markers = /\\[!-/:-@[-`{-~]|`+|https?:\/\/|www\.|[<![\]]/gi;
+  let openLinks = 0;
   for (let marker; (marker = markers.exec(text));) {
     if (marker[0][0] === "`") {
       const end = closingBackticks(text, marker[0], markers.lastIndex);
       if (end !== undefined) markers.lastIndex = end;
     } else if (marker[0] === "<") {
+      const autolinkEnd = afterAutolink(text, marker.index);
+      if (autolinkEnd !== undefined) {
+        markers.lastIndex = autolinkEnd;
+        continue;
+      }
       const token = htmlTokenAt(text, marker.index);
       if (!token || token.incomplete) continue;
       yield token;
       markers.lastIndex = afterHtmlToken(text, token);
-    } else if (marker[0] === "!") {
-      image.lastIndex = marker.index;
-      const target = image.exec(text);
-      if (!target) continue;
-      yield { target: (target[1] ?? target[2]).replace(/\\([!-/:-@[-`{-~])/g, "$1") };
-      markers.lastIndex = image.lastIndex;
+    } else if (marker[0] === "!" && text[markers.lastIndex] === "[") {
+      const labelEnd = imageLabelEnd(text, markers.lastIndex);
+      if (labelEnd === undefined) continue;
+      const link = inlineLinkDestination(text, labelEnd + 1);
+      if (!link) continue;
+      yield { target: decodeMarkdownDestination(link.target) };
+      markers.lastIndex = link.end;
+    } else if (marker[0] === "[") {
+      openLinks++;
+    } else if (marker[0] === "]" && openLinks) {
+      openLinks--;
+      const link = inlineLinkDestination(text, markers.lastIndex);
+      if (!link) continue;
+      openLinks = 0;
+      markers.lastIndex = link.end;
+    } else if (!openLinks && /^(?:https?:\/\/|www\.)$/i.test(marker[0])) {
+      const end = afterGfmUrl(text, marker.index, marker[0]);
+      if (end !== undefined) markers.lastIndex = end;
     }
   }
 }
 
 function commentInInlineTag(paragraph, content, lines, index, containers) {
-  if (!paragraph.some((line) => line.includes("<"))) return false;
+  if (commentBlock.end.test(content) || !paragraph.some((line) => line.includes("<"))) return false;
   const prefix = paragraph.join("\n") + "\n";
   const continuation = [content];
+  let canContinueTag = true;
+  let afterBlank = false;
   for (let next = index + 1; next < lines.length; next++) {
     const { content, column, continued } = continueContainers(lines[next], containers);
+    if (continued !== containers.length) break;
     const block = openingHtmlBlock(content);
-    if ((block && block !== commentBlock) || standaloneBlock.test(content) || openingFence(content)
-      || stripQuote(content, column) || openingListItem(content, false, containers[continued]?.kind)) break;
-    continuation.push(content);
-    containers = containers.slice(0, continued);
+    if (afterBlank && block === commentBlock) break;
+    if (commentBlock.end.test(content)) return false;
+    afterBlank ||= blankLine.test(content);
+    if ((block && block !== commentBlock) || blankLine.test(content) || atxHeading.test(content)
+      || setextUnderline.test(content) || thematicBreak.test(content) || openingFence(content)
+      || stripQuote(content, column) || openingListItem(content, false)) canContinueTag = false;
+    if (canContinueTag) continuation.push(content);
   }
   for (const token of markdownTokens(prefix + continuation.join("\n"))) {
     if (token.name && token.start < prefix.length && token.end > prefix.length + content.indexOf("<!--")) return true;
@@ -164,13 +298,24 @@ function commentInInlineTag(paragraph, content, lines, index, containers) {
   return false;
 }
 
-function continueHtmlBlock(block, content) {
-  const end = block.end?.exec(content);
-  if (!end) return block;
-  const suffix = content.slice(end.index + end[0].length);
-  for (const token of htmlTokens(suffix)) {
-    if (token.incomplete && token.rule === commentBlock) return commentBlock;
+function tableRow(line) {
+  const content = line.trim();
+  const cells = [];
+  let start = 0;
+  for (const marker of content.matchAll(/\\[\\|]|\|/g)) {
+    if (marker[0] !== "|") continue;
+    if (marker.index) cells.push(content.slice(start, marker.index));
+    start = marker.index + 1;
   }
+  if (start < content.length || !start) cells.push(content.slice(start));
+  return cells.map((cell) => cell.trim().replace(/\\\|/g, "|"));
+}
+
+function tableHeader(header, delimiter) {
+  if (!header || delimiter.startsWith("    ") || !/^[ \t|:-]+$/.test(delimiter)) return;
+  const row = tableRow(header);
+  const rules = tableRow(delimiter);
+  if (row.length && row.length === rules.length && rules.every((cell) => /^:?-+:?$/.test(cell))) return row;
 }
 
 function* readmeBlocks(readme) {
@@ -181,6 +326,7 @@ function* readmeBlocks(readme) {
   let htmlLines = [];
   let fence = "";
   let indentedCode = false;
+  let tableColumns = 0;
 
   for (const [index, line] of lines.entries()) {
     let { content, column, continued } = continueContainers(line, containers);
@@ -196,7 +342,7 @@ function* readmeBlocks(readme) {
     if (indentedCode && sameContainer && (blankLine.test(content) || content.startsWith("    "))) continue;
     indentedCode = false;
 
-    if (htmlBlock && (!sameContainer || (htmlBlock.endsAtBlank && blankLine.test(content)))) {
+    if (htmlLines.length && (!sameContainer || (htmlBlock?.endsAtBlank && blankLine.test(content)))) {
       yield { html: true, text: htmlLines.join("\n") };
       htmlBlock = undefined;
       htmlLines = [];
@@ -235,7 +381,28 @@ function* readmeBlocks(readme) {
       }
     }
 
-    const standalone = standaloneBlock.test(content);
+    const standalone = blankLine.test(content) || atxHeading.test(content) || thematicBreak.test(content)
+      || (paragraph.length && setextUnderline.test(content));
+    if (!htmlBlock && htmlLines.length) {
+      yield { html: true, text: htmlLines.join("\n") };
+      htmlLines = [];
+    }
+    if (tableColumns && sameContainer && !openedContainer && !htmlBlock && !fence
+      && !standalone && !content.startsWith("    ")) {
+      for (const text of tableRow(content).slice(0, tableColumns)) yield { text };
+      continue;
+    }
+    tableColumns = 0;
+    const header = sameContainer && !openedContainer && !htmlBlock && !fence && !standalone
+      && tableHeader(paragraph.at(-1), content);
+    if (header) {
+      paragraph.pop();
+      if (paragraph.length) yield { text: paragraph.join("\n") };
+      paragraph = [];
+      tableColumns = header.length;
+      for (const text of header) yield { text };
+      continue;
+    }
     if (paragraph.length && (openedContainer || htmlBlock || fence || standalone)) {
       yield { text: paragraph.join("\n") };
       paragraph = [];
@@ -243,11 +410,7 @@ function* readmeBlocks(readme) {
 
     if (htmlBlock) {
       htmlLines.push(content);
-      htmlBlock = continueHtmlBlock(htmlBlock, content);
-      if (!htmlBlock) {
-        yield { html: true, text: htmlLines.join("\n") };
-        htmlLines = [];
-      }
+      if (htmlBlock.end?.test(content)) htmlBlock = undefined;
       continue;
     }
     if (fence || blankLine.test(content)) continue;
