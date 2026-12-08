@@ -1,9 +1,9 @@
 import type {Manifest, Pushed, ServerDoc} from '../server/sync.ts'
 
 export type Remote = {
-  mutate: (mutations: unknown[]) => Promise<Pushed>
-  docs: (type: string, ids: string[]) => Promise<ServerDoc[]>
-  manifest: () => Promise<Manifest>
+  mutate: (mutations: unknown[], signal?: AbortSignal) => Promise<Pushed>
+  docs: (type: string, ids: string[], signal?: AbortSignal) => Promise<ServerDoc[]>
+  manifest: (signal?: AbortSignal) => Promise<Manifest>
 }
 
 let current: Remote | undefined
@@ -15,13 +15,13 @@ const remote = () => {
   return current
 }
 
-export const pushMutations = ({data}: {data: {mutations: unknown[]}}) => remote().mutate(data.mutations)
+export const pushMutations = ({data, signal}: {data: {mutations: unknown[]}; signal?: AbortSignal}) => remote().mutate(data.mutations, signal)
 
-export const pullDocs = ({data}: {data: {type: string; ids: string[]}}) => remote().docs(data.type, data.ids)
+export const pullDocs = ({data, signal}: {data: {type: string; ids: string[]}; signal?: AbortSignal}) => remote().docs(data.type, data.ids, signal)
 
-export const pullManifest = () => remote().manifest()
+export const pullManifest = ({signal}: {signal?: AbortSignal} = {}) => remote().manifest(signal)
 
-export const pullCounts = async () => {
-  const m = await remote().manifest()
+export const pullCounts = async ({signal}: {signal?: AbortSignal} = {}) => {
+  const m = await remote().manifest(signal)
   return {note: m.note.length, notebook: m.notebook.length}
 }

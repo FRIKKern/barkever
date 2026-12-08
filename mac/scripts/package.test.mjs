@@ -2,10 +2,12 @@ import {strict as assert} from 'node:assert'
 import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
+import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
 import {test} from 'node:test'
 import {fileURLToPath} from 'node:url'
+import {NONE} from '../src/ai/messages.mjs'
 import {bareImports, bundlePackages} from './bundle-imports.mjs'
 import {installedClosure} from './installed.mjs'
 import {assessApp, runApple, verifyApp, verifyDmg} from './signature.mjs'
@@ -17,6 +19,29 @@ const listing = (...rows) => `${rows.map(([hash, name], i) => `  ${i + 1}) ${has
 const pick = (env, ...rows) => signing(env, developerIds(listing(...rows)))
 const devId = (n, name = jane) => [h(n), `Developer ID Application: ${name}`]
 const signHook = fileURLToPath(new URL('./signing.mjs', import.meta.url))
+
+test('rehearsal starts without Node type stripping and reaches the missing DMG check', () => {
+  const flags = process.allowedNodeEnvironmentFlags.has('--no-experimental-strip-types') ? ['--no-experimental-strip-types'] : []
+  const run = spawnSync(process.execPath, [...flags, '--input-type=module', '-e', `
+    import assert from 'node:assert/strict'
+    import childProcess from 'node:child_process'
+    import fs from 'node:fs'
+    import {syncBuiltinESMExports} from 'node:module'
+
+    const {existsSync} = fs
+    fs.existsSync = (file) => typeof file === 'string' && file.endsWith('.dmg') ? false : existsSync(file)
+    childProcess.spawnSync = (cmd, args) => {
+       if (cmd === 'security') assert.deepEqual(args, ['find-identity', '-v', '-p', 'codesigning'])
+       else assert.deepEqual([cmd, args], ['hdiutil', ['info']])
+       return {status: 0, stdout: '', stderr: ''}
+    }
+    syncBuiltinESMExports()
+    await import(${JSON.stringify(new URL('./rehearse.mjs', import.meta.url).href)})
+  `], {env: {PATH: process.env.PATH}, encoding: 'utf8', timeout: 10_000})
+  assert.equal(run.status, 1, run.error ?? run.stderr)
+  assert.match(run.stdout, /\| failed \| FAIL \|  \| no DMG at /, run.stderr)
+  assert.match(run.stdout, /\| clean up \| pass \|/)
+})
 
 test('developer ids keep each Developer ID Application certificate once, by SHA-1, with its name', () => {
   const ids = developerIds(listing([h(1), 'Screenscribe Dev'], devId(10), [h(2), `Apple Development: ${jane}`], [h(10).toLowerCase(), devId(10)[1]]))
@@ -279,23 +304,52 @@ function packagingCli(t, identity = '-', buildArgs = [], buildEnv = {}) {
     writeFileSync(file, contents)
   }
   cpSync(fileURLToPath(new URL('.', import.meta.url)), join(mac, 'scripts'), {recursive: true})
-  put(join(mac, 'package.json'), JSON.stringify({version: '1.0.0', dependencies: {}}))
+  cpSync(fileURLToPath(new URL('../test', import.meta.url)), join(mac, 'test'), {recursive: true})
+  put(join(mac, 'package.json'), JSON.stringify({version: '1.0.0', dependencies: {fixture: '1.0.0'}}))
   put(join(mac, 'src/main.ts'), '')
+  put(join(mac, 'src/ai/messages.mjs'), `export const NONE = ${JSON.stringify(NONE)}`)
   put(join(root, 'app/dist/client/index.html'), '')
   put(join(root, 'app/dist/server/server.js'), '')
   put(join(mac, 'node_modules/electron/package.json'), '{"version":"1.0.0"}')
+  put(join(mac, 'node_modules/fixture/package.json'), '{"version":"1.0.0"}')
   put(join(mac, 'node_modules/@playwright/test/index.js'), `
-    exports._electron = {launch: async () => ({
-      process: () => ({pid: 1, exitCode: 0}),
-      firstWindow: async () => ({
+    const assert = require('node:assert/strict')
+    const {appendFileSync, existsSync, mkdirSync, readdirSync, writeFileSync} = require('node:fs')
+    const {join} = require('node:path')
+    exports._electron = {launch: async ({env}) => {
+      const {HOME: home, BARKEVER_USER_DATA: data, BARKEVER_TEST_AI_BIN: bin} = env
+      assert.equal(env.PATH, '/usr/bin:/bin:/usr/sbin:/sbin')
+      assert.deepEqual(readdirSync(home), [])
+      mkdirSync(data, {recursive: true})
+      writeFileSync(join(data, 'port'), '24100')
+      const record = (call) => appendFileSync(join(bin, 'calls.jsonl'), JSON.stringify(call) + '\\n')
+      const page = {
         getByRole: () => ({waitFor: async () => {}}),
-        evaluate: async (fn) => String(fn).includes('serviceWorker') ? 'http://localhost/sw.js' : [],
+        evaluate: async (fn, request) => {
+          if (!request) return String(fn).includes('serviceWorker') ? 'http://localhost/sw.js' : []
+          const codexLogin = '.codex/auth.json'
+          if (!existsSync(join(home, codexLogin))) return {error: ${JSON.stringify(NONE)}}
+          const claudeLogin = '.claude/.credentials.json'
+          let provider = 'claude'
+          record({cli: provider, home})
+          if (!existsSync(join(home, claudeLogin))) {
+            provider = 'codex'
+            record({cli: provider, home: join(env.TMPDIR, 'codex-home'), links: [codexLogin]})
+          }
+          const [note] = request.notes
+          return {provider, citations: [{id: note.id, quote: note.text}]}
+        },
         screenshot: async () => {},
         title: async () => 'Barkever',
         url: () => 'http://localhost/'
-      }),
-      close: async () => {}
-    })}
+      }
+      return {
+        process: () => ({pid: 1, exitCode: 0}),
+        firstWindow: async () => page,
+        evaluate: async () => true,
+        close: async () => {}
+      }
+    }}
   `)
   const preload = join(root, 'mock-apple.mjs')
   put(preload, `
@@ -310,7 +364,10 @@ function packagingCli(t, identity = '-', buildArgs = [], buildEnv = {}) {
     const result = (stdout = '', stderr = '', status = 0) => ({stdout, stderr, status})
     child.execFileSync = (cmd, args) => {
       if (cmd.endsWith('/electron-builder')) {
-        const {directories: {output}} = JSON.parse(readFileSync(args.at(-1), 'utf8'))
+        const {directories: {output}, extraResources} = JSON.parse(readFileSync(args.at(-1), 'utf8'))
+        assert.deepEqual(extraResources, [{from: 'runtime/node_modules', to: 'node_modules'}])
+        const stage = args[args.indexOf('--projectDir') + 1]
+        assert.equal(JSON.parse(readFileSync(join(stage, 'runtime/node_modules/fixture/package.json'), 'utf8')).version, '1.0.0')
         mkdirSync(join(output, process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'Barkever.app'), {recursive: true})
         writeFileSync(join(output, 'Barkever-1.0.0-' + process.arch + '.dmg'), 'unsigned DMG')
       } else if (cmd === '/usr/bin/ditto') writeFileSync(args.at(-1), 'updater ZIP')
@@ -342,6 +399,7 @@ function packagingCli(t, identity = '-', buildArgs = [], buildEnv = {}) {
           if (!isDmg && process.env.MOCK_APP_MISMATCH) return result('', 'app failed to satisfy code requirement', 1)
         }
       } else if (cmd === 'xcrun' && command === 'notarytool') return result('{"status":"Accepted"}')
+      else if (cmd === 'xcrun' && command === 'stapler') assert.ok(path.endsWith('.dmg'), 'the DMG carries the rehearsal ticket')
       else if (cmd === 'spctl') return result('', ${JSON.stringify(notarized)})
       else assert.ok(['xcrun', 'hdiutil', 'ditto'].includes(cmd), cmd)
       return result()
@@ -372,7 +430,7 @@ test('bare build and rehearsal use the only Developer ID in Keychain and ignore 
   const mismatch = rehearse([], {MOCK_APP_MISMATCH: '1'})
   assert.equal(mismatch.status, 1, mismatch.stdout + mismatch.stderr)
   assert.match(mismatch.stdout, /app failed to satisfy code requirement/)
-  assert.doesNotMatch(mismatch.stdout, /\| launch /)
+  assert.doesNotMatch(mismatch.stdout, /\| launch\b/)
 })
 
 test('bare owner rehearsal rejects a tampered or ad hoc DMG even with a forged sidecar', (t) => {
@@ -430,7 +488,7 @@ test('bare rehearsal rejects an unsigned app even when the local DMG checksum ma
   const {status, stdout, stderr} = rehearse([], {MOCK_UNSIGNED_APP: '1'})
   assert.equal(status, 1, stdout + stderr)
   assert.match(stdout, /app is not signed at all/)
-  assert.doesNotMatch(stdout, /\| launch /)
+  assert.doesNotMatch(stdout, /\| launch\b/)
 })
 
 test('a forged ad hoc sidecar cannot downgrade explicit release rehearsal', (t) => {
@@ -457,6 +515,7 @@ test('release build and rehearsal use CSC_NAME and verify notarization', (t) => 
     assert.equal(valid.status, 0, valid.stdout + valid.stderr)
     assert.match(valid.stdout, /stapler validate and spctl --assess \| pass /)
     assert.match(valid.stdout, /spctl --assess --type execute \| pass /)
+    assert.match(valid.stdout, /\| Ask with each synthetic CLI login \| pass /)
   }
   const conflict = rehearse(['--ad-hoc'], {CSC_NAME: h(3)})
   assert.equal(conflict.status, 1, conflict.stdout + conflict.stderr)
@@ -464,7 +523,7 @@ test('release build and rehearsal use CSC_NAME and verify notarization', (t) => 
   const mismatch = rehearse(['--release'], {CSC_NAME: h(3), MOCK_APP_MISMATCH: '1'})
   assert.equal(mismatch.status, 1, mismatch.stdout + mismatch.stderr)
   assert.match(mismatch.stdout, /app failed to satisfy code requirement/)
-  assert.doesNotMatch(mismatch.stdout, /\| launch /)
+  assert.doesNotMatch(mismatch.stdout, /\| launch\b/)
 })
 
 test('bare owner and release rehearsal reject a notarized DMG from a different Developer ID with a matching sidecar', (t) => {
@@ -526,19 +585,36 @@ function tree(t) {
 }
 
 test('the installed closure follows symlinks to each dependency and peer as installed', (t) => {
-  const {app} = tree(t)
+  const {root, app} = tree(t)
   const picked = installedClosure([['a', app]])
-  assert.deepEqual([...picked].map(([n, {version}]) => [n, version]), [['a', '1.0.0'], ['b', '2.0.0'], ['c', '3.0.0']])
-  assert.match(picked.get('b').dir, /store\/a@1\/node_modules\/b$/)
-  assert.match(picked.get('c').dir, /store\/c@3\/node_modules\/c$/)
+  assert.deepEqual([...picked.keys()], ['node_modules/a', 'node_modules/a/node_modules/b', 'node_modules/a/node_modules/c'])
+  assert.match(picked.get('node_modules/a/node_modules/b'), /store\/a@1\/node_modules\/b$/)
+  assert.match(picked.get('node_modules/a/node_modules/c'), /store\/c@3\/node_modules\/c$/)
+  const shared = installedClosure([['a', app], ['c', join(root, 'store/c@3')]])
+  assert.equal(shared.get('node_modules/c'), picked.get('node_modules/a/node_modules/c'))
+  assert.equal(shared.has('node_modules/a/node_modules/c'), false)
 })
 
-test('the installed closure refuses a missing dependency and two versions of one package', (t) => {
+test('the packaged dependency tree retains both installed versions when callers need different versions', (t) => {
+  const {root, app, pkg} = tree(t)
+  const other = join(root, 'other')
+  pkg(join(other, 'node_modules/b'), {version: '9.0.0'})
+  const staged = join(root, 'staged')
+  for (const [path, dir] of installedClosure([['a', app], ['b', other]])) cpSync(dir, join(staged, path), {recursive: true})
+  assert.equal(createRequire(join(staged, 'index.js'))('b/package.json').version, '9.0.0')
+  assert.equal(createRequire(join(staged, 'node_modules/a/index.js'))('b/package.json').version, '2.0.0')
+  assert.throws(() => installedClosure([['b', join(root, 'store/a@1')], ['b', other]]), /conflicting installs for b/)
+})
+
+test('the installed closure skips an absent optional peer and refuses an absent required dependency', (t) => {
   const {root, app, pkg} = tree(t)
   assert.throws(() => installedClosure([['nope', app]]), /nope is not installed/)
-  pkg(join(root, 'store/a@1/node_modules/b'), {version: '2.0.0', peerDependencies: {gone: '1'}})
-  assert.throws(() => installedClosure([['a', app]]), /gone is not installed/)
-  pkg(join(root, 'store/a@1/node_modules/b'), {version: '2.0.0'})
-  pkg(join(root, 'other/node_modules/b'), {version: '9.0.0'})
-  assert.throws(() => installedClosure([['a', app], ['b', join(root, 'other')]]), /two versions of b: 2.0.0 and 9.0.0/)
+  const b = join(root, 'store/a@1/node_modules/b')
+  const optional = {version: '2.0.0', peerDependencies: {gone: '1'}, peerDependenciesMeta: {gone: {optional: true}}}
+  pkg(b, optional)
+  assert.equal(installedClosure([['a', app]]).size, 3)
+  pkg(join(root, 'store/a@1/node_modules/gone'), {version: '1.0.0'})
+  assert.equal(installedClosure([['a', app]]).size, 4)
+  pkg(b, {...optional, peerDependencies: {missing: '1'}})
+  assert.throws(() => installedClosure([['a', app]]), /missing is not installed/)
 })

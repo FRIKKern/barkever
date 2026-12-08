@@ -38,10 +38,8 @@ try {
   cpSync(join(MAC, 'src'), join(stage, 'mac/src'), {recursive: true, filter: (f) => !f.endsWith('.test.ts')})
 
   const roots = [...bundlePackages(join(APP, 'dist/server')).map((name) => [name, APP]), ...Object.keys(mac.dependencies).map((name) => [name, MAC])]
-  const modules = installedClosure(roots)
-  for (const [name, {dir}] of modules) cpSync(dir, join(stage, 'node_modules', name), {recursive: true, dereference: true})
-  const dependencies = Object.fromEntries(roots.map(([name]) => [name, modules.get(name).version]))
-  writeFileSync(join(stage, 'package.json'), JSON.stringify({name: 'barkever', productName: 'Barkever', version: mac.version, type: 'module', main: 'mac/src/main.ts', dependencies}, null, 2))
+  for (const [path, dir] of installedClosure(roots)) cpSync(dir, join(stage, 'runtime', path), {recursive: true, dereference: true})
+  writeFileSync(join(stage, 'package.json'), JSON.stringify({name: 'barkever', productName: 'Barkever', version: mac.version, type: 'module', main: 'mac/src/main.ts'}, null, 2))
 
   const config = {
     appId: 'no.guerrilla.barkever',
@@ -50,6 +48,7 @@ try {
     npmRebuild: false,
     directories: {output},
     files: ['package.json', 'mac/src/**', 'app/dist/**'],
+    extraResources: [{from: 'runtime/node_modules', to: 'node_modules'}],
     artifactName: 'Barkever-${version}-${arch}.${ext}',
     ...sign.config,
     mac: {target: ['dmg'], category: 'public.app-category.productivity', ...sign.config.mac},

@@ -10,8 +10,9 @@ const MAKERS = {claude, codex}
 export function installed(path: string, env: NodeJS.ProcessEnv = {}): Provider[] {
   const testBin = env.BARKEVER_TEST_AI_BIN ?? (env.BARKEVER_E2E === '1' ? '' : undefined)
   if (testBin === '') return []
+  const dirs = path.split(':').filter((dir) => testBin === undefined || dir === testBin)
   return Object.entries(MAKERS).flatMap(([name, make]) => {
-    const bin = findTool(name, testBin === undefined ? path : [testBin])
+    const bin = findTool(name, dirs)
     return bin ? [make(bin)] : []
   })
 }
