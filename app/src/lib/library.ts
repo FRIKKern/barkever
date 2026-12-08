@@ -136,11 +136,16 @@ export const followReplica = (qc: QueryClient) =>
 
 const setPrefs = (qc: QueryClient, patch: Partial<Prefs>) => qc.setQueryData<Prefs>(prefsQuery.queryKey, (p) => p && {...p, ...patch})
 
+let recentWrites = Promise.resolve()
+
 export function rememberRecent(qc: QueryClient, id: string) {
   const p = qc.getQueryData<Prefs>(prefsQuery.queryKey)
   if (p?.recents[0] === id) return
   if (p) setPrefs(qc, {recents: [id, ...p.recents.filter((x) => x !== id)]})
-  pushRecentFn({data: id}).then((recents) => setPrefs(qc, {recents}), keepLocal)
+  const queued = recentWrites.then(() => pushRecentFn({data: id})).then((recents) => {
+    if (recentWrites === queued) setPrefs(qc, {recents})
+  }, keepLocal)
+  recentWrites = queued
 }
 
 export function star(qc: QueryClient, id: string, on: boolean) {
