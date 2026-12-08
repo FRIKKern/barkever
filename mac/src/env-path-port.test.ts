@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import {writeFileSync} from 'node:fs'
-import {join} from 'node:path'
+import fs, {linkSync, readFileSync, readdirSync, writeFileSync} from 'node:fs'
+import {syncBuiltinESMExports} from 'node:module'
+import {dirname, join} from 'node:path'
 import {test} from 'node:test'
 import {testDir} from './ai/fakes.ts'
 import {installPort, savedPort} from './port.ts'
@@ -13,6 +14,61 @@ test('two first calls agree on one port and later calls reuse it', async () => {
   assert.deepEqual(ports, [41001, 41001])
   assert.equal(savedPort(file), 41001)
   assert.equal(await installPort(file, async () => assert.fail('The port is already set')), 41001)
+})
+
+test('a competing port published before the link wins', async (t) => {
+  const dir = testDir('barkever-port-')
+  const file = join(dir, 'port')
+  const link = fs.linkSync
+  t.mock.method(fs, 'linkSync', (tmp: string, target: string) => {
+    assert.equal(dirname(tmp), dir)
+    assert.equal(readFileSync(tmp, 'utf8'), '41001\n')
+    writeFileSync(file, '41002\n', {flag: 'wx'})
+    link(tmp, target)
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
+
+  assert.equal(await installPort(file, async () => 41001), 41002)
+  assert.equal(savedPort(file), 41002)
+  assert.deepEqual(readdirSync(dir), ['port'])
+})
+
+test('installing over a corrupt port replaces the file atomically', async () => {
+  const dir = testDir('barkever-port-')
+  const file = join(dir, 'port')
+  const original = join(dir, 'original')
+  writeFileSync(file, 'corrupt\n')
+  linkSync(file, original)
+
+  assert.equal(await installPort(file, async () => 41001), 41001)
+  assert.equal(readFileSync(file, 'utf8'), '41001\n')
+  assert.equal(readFileSync(original, 'utf8'), 'corrupt\n')
+  assert.deepEqual(readdirSync(dir).sort(), ['original', 'port'])
+})
+
+test('temporary file cleanup preserves the publication error', async (t) => {
+  const dir = testDir('barkever-port-')
+  const file = join(dir, 'port')
+  const publishError = Object.assign(new Error('link failed'), {code: 'EACCES'})
+  const unlink = fs.unlinkSync
+  t.mock.method(fs, 'linkSync', () => { throw publishError })
+  const cleanup = t.mock.method(fs, 'unlinkSync', (tmp: string) => {
+    unlink(tmp)
+    throw new Error('cleanup failed')
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
+
+  await assert.rejects(installPort(file, async () => 41001), (error) => error === publishError)
+  assert.equal(cleanup.mock.callCount(), 1)
+  assert.deepEqual(readdirSync(dir), [])
 })
 
 test('a port file holds a decimal port above 1024', () => {

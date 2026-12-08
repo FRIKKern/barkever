@@ -1,4 +1,5 @@
-import {readFileSync, writeFileSync} from 'node:fs'
+import {randomUUID} from 'node:crypto'
+import {linkSync, readFileSync, renameSync, unlinkSync, writeFileSync} from 'node:fs'
 import {createServer} from 'node:net'
 
 export const HOST = '127.0.0.1'
@@ -30,8 +31,21 @@ export async function installPort(file: string, choosePort = freePort): Promise<
   const kept = savedPort(file)
   if (kept !== undefined) return kept
   const port = await choosePort()
-  const installed = savedPort(file)
-  if (installed !== undefined) return installed
-  writeFileSync(file, `${port}\n`)
-  return port
+  const tmp = `${file}.${randomUUID()}.tmp`
+  try {
+    writeFileSync(tmp, `${port}\n`)
+    try {
+      linkSync(tmp, file)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      const installed = savedPort(file)
+      if (installed !== undefined) return installed
+      renameSync(tmp, file)
+    }
+    return port
+  } finally {
+    try {
+      unlinkSync(tmp)
+    } catch {}
+  }
 }
