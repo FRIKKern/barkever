@@ -160,9 +160,10 @@ export function baseFor(base: NoteDoc | null, sent: NoteDoc[], theirs: NoteDoc |
   if (!theirs || !sent.length) return base
   const echo = sent.some((x) => sameContent(x, theirs))
   if (!base) return echo ? theirs : base
+  const signed = sent.filter((x) => x.by === theirs.by && x.by !== base.by)
   const [was, now] = [made(base), made(theirs)]
   const first = (p: string, i: number) => !was.has(p) && now.has(p) && !sent.slice(0, i).some((y) => made(y).has(p))
-  const proven = sent.filter((x, i) => (x.by === theirs.by && x.by !== base.by) || [...made(x)].some((p) => first(p, i)))
+  const proven = signed.length ? signed : sent.filter((x, i) => [...made(x)].some((p) => first(p, i)))
   const pushes = proven.length ? proven : sent
   const incoming = idsOf(theirs.body?.blocks ?? [])
   const ordered = pushes.some((n) => same(idsOf(n.body?.blocks ?? []), incoming)) ? theirs : proven.at(-1) ?? base
