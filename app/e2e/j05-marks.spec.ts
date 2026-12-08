@@ -131,6 +131,9 @@ test('J05 marks: a kept version shows its bold words in the versions view', asyn
   await page.goto(`/?n=${id}`)
   const view = page.getByTestId('conflict')
   await view.locator('summary').first().click({timeout: 30_000})
-  await expect(view.getByTestId('conflict-mine').locator('.kb-block')).toHaveText('New rope stays.')
-  await expect(view.getByTestId('conflict-other').locator('.kb-block')).toHaveText('Old rope stays.')
+  for (const [version, words] of [['conflict-mine', 'New rope'], ['conflict-other', 'Old rope']]) {
+    const changed = view.getByTestId(version).locator('[data-block-id="p"][data-clash]')
+    await expect(changed).toHaveText(`${words} stays.`)
+    await expect(changed.getByText(words, {exact: true})).toHaveCSS('font-weight', '700')
+  }
 })

@@ -52,20 +52,25 @@ export function deviceId(): string {
 }
 
 export const db = () =>
-  (opened ??= naming.then((n) =>
-    openDB<Replica>(n, 1, {
-      upgrade(d) {
-        d.createObjectStore('notes', {keyPath: '_id'})
-        d.createObjectStore('notebooks', {keyPath: '_id'})
-        d.createObjectStore('rows', {keyPath: 'id'})
-        d.createObjectStore('outbox', {keyPath: 'id'})
-        d.createObjectStore('meta')
-      },
-      blocking(_v, _n, e) {
-        ;(e.target as IDBDatabase).close()
-      },
-    }),
-  ))
+  (opened ??= naming
+    .then((n) =>
+      openDB<Replica>(n, 1, {
+        upgrade(d) {
+          d.createObjectStore('notes', {keyPath: '_id'})
+          d.createObjectStore('notebooks', {keyPath: '_id'})
+          d.createObjectStore('rows', {keyPath: 'id'})
+          d.createObjectStore('outbox', {keyPath: 'id'})
+          d.createObjectStore('meta')
+        },
+        blocking(_v, _n, e) {
+          ;(e.target as IDBDatabase).close()
+        },
+      }),
+    )
+    .catch((e) => {
+      opened = undefined
+      throw e
+    }))
 
 export async function forgetReplica(): Promise<void> {
   if (!name) return

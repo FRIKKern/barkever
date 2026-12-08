@@ -29,8 +29,10 @@ const COMMANDS: Command[] = [
   {key: 'rail', label: 'Toggle rail', words: 'links backlinks graph side panel', act: 'rail'},
 ]
 
+const normalized = (title: string) => title.trim().toLowerCase().replace(/\s+/g, ' ')
+
 function fit(label: string, words: string, q: string, ts: string[]): number {
-  const l = label.toLowerCase()
+  const l = normalized(label)
   if (l === q) return EXACT
   if (l.startsWith(q)) return PREFIX
   const ws = `${l} ${words}`.match(WORD) ?? []
@@ -38,7 +40,7 @@ function fit(label: string, words: string, q: string, ts: string[]): number {
 }
 
 function tier(n: Note, q: string, ts: string[]): number {
-  const t = n.title.toLowerCase()
+  const t = normalized(n.title)
   if (t === q) return EXACT
   if (t.startsWith(q)) return PREFIX
   return ts.every((x) => t.includes(x)) ? WORDS : BODY
@@ -58,7 +60,7 @@ const commandPick = (c: Command, score: number): Pick => ({key: c.key, kind: 'co
 
 function opening(a: Ask): Pick[] {
   const byId = new Map(a.notes.map((n) => [n.id, n]))
-  const recent = a.recents.flatMap((id) => byId.get(id) ?? []).slice(0, RECENTS_SHOWN)
+  const recent = [...new Set(a.recents)].flatMap((id) => byId.get(id) ?? []).slice(0, RECENTS_SHOWN)
   return [...recent.map((n) => notePick(n, a.here, 0)), ...commands(a).map((c) => commandPick(c, 0))]
 }
 

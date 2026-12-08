@@ -1,9 +1,9 @@
-import {useEffect, useImperativeHandle, useRef, useState, type Ref, type RefObject} from 'react'
+import {useEffect, useImperativeHandle, useRef, useState, type Ref} from 'react'
 import {flushSync} from 'react-dom'
 import {useNavigate} from '@tanstack/react-router'
 import {linkAtCaret, loadCanvas, Outdated, retryIn, vocabulary, type CanvasElement, type CanvasOps} from '../lib/canvas-load'
 import {focusCanvas, heldBlocks, typeHeld} from '../lib/canvas-focus'
-import {findLine, type Spot} from '../lib/board'
+import {findLine} from '../lib/board'
 import type {Linker} from '../lib/link-pick'
 import {wikilinks, type Block, type Note} from '../lib/model'
 import {ANSWERED, answersHeard} from '../lib/online'
@@ -203,6 +203,13 @@ export function BodyCanvas({note, s, handle, linker, toTitle}: Props) {
   }, [note.gen])
 
   const spot = findLine(note.blocks, s.line)
+  const mark = spot && spot !== 'gone' ? `[data-bp-id="${CSS.escape(spot.block)}"] > li:nth-child(${spot.item + 1})` : undefined
+  const surface = state.live ? 'bp-paper-canvas' : '.blocks'
+  useEffect(() => {
+    if (!mark) return
+    const frame = requestAnimationFrame(() => host.current?.querySelector(`${surface} ${mark}`)?.scrollIntoView({block: 'center'}))
+    return () => cancelAnimationFrame(frame)
+  }, [mark, surface])
 
   const targets = JSON.stringify(wikilinks(note.blocks).map((t) => [t, linker.resolve(t)]))
   useEffect(() => canvas.current?.refreshWikilinks(), [targets])
@@ -214,7 +221,7 @@ export function BodyCanvas({note, s, handle, linker, toTitle}: Props) {
           That line has moved or been deleted.
         </div>
       )}
-      {spot && spot !== 'gone' && <LineMark spot={spot} host={host} surface={state.live ? 'bp-paper-canvas' : state.blocked ? '.blocks' : undefined} />}
+      {mark && <style>{`.doc-body ${mark} { background: var(--c-mark); border-radius: var(--r-s); }`}</style>}
       {state.blocked && <div className="canvas-note">Read only: the editor could not load ({state.blocked}).</div>}
       {holding && (
         <textarea
@@ -233,12 +240,4 @@ export function BodyCanvas({note, s, handle, linker, toTitle}: Props) {
       <NoteDocument blocks={note.blocks} s={s} title={linker.title} />
     </div>
   )
-}
-
-function LineMark({spot, host, surface}: {spot: Spot; host: RefObject<HTMLDivElement | null>; surface?: string}) {
-  const mark = `[data-bp-id="${CSS.escape(spot.block)}"] > li:nth-child(${spot.item + 1})`
-  useEffect(() => {
-    if (surface) host.current!.querySelector(`${surface} ${mark}`)?.scrollIntoView({block: 'center'})
-  }, [surface])
-  return <style>{`.doc-body ${mark} { background: var(--c-mark); border-radius: var(--r-s); }`}</style>
 }

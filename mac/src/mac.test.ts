@@ -211,7 +211,11 @@ test('a vault published by another initializer keeps its secret and session', ()
 
 test('the File menu binds one New Note action to CmdOrCtrl+N', (t) => {
   const menu = t.mock.method(Menu, 'setApplicationMenu')
-  installMenu(() => assert.fail('installing the menu should not open a window'))
+  installMenu(() => assert.fail('installing the menu should not open a window'), {
+    state: {status: 'disabled'},
+    check: async () => ({status: 'disabled'}),
+    install: () => {},
+  })
   const entries = menu.mock.calls[0]!.arguments[0].flatMap((item) => Array.isArray(item.submenu) ? item.submenu : [])
   const shortcuts = entries.filter((item) => item.accelerator === 'CmdOrCtrl+N')
   assert.deepEqual(shortcuts.map(({id, label, click}) => [id, label, typeof click]), [['new-note', 'New Note', 'function']])

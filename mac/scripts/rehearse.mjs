@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 import {_electron as electron} from '@playwright/test'
+import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync} from 'node:fs'
-import {join} from 'node:path'
+import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
+import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {NONE} from '../src/ai/messages.mjs'
+import {installFakeBin} from '../test/fake-bin.mjs'
 import {failedRequests} from './failed-requests.mjs'
 import {signedBy} from './signature.mjs'
 
@@ -11,9 +14,13 @@ const MAC = fileURLToPath(new URL('..', import.meta.url))
 const {version} = JSON.parse(readFileSync(join(MAC, 'package.json'), 'utf8'))
 const dmg = join(MAC, 'dist', `Barkever-${version}-${process.arch}.dmg`)
 const shot = join(MAC, 'dist', 'rehearsal.png')
-const home = mkdtempSync('/tmp/barkever-rehearsal-')
-const mount = join(home, 'mount')
-const app = join(home, 'Applications', 'Barkever.app')
+const root = mkdtempSync('/tmp/barkever-rehearsal-')
+const home = join(root, 'home')
+const mount = join(root, 'mount')
+const app = join(root, 'Applications', 'Barkever.app')
+const data = join(home, 'Library', 'Application Support', 'Barkever')
+const bin = join(home, '.local', 'bin')
+const tmp = join(root, 'tmp')
 const rows = []
 
 const said = (cmd, args) => spawnSync(cmd, args, {encoding: 'utf8'})
@@ -35,7 +42,7 @@ try {
   if (!existsSync(dmg)) throw new Error(`no DMG at ${dmg}; run node mac/scripts/build.mjs first`)
   await step('mount DMG', () => (sh('hdiutil', ['attach', dmg, '-nobrowse', '-readonly', '-mountpoint', mount]), dmg))
   await step('copy to Applications', () => {
-    mkdirSync(join(home, 'Applications'))
+    mkdirSync(dirname(app))
     sh('ditto', [join(mount, 'Barkever.app'), app])
     sh('hdiutil', ['detach', mount])
     return app
@@ -54,11 +61,17 @@ try {
     })
     await step('xcrun stapler validate', () => sh('xcrun', ['stapler', 'validate', app]).trim().split('\n').pop())
   }
-  await step('launch', async () => {
+  await step('launch with an empty home and Finder PATH', async () => {
+    mkdirSync(home)
+    mkdirSync(tmp)
+    assert.deepEqual(readdirSync(home), [])
     barkever = await electron.launch({
       executablePath: join(app, 'Contents/MacOS/Barkever'),
       args: ['--use-mock-keychain'],
-      env: {HOME: process.env.HOME, USER: process.env.USER, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', TMPDIR: '/tmp/', BARKEVER_USER_DATA: join(home, 'data'), BARKEVER_TEST_AI_BIN: ''},
+      env: {
+        HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', TMPDIR: tmp,
+        BARKPARK_URL: 'http://127.0.0.1:1', BARKEVER_USER_DATA: data, BARKEVER_TEST_AI_BIN: bin,
+      },
     })
     child = barkever.process()
     return `pid ${child.pid}`
@@ -77,6 +90,46 @@ try {
     await page.screenshot({path: shot})
     return `${await page.title()} at ${page.url()}, hydrated, service worker ${new URL(worker).pathname}`
   })
+  await step('fresh profile and mock keychain', async () => {
+    const opened = await barkever.evaluate(({app, safeStorage}, file) => {
+      const sealed = process.getBuiltinModule('node:fs').readFileSync(file)
+      const vault = JSON.parse(safeStorage.decryptString(sealed))
+      return app.getPath('userData') === process.env.BARKEVER_USER_DATA && typeof vault.secret === 'string' && vault.secret.length >= 32 && !vault.session
+    }, join(data, 'vault.bin'))
+    assert.equal(opened, true)
+    assert.ok(Number(readFileSync(join(data, 'port'), 'utf8')) > 1024)
+    return 'profile, local port and encrypted vault created'
+  })
+  await step('Ask with each synthetic CLI login', async () => {
+    const page = await barkever.firstWindow()
+    const request = {question: 'What happened to the carousel?', notes: [{id: 'synthetic-note', title: 'Synthetic note', text: 'The carousel was replaced.'}]}
+    const ask = () => page.evaluate((req) => window.barkever.ask(req), request)
+    assert.deepEqual(await ask(), {error: NONE})
+
+    const fake = installFakeBin(bin, {claude: 'login'})
+    symlinkSync(process.execPath, join(bin, 'node'))
+    const codexLogin = join(home, '.codex', 'auth.json')
+    const claudeLogin = join(home, '.claude', '.credentials.json')
+    const login = (file) => {
+      mkdirSync(dirname(file), {recursive: true})
+      writeFileSync(file, '{"auth_mode":"synthetic"}')
+    }
+    const citation = [{id: 'synthetic-note', quote: request.notes[0].text}]
+    login(codexLogin)
+    const codex = await ask()
+    assert.equal(codex.provider, 'codex', codex.error)
+    assert.deepEqual(codex.citations, citation)
+    login(claudeLogin)
+    const claude = await ask()
+    assert.equal(claude.provider, 'claude', claude.error)
+    assert.deepEqual(claude.citations, citation)
+    const calls = fake.calls()
+    assert.deepEqual(calls.map((call) => call.cli), ['claude', 'codex', 'claude'])
+    assert.equal(calls[2].home, home)
+    assert.deepEqual(calls[1].links, ['.codex/auth.json'])
+    assert.equal(calls[1].home === home, false)
+    return 'both providers cited the synthetic note'
+  })
   await step('quit', async () => {
     await barkever.close()
     if (child.exitCode !== 0) throw new Error(`Barkever quit with exit ${child.exitCode}, signal ${child.signalCode}`)
@@ -87,8 +140,8 @@ try {
 } finally {
   if (child?.exitCode === null) child.kill('SIGKILL')
   if (mounted()) said('hdiutil', ['detach', mount, '-force'])
-  if (!mounted()) rmSync(home, {recursive: true, force: true})
-  const left = [mounted() && mount, existsSync(home) && home].filter(Boolean)
+  if (!mounted()) rmSync(root, {recursive: true, force: true})
+  const left = [mounted() && mount, existsSync(root) && root].filter(Boolean)
   rows.push(['clean up', left.length ? 'FAIL' : 'pass', '', left.length ? `left behind: ${left.join(', ')}` : 'temp folder gone, DMG detached'])
 }
 

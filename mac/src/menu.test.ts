@@ -2,16 +2,21 @@ import assert from 'node:assert/strict'
 import {EventEmitter} from 'node:events'
 import {registerHooks} from 'node:module'
 import {before, test} from 'node:test'
-import type {BrowserWindow as ElectronWindow} from 'electron'
+import type {BrowserWindow as ElectronWindow, MenuItemConstructorOptions} from 'electron'
+import type {UpdateState} from './updater.ts'
 
 export const BrowserWindow = {
   getFocusedWindow: (): ElectronWindow | null => null,
   getAllWindows: (): ElectronWindow[] => [],
 }
 
-export const Menu = {}
+export const Menu = {
+  buildFromTemplate: (template: MenuItemConstructorOptions[]) => template,
+  setApplicationMenu: (_template: MenuItemConstructorOptions[]) => {},
+}
 
 let newNote: typeof import('./menu.ts').newNote
+let installMenu: typeof import('./menu.ts').installMenu
 
 before(async () => {
   const hooks = registerHooks({
@@ -23,6 +28,7 @@ before(async () => {
   try {
     const menu = await import('./menu.ts')
     newNote = menu.newNote
+    installMenu = menu.installMenu
   } finally {
     hooks.deregister()
   }
@@ -90,4 +96,31 @@ test('New Note opens a window when none exists and dispatches after it loads', (
   webContents.emit('did-finish-load')
   webContents.emit('did-finish-load')
   assert.deepEqual(calls, ['New Note'])
+})
+
+test('the app menu checks for updates and offers a restart only once a build is staged', (t) => {
+  const setMenu = t.mock.method(Menu, 'setApplicationMenu')
+  const check = t.mock.fn(async (): Promise<UpdateState> => ({status: 'current'}))
+  const install = t.mock.fn()
+  const open = () => fakeWindow().win
+  const render = (state: UpdateState) => {
+    installMenu(open, {state, check, install})
+    const submenu = setMenu.mock.calls.at(-1)?.arguments[0].find((item) => item.role === 'appMenu')?.submenu
+    assert(Array.isArray(submenu))
+    const action = submenu[1]
+    return {label: action.label, enabled: action.enabled, click: () => Reflect.apply(action.click!, null, [])}
+  }
+  const disabled = render({status: 'disabled'})
+  assert.equal(disabled.label, 'Check for Updates…')
+  assert.equal(disabled.enabled, false)
+  const idle = render({status: 'idle'})
+  assert.equal(idle.label, 'Check for Updates…')
+  assert.equal(idle.enabled, true)
+  idle.click()
+  assert.equal(check.mock.callCount(), 1)
+  assert.equal(install.mock.callCount(), 0)
+  const ready = render({status: 'ready', version: '1.2.0'})
+  assert.equal(ready.label, 'Restart to Update to 1.2.0…')
+  ready.click()
+  assert.equal(install.mock.callCount(), 1)
 })

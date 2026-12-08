@@ -30,8 +30,8 @@ export function bpFetch(path: string, init: RequestInit = {}): Promise<Response>
   return fetch(`${config().base}${path}`, {...init, headers, redirect: 'error'})
 }
 
-export async function bpJson<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
-  const res = await bpFetch(path, {method, body: body === undefined ? undefined : JSON.stringify(body)})
+export async function bpJson<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await bpFetch(path, {method, body: body === undefined ? undefined : JSON.stringify(body), signal})
   if (!res.ok) throw new BarkparkError(res.status, `Barkpark ${res.status} on ${method} ${path.split('?')[0]}`)
   return (await res.json()) as T
 }
