@@ -8,6 +8,7 @@ type Sent = {instruction: string; note: {id: string; title: string}; blocks: {id
 
 const P0 = 'Goals for the Harbor redesign: faster pages, calmer navigation, one call to action.'
 const P1 = 'Owner: Ola Testesen. Due end of quarter.'
+const ORIGINAL_P0 = 'Goals for the Harbor site redesign: faster pages, calmer navigation, one clear call to action.'
 const created: string[] = []
 test.afterAll(() => deleteNotes(created))
 
@@ -25,12 +26,8 @@ function stubBridge(page: Page) {
           w.edits.push(req)
           if (req.instruction === 'throw') throw new Error('the Mac app went away')
           if (req.instruction === 'error') return {error: 'claude: fake claude: not signed in · codex: fake codex: not signed in'}
-          const [a, b] = req.blocks.map((x) => x.id)
           return {
-            changes: [
-              {block: a, after: p0},
-              {block: b, after: p1},
-            ],
+            changes: req.blocks.map(({id, text}) => ({block: id, after: id.endsWith('-p0') ? p0 : id.endsWith('-p1') ? p1 : `Updated ${text}`})),
             citations: [
               {id: req.note.id, quote: 'one clear call to action'},
               {id: 'fx-note-01', quote: 'Top level: Home'},
@@ -74,7 +71,7 @@ test('J08 AI Edit shows a diff, writes nothing before accept, stores exactly the
   expect(sent.instruction).toBe('Tighten this')
   expect(sent.note.id).toBe(id)
   expect(sent.blocks).toEqual([
-    {id: block(id, 'p0'), text: 'Goals for the Harbor site redesign: faster pages, calmer navigation, one clear call to action.'},
+    {id: block(id, 'p0'), text: ORIGINAL_P0},
     {id: block(id, 'p1'), text: 'Owner: Ola Testesen. Deadline end of quarter.'},
   ])
   expect(sent.notes.map((n) => n.id)).toContain(id)
@@ -85,7 +82,7 @@ test('J08 AI Edit shows a diff, writes nothing before accept, stores exactly the
   await expect(changes).toHaveCount(2)
   await expect(changes.nth(0).locator('del')).toHaveText(['site', 'clear'])
   await expect(changes.nth(1).locator('ins')).toHaveText(['Due'])
-  expect(await changes.nth(0).locator('p').textContent()).toBe('Goals for the Harbor site redesign: faster pages, calmer navigation, one clear call to action.')
+  expect(await changes.nth(0).locator('p').textContent()).toBe(ORIGINAL_P0)
   await expect(page.getByTestId('ai-bar')).toContainText('2 changes2 to review')
   await expect(page.getByTestId('ai-old-problems')).toHaveCount(0)
   expect(content(await stored(id))).toBe(content(before))
@@ -124,6 +121,33 @@ test('J08 AI Edit shows a diff, writes nothing before accept, stores exactly the
   await expect(page.getByTestId('ai-bar')).toHaveCount(0)
   await settled(page)
   expect(content(await stored(id))).toBe(content(before))
+})
+
+test('J08 one Undo restores both accepted changes and closes a review with a change still pending', async ({page}) => {
+  const id = await openCopy(page, 'undo-partial', (blocks) => blocks.map((b) => b.id.endsWith('-p0') ? {
+    ...b, content: [{type: 'text', value: ORIGINAL_P0.slice(0, 22)}, {type: 'text', value: ORIGINAL_P0.slice(22)}],
+  } : b))
+  const before = await stored(id)
+  await selectBlocks(page, `${id}-h`, block(id, 'p1'))
+  await runEdit(page, 'Tighten this')
+  const changes = page.getByTestId('ai-change')
+  await expect(changes).toHaveCount(3)
+  await changes.nth(1).getByTestId('ai-accept').click()
+  await changes.nth(2).getByTestId('ai-accept').click()
+  await expect(changes.first().getByTestId('ai-accept')).toBeVisible()
+  await settled(page)
+  const after = await stored(id)
+  expect(textOf(after, block(id, 'p0'))).toBe(P0)
+  expect(textOf(after, block(id, 'p1'))).toBe(P1)
+  await page.screenshot({path: test.info().outputPath('j08-undo-during-review.png'), animations: 'disabled'})
+
+  await page.getByTestId('ai-undo').click()
+  await expect(page.getByTestId('ai-bar')).toHaveCount(0)
+  await settled(page)
+  expect(content(await stored(id))).toBe(content(before))
+  await page.reload()
+  await expect(page.getByTestId('canvas')).toContainText(ORIGINAL_P0)
+  await expect(page.getByTestId('canvas')).toContainText('Owner: Ola Testesen. Deadline end of quarter.')
 })
 
 test('J08 AI Edit on a note that already has a problem still shows the diff, with the problem named above it', async ({page}) => {
@@ -225,7 +249,7 @@ test('J08 another device typing into a block under review keeps its words: accep
   await synced(page)
   const doc = await stored(id)
   expect(textOf(doc, block(id, 'p0'))).toBe(P0)
-  expect(JSON.stringify((doc as unknown as {conflicts?: unknown[]}).conflicts ?? [])).toContain('REMOTE-P0')
+  expect(JSON.stringify(doc.conflicts ?? [])).toContain('REMOTE-P0')
   await other.context().close()
 })
 

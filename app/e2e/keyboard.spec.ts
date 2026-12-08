@@ -15,7 +15,7 @@ for (const width of [1440, 390]) {
       await expect(page.getByTestId('new-note')).toBeEnabled()
       await page.keyboard.press('/')
       await expect(page.getByTestId('search')).toBeFocused()
-      await page.keyboard.press('Tab')
+      await page.keyboard.press('ArrowDown')
       await expect(rows.nth(0)).toBeFocused()
       await page.keyboard.press('ArrowDown')
       await page.keyboard.press('ArrowDown')

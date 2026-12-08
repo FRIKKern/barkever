@@ -56,7 +56,7 @@ const blockOverrides: PortableDocProps['blockOverrides'] = {
   },
 }
 
-export function noteDocumentProps(blocks: Block[] | null | undefined): PortableDocProps {
+export function noteDocumentProps(blocks: Block[] | null | undefined, attributes?: PortableDocProps['blockAttributes']): PortableDocProps {
   const value = Array.isArray(blocks) ? blocks.map((block) => noteBlock(block)) : []
-  return {value, className: 'blocks', blockOverrides, blockAttributes}
+  return {value, className: 'blocks', blockOverrides, blockAttributes: attributes ? (block) => ({...blockAttributes(block), ...attributes(block)}) : blockAttributes}
 }

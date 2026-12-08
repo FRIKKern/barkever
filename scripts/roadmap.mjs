@@ -2,7 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { buildModel, readHeading, readJourneys, readPlan } from "./roadmap/model.mjs";
+import { buildModel, readHeading, readJourneys, readP7Triage, readPlan } from "./roadmap/model.mjs";
 import { renderRoute } from "./roadmap/route.mjs";
 import { renderJourneys } from "./roadmap/journeys.mjs";
 import { syncGithub } from "./roadmap/github.mjs";
@@ -40,15 +40,18 @@ function readModel() {
     if (!row) throw new Error(`no ${id} under ${GOAL}`);
     details[id] = task(row.doc_id);
   }
-  return buildModel({
+  const model = buildModel({
     plan,
     heading: readHeading(roadmap),
     journeys: readJourneys(text("JOURNEYS.md")),
     goal,
     details,
+    p7Triage: readP7Triage(roadmap),
     specs: e2eSpecs(),
     asOf: new Date().toISOString().slice(0, 10),
   });
+  for (const problem of model.p7Pending) console.error(`P7 stays open. ${problem}`);
+  return model;
 }
 
 const withoutDate = (svg) => svg.replace(/As of \d{4}-\d{2}-\d{2}/g, "");

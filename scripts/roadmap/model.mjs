@@ -14,6 +14,9 @@ export const readPlan = (md) =>
 
 export const readHeading = (md) => md.match(/^Heading to: (.+)$/m)?.[1] ?? "";
 
+export const readP7Triage = (md) =>
+  tableRows(md.split(/^## /m).find((section) => /^P7 triage\r?\n/.test(section)) ?? "", /^(?!Item$|[-:]+$).+/);
+
 export const readJourneys = (md) =>
   tableRows(md, /^J\d\d$/).map(([id, name, rule]) => ({ id, name, rule: rule.split(/(?<=\.)\s|;\s/)[0].replace(/\.$/, "") }));
 
@@ -29,14 +32,37 @@ const journeysIn = (text) => {
 const isLive = (task) => task.lifecycle_status !== "cancelled";
 const isDone = (task) => task.lifecycle_status === "done";
 const isMilestone = (task) => /^P\d /.test(task.title);
+const itemKey = (title) => title.trim().toLowerCase();
+const filedStatuses = new Set(["open", "in_progress", "blocked", "done"]);
 
-export function buildModel({ plan, heading, journeys, goal, details, specs, asOf }) {
+function unresolvedP7(title, children, triage) {
+  const listed = title?.match(/^P7 Later:\s*(.+)$/)?.[1].split(",").map((item) => item.trim()) ?? [];
+  if (!listed.length || listed.includes("") || new Set(listed.map(itemKey)).size !== listed.length) {
+    return ["Check the item list in the Barkpark task title."];
+  }
+  const items = new Map([...listed, ...triage.map(([item]) => item)].map((item) => [itemKey(item), item]));
+  return [...items].flatMap(([key, item]) => {
+    const rows = triage.filter(([name]) => itemKey(name) === key);
+    const reason = rows[0]?.[1]?.trim();
+    const tasks = children.filter((task) => isLive(task) && itemKey(task.title) === key);
+    if (rows.length > 1 || tasks.length > 1 || (reason && tasks.length)) {
+      return [`Keep one outcome for “${item}”.`];
+    }
+    const [task] = tasks;
+    const filed = task && filedStatuses.has(task.lifecycle_status) && /^task-[0-9a-f]+$/.test(task.doc_id) &&
+      children.filter((child) => child.doc_id === task.doc_id).length === 1;
+    return reason || filed ? [] : [`File “${item}” as its own child task or record a drop reason.`];
+  });
+}
+
+export function buildModel({ plan, heading, journeys, goal, details, p7Triage = [], specs, asOf }) {
   if (plan.length === 0) throw new Error("docs/ROADMAP.md has no milestone rows");
   if (journeys.length === 0) throw new Error("JOURNEYS.md has no journey rows");
   const owner = new Map();
   const criteriaOf = (id) => {
     const criteria = details[id]?.doc.content?.acceptance_criteria;
     if (!Array.isArray(criteria)) throw new Error(`the board gave no acceptance criteria for ${id}`);
+    if (id === "P7" && criteria.length === 0) throw new Error("The Barkpark task is missing the P7 acceptance criterion.");
     return criteria;
   };
   for (const { id } of plan) {
@@ -44,20 +70,27 @@ export function buildModel({ plan, heading, journeys, goal, details, specs, asOf
   }
   const loose = goal.children.filter((task) => isLive(task) && !isMilestone(task));
   const ownerOfLoose = (task) => journeysIn(task.title).map((j) => owner.get(j)).find(Boolean);
+  const p7 = details.P7;
+  const p7Pending = p7
+    ? unresolvedP7(goal.children.find((task) => task.doc_id === p7.doc.doc_id)?.title, p7.children, p7Triage)
+    : [];
 
   const milestones = plan.map((row) => {
     const detail = details[row.id];
     const tasks = [...detail.children.filter(isLive), ...loose.filter((task) => ownerOfLoose(task) === row.id)];
+    const triaged = row.id !== "P7" || p7Pending.length === 0;
     const criteria = criteriaOf(row.id).map(({ criterion, met, evidence }, index) => ({
       index,
       text: criterion,
-      met: Boolean(met),
-      evidenced: Boolean(met && evidence),
+      met: Boolean(triaged && met),
+      evidenced: Boolean(triaged && met && evidence),
       journeys: journeysIn(criterion),
     }));
     const tasksDone = tasks.filter(isDone).length;
     const met = criteria.filter((c) => c.met).length;
-    const status = detail.doc.lifecycle_status === "done" ? "done" : tasksDone + met > 0 ? "moving" : "ahead";
+    const done = detail.doc.lifecycle_status === "done" &&
+      (row.id !== "P7" || (triaged && met === criteria.length));
+    const status = done ? "done" : tasksDone + met > 0 ? "moving" : "ahead";
     return { ...row, task: detail.doc.doc_id, status, criteria, met, tasksDone, tasksTotal: tasks.length };
   });
 
@@ -76,6 +109,7 @@ export function buildModel({ plan, heading, journeys, goal, details, specs, asOf
     milestones,
     now: milestones.find((m) => m.status === "moving")?.id ?? "",
     journeys: journeyRows,
+    p7Pending,
     upkeepOpen: loose.filter((task) => !isDone(task) && !ownerOfLoose(task)).length,
   };
 }
