@@ -15,23 +15,35 @@ const { decodeHTMLAttribute } = createRequire(appRequire.resolve("happy-dom"))("
 const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/s;
 const standaloneBlock = /^ {0,3}#{1,6}(?:[ \t]|$)|^[ \t]*$|^ {0,3}(?:=+|-+|(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$/;
 const htmlBlockStart = /^ {0,3}(?:<!|<\?|<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|pre|script|search|section|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(?=[ \t/>]|$))/i;
-const listItem = /^ {0,3}(?:([*+-])|([0-9]{1,9})([.)]))(?:[ \t]+(\S.*)|[ \t]*$)/;
+const listItem = /^( {0,3})(?:([*+-])|([0-9]{1,9})([.)]))(?:([ \t]+)(\S.*)|[ \t]*$)/;
+
+function expandIndent(line, column) {
+  return line.replace(/^[ \t]+/, (indent) => {
+    const end = [...indent].reduce((at, char) => at + (char === "\t" ? 4 - at % 4 : 1), column);
+    return " ".repeat(end - column);
+  });
+}
 
 function delimitReadmeBlocks(readme) {
   let fence = "";
   let fenceDepth = 0;
+  let fenceIndent = 0;
   let htmlCommentDepth;
   let quoteDepth = 0;
-  let listMarker;
+  const lists = [];
   let afterBlock = true;
   return readme.replaceAll("\0", "\uFFFD").split(/\r\n?|\n/).map((line) => {
     const quote = line.match(/^(?: {0,3}>[ \t]?)+/)?.[0] ?? "";
     const depth = quote.split(">").length - 1;
-    const content = line.slice(quote.length);
-    const [, marker, info] = content.match(fenceLine) ?? [];
+    const content = expandIndent(line.slice(quote.length), quote.length);
     if (fence && depth >= fenceDepth) {
-      if (depth === fenceDepth && marker?.startsWith(fence) && /^[ \t]*$/.test(info)) fence = "";
-      return "\0";
+      const fenceQuote = quote.match(/ {0,3}>[ \t]?/g)?.slice(0, fenceDepth).join("") ?? "";
+      const inside = expandIndent(line.slice(fenceQuote.length), fenceQuote.length);
+      if (/^ *$/.test(inside) || inside.startsWith(" ".repeat(fenceIndent))) {
+        const [, marker, info] = inside.slice(fenceIndent).match(fenceLine) ?? [];
+        if (depth === fenceDepth && marker?.startsWith(fence) && /^[ \t]*$/.test(info)) fence = "";
+        return "\0";
+      }
     }
     fence = "";
     if (htmlCommentDepth !== undefined && depth >= htmlCommentDepth) {
@@ -39,30 +51,49 @@ function delimitReadmeBlocks(readme) {
       return `\0${line}\0`;
     }
     htmlCommentDepth = undefined;
+
+    const blank = /^ *$/.test(content);
+    let previousItem;
+    while (lists.length && (lists.at(-1).depth !== depth || (!blank && !content.startsWith(" ".repeat(lists.at(-1).indent))))) {
+      previousItem = lists.pop();
+    }
+    const listIndent = lists.at(-1)?.indent ?? 0;
+    const relative = content.slice(listIndent);
+    const [, before, bullet, number, punctuation, padding, item] = relative.match(listItem) ?? [];
+    const kind = bullet ?? punctuation;
+    const standalone = standaloneBlock.test(relative);
+    const continuesList = previousItem?.kind === kind && previousItem?.depth === depth;
+    const startsList = kind && (afterBlock || continuesList || (item && (bullet || Number(number) === 1)));
+    let fenceContent = relative;
+    let openingIndent = listIndent;
+    if (startsList && !standalone) {
+      const markerEnd = listIndent + before.length + (bullet?.length ?? number.length + punctuation.length);
+      const spaces = expandIndent(padding ?? " ", quote.length + markerEnd);
+      const paddingWidth = spaces.length > 4 ? 1 : spaces.length;
+      openingIndent = markerEnd + paddingWidth;
+      lists.push({ kind, depth, indent: openingIndent });
+      fenceContent = spaces.slice(paddingWidth) + (item ?? "");
+    }
+
+    const [, marker, info] = fenceContent.match(fenceLine) ?? [];
     if (marker && (marker[0] === "~" || !info.includes("`"))) {
       fence = marker;
       fenceDepth = depth;
+      fenceIndent = openingIndent;
       afterBlock = true;
       return "\0";
     }
     if (/^ {0,3}<!--/.test(content) && !content.includes("-->")) htmlCommentDepth = depth;
 
-    const [, bullet, number, punctuation, item] = content.match(listItem) ?? [];
-    const kind = bullet ?? punctuation;
-    const standalone = standaloneBlock.test(content);
-    const startsList = kind && (afterBlock || (kind === listMarker && depth === quoteDepth) || (item && (bullet || Number(number) === 1)));
-    const startsBlock = standalone || startsList || depth > quoteDepth || htmlBlockStart.test(content);
-    if (startsBlock) {
-      quoteDepth = depth;
-      listMarker = startsList ? kind : undefined;
-    }
+    const startsBlock = standalone || startsList || depth > quoteDepth || htmlBlockStart.test(relative);
+    if (startsBlock) quoteDepth = depth;
     afterBlock = standalone;
     return `${startsBlock ? "\0" : ""}${line}${standalone ? "\0" : ""}`;
   }).join("\n");
 }
 
 function* readmeImageTargets(readme) {
-  const inlineLiterals = /(<!--[\s\S]*?-->)|\\[\\`]|(`+)(?!`)[^\0]*?(?<!`)\2(?!`)|`+/g;
+  const inlineLiterals = /(<!--[\s\S]*?-->)|<\/?[a-z][a-z\d-]*(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>|\\[\\`]|(`+)(?!`)[^\0]*?(?<!`)\2(?!`)|`+/gi;
   const text = delimitReadmeBlocks(readme)
     .replace(inlineLiterals, (match, comment, ticks) => comment || ticks ? " " : match)
     .replaceAll("\0", "");

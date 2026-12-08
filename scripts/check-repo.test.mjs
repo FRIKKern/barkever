@@ -229,6 +229,42 @@ test("README fences close with the same character, sufficient length, and at mos
   ]);
 });
 
+test("README recognizes fenced examples relative to their list item", () => {
+  const readme = [
+    "- Item",
+    "",
+    "    ```md",
+    "",
+    "    ![Example](missing-list-example.png)",
+    "  ```",
+    "  ![Real](missing-list-image.png)",
+    "",
+    "  10. Nested item",
+    "      ~~~md",
+    "",
+    "      ![Example](missing-nested-example.png)",
+    "",
+    "![Real](missing-after-list.png)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-list-image.png" is not a tracked file',
+    'README.md: image target "missing-after-list.png" is not a tracked file',
+  ]);
+});
+
+test("README checks an img with a comment opener in a quoted attribute", () => {
+  const readme = [
+    '<img alt="<!--" src="missing.png">',
+    `<img alt='<!-- >' src='missing-single-quote.png'>`,
+    "",
+    '<!-- A real comment with <img src="missing-comment.png"> -->',
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing.png" is not a tracked file',
+    'README.md: image target "missing-single-quote.png" is not a tracked file',
+  ]);
+});
+
 test("README checks a missing img srcset candidate alongside a tracked src", () => {
   assert.deepEqual(checked((d) => d.write("README.md",
     '<img src="docs/img/hero-light.webp" srcset="docs/img/missing.webp 2x">\n',
