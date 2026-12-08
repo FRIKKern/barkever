@@ -5,7 +5,12 @@ export type Group = {latest: Conflict; earlier: Conflict[]}
 
 type Lane = {by?: string; parts: Set<string>; copies: Conflict[]}
 
-const newest = (a: Conflict, b: Conflict) => older(b, a)
+const when = (c: Conflict) => {
+  const at = Date.parse(c.at)
+  return Number.isNaN(at) ? -Infinity : at
+}
+
+const newest = (a: Conflict, b: Conflict) => when(b) - when(a) || older(b, a)
 
 export function groups(all: Conflict[]): Group[] {
   const lanes: Lane[] = []

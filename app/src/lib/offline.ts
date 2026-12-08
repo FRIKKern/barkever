@@ -11,7 +11,21 @@ export function registerWorker() {
 export const keepPage = () => navigator.serviceWorker?.ready.then((r) => r.active?.postMessage('keep'))
 
 export function recheckOnReconnect(qc: QueryClient, signedOut: () => void) {
-  const check = () => void qc.fetchQuery({...meQuery, staleTime: 0}).then((me) => me || signedOut(), () => undefined)
+  let listening = true
+  let pending = false
+  const check = async () => {
+    if (pending) return
+    pending = true
+    try {
+      const me = await qc.fetchQuery({...meQuery, staleTime: 0}).catch(() => undefined)
+      if (listening && me === null) signedOut()
+    } finally {
+      pending = false
+    }
+  }
   addEventListener('online', check)
-  return () => removeEventListener('online', check)
+  return () => {
+    listening = false
+    removeEventListener('online', check)
+  }
 }

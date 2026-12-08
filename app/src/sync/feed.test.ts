@@ -12,6 +12,33 @@ const frame = (eventId: number): Frame => {
   return {eventId, mutation: 'create', type: 'notebook', documentId: id, rev: 'r1', previousRev: null, result: {_id: id, _type: 'notebook', _rev: 'r1'}}
 }
 
+test('malformed frame revisions leave the document and resume cursor untouched', async (t) => {
+  const {rev, ...withoutRev} = frame(2)
+  const cases = {
+    missing: withoutRev,
+    empty: {...withoutRev, rev: ''},
+    numeric: {...withoutRev, rev: 1},
+    mismatched: {...withoutRev, rev: `${rev}-other`},
+  }
+  for (const [name, malformed] of Object.entries(cases)) {
+    await t.test(name, async (t) => {
+      const device = newDevice('malformed-revision')
+      const meta = device.stores.meta
+      meta.set('cursor', 1)
+      use(device)
+      const now = t.mock.method(performance, 'now', () => 0)
+      const feed = await openFeed(() => assert.fail('malformed frame reached settlement'))
+      t.after(() => feed.close())
+      await assert.rejects(feed.onFrame(malformed as Frame), /invalid mutation frame/)
+      now.mock.mockImplementation(() => SETTLE_MS)
+      await feed.close()
+      assert.equal(device.stores.notebooks.size, 0)
+      assert.equal(meta.get('cursor'), 1)
+      assert.deepEqual(meta.get('seen'), [])
+    })
+  }
+})
+
 test('a failed apply stops queued frames from advancing the resume cursor', async (t) => {
   const device = newDevice('failed-apply')
   const meta = device.stores.meta

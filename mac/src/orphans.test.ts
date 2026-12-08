@@ -1,14 +1,18 @@
 import {strict as assert} from 'node:assert'
-import {spawn, spawnSync} from 'node:child_process'
-import {existsSync, mkdtempSync, readdirSync, rmSync} from 'node:fs'
+import {fork, spawn, spawnSync} from 'node:child_process'
+import {once} from 'node:events'
+import {existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync} from 'node:fs'
+import {createServer, type AddressInfo} from 'node:net'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {after, test} from 'node:test'
+import {after, test, type TestContext} from 'node:test'
+import {freePort, HOST} from './port.ts'
 import {PARENT_WATCH, fakeBin, until} from './ai/fakes.ts'
 
 const FIXTURE = new URL('../test/hanging-fakes.ts', import.meta.url).pathname
 const FAKES = new URL('./ai/fakes.ts', import.meta.url).pathname
 const MAKES_DIRS = new URL('../test/makes-dirs.ts', import.meta.url).pathname
+const SERVER = new URL('./server.ts', import.meta.url).href
 const READY_MS = 30_000
 const GONE_MS = 10_000
 const root = mkdtempSync(join(tmpdir(), 'barkever-orphans-'))
@@ -22,6 +26,130 @@ after(() => {
   for (const pid of [...alive(root), ...orphaned(), sleeper.pid!]) spawnSync('kill', ['-9', String(pid)])
   rmSync(root, {recursive: true, force: true})
 })
+
+function serverFixture(source: string) {
+  const dist = mkdtempSync(join(root, 'server-'))
+  mkdirSync(join(dist, 'server'))
+  writeFileSync(join(dist, 'package.json'), '{"type":"module"}')
+  writeFileSync(join(dist, 'server', 'server.js'), source)
+  const worker = join(dist, 'worker.mjs')
+  writeFileSync(worker, WORKER)
+  return {dist, worker}
+}
+
+const HTTP_FIXTURE = 'setInterval(() => {}, 1000); export default {fetch: () => new Response("synthetic server")}'
+const WORKER = `
+import {EventEmitter} from 'node:events'
+import {Server} from 'node:net'
+const parent = new EventEmitter()
+parent.postMessage = (m) => process.send?.(m)
+process.on('message', (data) => parent.emit('message', {data}))
+process.parentPort = parent
+const emit = Server.prototype.emit
+let reportedBusy = false
+Server.prototype.emit = function(event, ...args) {
+  if (!reportedBusy && event === 'error' && args[0]?.code === 'EADDRINUSE') {
+    reportedBusy = true
+    process.send?.({busy: true})
+  }
+  return emit.call(this, event, ...args)
+}
+await import(process.argv.pop())
+`
+const FORK_OPTIONS = {env: {}, execArgv: ['--experimental-strip-types'], silent: true}
+
+function forkFixture(t: TestContext, script: string, args: string[]) {
+  const child = fork(script, args, FORK_OPTIONS)
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') })
+  return {child, exited: once(child, 'exit')}
+}
+
+async function occupyPort(t: TestContext) {
+  const blocker = createServer()
+  blocker.listen(0, HOST)
+  await once(blocker, 'listening')
+  t.after(() => { if (blocker.listening) blocker.close() })
+  return {blocker, port: (blocker.address() as AddressInfo).port}
+}
+
+test('server startup reports a broken bundle and exits even when its import opened a handle', {timeout: 5000}, async (t) => {
+  const {dist, worker} = serverFixture('setInterval(() => {}, 1000); throw new Error("synthetic startup failure")')
+  const {child, exited} = forkFixture(t, worker, [String(await freePort()), dist, SERVER])
+  const [message] = await once(child, 'message')
+  assert.deepEqual(message, {error: 'synthetic startup failure'})
+  assert.deepEqual(await exited, [1, null])
+})
+
+test('a bundle without a fetch handler fails startup before binding', {timeout: 5000}, async (t) => {
+  const {dist, worker} = serverFixture('export default {}')
+  const {child, exited} = forkFixture(t, worker, [String(await freePort()), dist, SERVER])
+  const [message] = await once(child, 'message')
+  assert.deepEqual(message, {error: 'The bundled Barkever server has no fetch handler.'})
+  assert.deepEqual(await exited, [1, null])
+})
+
+test('a bundle stuck importing reports the startup deadline and exits', {timeout: 22_000}, async (t) => {
+  const {dist, worker} = serverFixture('setInterval(() => {}, 1000); await new Promise(() => {})')
+  const {child, exited} = forkFixture(t, worker, [String(await freePort()), dist, SERVER])
+  const [message] = await once(child, 'message')
+  assert.deepEqual(message, {error: 'The Barkever server took too long to start.'})
+  assert.deepEqual(await exited, [1, null])
+})
+
+test('the server retries a lost bind and serves on the same port after it is released', {timeout: 5000}, async (t) => {
+  const {blocker, port} = await occupyPort(t)
+  const {dist, worker} = serverFixture(HTTP_FIXTURE)
+  const {child, exited} = forkFixture(t, worker, [String(port), dist, SERVER])
+  const [conflict] = await once(child, 'message')
+  assert.deepEqual(conflict, {busy: true})
+  const ready = once(child, 'message')
+  blocker.close()
+  const origin = 'http://' + HOST + ':' + port
+  const [report] = await ready
+  assert.equal(new URL(report.ready).origin, origin)
+  const response = await fetch(origin, {signal: AbortSignal.timeout(2000)})
+  assert.equal(await response.text(), 'synthetic server')
+  child.kill('SIGTERM')
+  assert.deepEqual(await exited, [0, null])
+})
+
+test('a persistently occupied port is reported and the failed server exits', {timeout: 12_000}, async (t) => {
+  const {blocker, port} = await occupyPort(t)
+  const {dist, worker} = serverFixture(HTTP_FIXTURE)
+  const {child, exited} = forkFixture(t, worker, [String(port), dist, SERVER])
+  const messages: {error?: string; ready?: string}[] = []
+  child.on('message', (message) => messages.push(message as (typeof messages)[number]))
+  assert.deepEqual(await exited, [1, null])
+  assert.ok(messages.some((message) => message.error?.includes('Port ' + port + ' is used by another app.')))
+  assert.equal(messages.some((message) => message.ready), false)
+  assert.equal(blocker.listening, true)
+})
+
+for (const stop of ['exit', 'SIGTERM'] as const) {
+  test('the loopback server releases its port when its parent stops via ' + stop, {timeout: 12_000}, async (t) => {
+    const {dist, worker} = serverFixture(HTTP_FIXTURE)
+    const port = await freePort()
+    const launcher = join(dist, 'launcher.mjs')
+    writeFileSync(launcher, `
+      import {fork} from 'node:child_process'
+      const child = fork(process.argv[2], process.argv.slice(3), {stdio: ['ignore', 'ignore', 'ignore', 'ipc']})
+      child.on('message', (m) => { if (m.ready) process.send({ready: m.ready, pid: child.pid}) })
+      process.on('message', () => process.exit(17))
+    `)
+    const {child, exited} = forkFixture(t, launcher, [worker, String(port), dist, SERVER])
+    const [report] = await once(child, 'message')
+    assert.equal(new URL(report.ready).origin, 'http://' + HOST + ':' + port)
+    assert.ok(alive(dist).includes(report.pid))
+    if (stop === 'exit') child.send({exit: true})
+    else child.kill(stop)
+    assert.deepEqual(await exited, stop === 'exit' ? [17, null] : [null, 'SIGTERM'])
+    assert.ok(await until(() => alive(dist).length === 0, GONE_MS), 'the child survived its launcher')
+    const rebound = createServer()
+    rebound.listen(port, HOST)
+    t.after(() => { if (rebound.listening) rebound.close() })
+    await once(rebound, 'listening')
+  })
+}
 
 for (const signal of ['SIGTERM', 'SIGKILL'] as const) {
   test(`fake claude and codex that hang die with their test, whether it fails, times out or passes, and with their run when it gets ${signal}`, {timeout: 60_000}, async (t) => {

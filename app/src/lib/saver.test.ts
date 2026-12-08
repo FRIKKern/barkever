@@ -29,6 +29,16 @@ test('sign-out reads the outbox itself: the count is there before the first read
   assert.equal(await unsyncedNow(), 0)
 })
 
+test('the sign-out read clears its timer and returns null if the deadline wins', async (t) => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const cleared = t.mock.method(globalThis, 'clearTimeout')
+  assert.equal(await unsyncedNow(), 0)
+  assert.equal(cleared.mock.callCount(), 1)
+  const pending = unsyncedNow()
+  t.mock.timers.tick(5000)
+  assert.equal(await pending, null)
+})
+
 test('a save that lands while newer typing waits is still typed', async () => {
   markDirty('n1', 'body')
   const first = savePoint('n1', 'body')
@@ -86,12 +96,15 @@ test('an outbox that cannot be read says so, without an unhandled rejection, and
   notify({kind: 'local', ids: ['n6']})
   await settled()
   assert.equal(stage('n6'), 'unchecked')
+  const failedCount = unsynced()
   assert.equal(warn.mock.callCount(), 1)
   device.stores.outbox = outbox
   notify({kind: 'local', ids: ['n6']})
   await settled()
   process.off('unhandledRejection', onRejection)
   assert.equal(stage('n6'), 'saved')
+  assert.equal(failedCount, null)
+  assert.equal(unsynced(), 3)
   assert.deepEqual(rejections, [])
 })
 

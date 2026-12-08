@@ -1,5 +1,7 @@
 import {strict as assert} from 'node:assert'
-import {mkdirSync, mkdtempSync, symlinkSync, writeFileSync} from 'node:fs'
+import {spawnSync} from 'node:child_process'
+import {cpSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync} from 'node:fs'
+import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
@@ -13,6 +15,28 @@ const jane = 'Jane Doe (TEAM111111)'
 const listing = (...rows) => `${rows.map(([hash, name], i) => `  ${i + 1}) ${hash} "${name}"`).join('\n')}\n     ${rows.length} valid identities found\n`
 const pick = (env, ...rows) => signing(env, developerIds(listing(...rows)))
 const devId = (n, name = jane) => [h(n), `Developer ID Application: ${name}`]
+
+test('rehearsal starts without Node type stripping and reaches the missing DMG check', () => {
+  const flags = process.allowedNodeEnvironmentFlags.has('--no-experimental-strip-types') ? ['--no-experimental-strip-types'] : []
+  const run = spawnSync(process.execPath, [...flags, '--input-type=module', '-e', `
+    import assert from 'node:assert/strict'
+    import childProcess from 'node:child_process'
+    import fs from 'node:fs'
+    import {syncBuiltinESMExports} from 'node:module'
+
+    const {existsSync} = fs
+    fs.existsSync = (file) => typeof file === 'string' && file.endsWith('.dmg') ? false : existsSync(file)
+    childProcess.spawnSync = (cmd, args) => {
+      assert.deepEqual([cmd, args], ['hdiutil', ['info']])
+      return {stdout: ''}
+    }
+    syncBuiltinESMExports()
+    await import(${JSON.stringify(new URL('./rehearse.mjs', import.meta.url).href)})
+  `], {env: {PATH: process.env.PATH}, encoding: 'utf8', timeout: 10_000})
+  assert.equal(run.status, 1, run.error ?? run.stderr)
+  assert.match(run.stdout, /\| failed \| FAIL \|  \| no DMG at /, run.stderr)
+  assert.match(run.stdout, /\| clean up \| pass \|/)
+})
 
 test('developer ids keep each Developer ID Application certificate once, by SHA-1, with its name', () => {
   const ids = developerIds(listing([h(1), 'Screenscribe Dev'], devId(3), [h(2), `Apple Development: ${jane}`], devId(3)))
@@ -156,19 +180,36 @@ function tree() {
 }
 
 test('the installed closure follows symlinks to each dependency and peer as installed', () => {
-  const {app} = tree()
+  const {root, app} = tree()
   const picked = installedClosure([['a', app]])
-  assert.deepEqual([...picked].map(([n, {version}]) => [n, version]), [['a', '1.0.0'], ['b', '2.0.0'], ['c', '3.0.0']])
-  assert.match(picked.get('b').dir, /store\/a@1\/node_modules\/b$/)
-  assert.match(picked.get('c').dir, /store\/c@3\/node_modules\/c$/)
+  assert.deepEqual([...picked.keys()], ['node_modules/a', 'node_modules/a/node_modules/b', 'node_modules/a/node_modules/c'])
+  assert.match(picked.get('node_modules/a/node_modules/b'), /store\/a@1\/node_modules\/b$/)
+  assert.match(picked.get('node_modules/a/node_modules/c'), /store\/c@3\/node_modules\/c$/)
+  const shared = installedClosure([['a', app], ['c', join(root, 'store/c@3')]])
+  assert.equal(shared.get('node_modules/c'), picked.get('node_modules/a/node_modules/c'))
+  assert.equal(shared.has('node_modules/a/node_modules/c'), false)
 })
 
-test('the installed closure refuses a missing dependency and two versions of one package', () => {
+test('the packaged dependency tree retains both installed versions when callers need different versions', () => {
+  const {root, app, pkg} = tree()
+  const other = join(root, 'other')
+  pkg(join(other, 'node_modules/b'), {version: '9.0.0'})
+  const staged = join(root, 'staged')
+  for (const [path, dir] of installedClosure([['a', app], ['b', other]])) cpSync(dir, join(staged, path), {recursive: true})
+  assert.equal(createRequire(join(staged, 'index.js'))('b/package.json').version, '9.0.0')
+  assert.equal(createRequire(join(staged, 'node_modules/a/index.js'))('b/package.json').version, '2.0.0')
+  assert.throws(() => installedClosure([['b', join(root, 'store/a@1')], ['b', other]]), /conflicting installs for b/)
+})
+
+test('the installed closure skips an absent optional peer and refuses an absent required dependency', () => {
   const {root, app, pkg} = tree()
   assert.throws(() => installedClosure([['nope', app]]), /nope is not installed/)
-  pkg(join(root, 'store/a@1/node_modules/b'), {version: '2.0.0', peerDependencies: {gone: '1'}})
-  assert.throws(() => installedClosure([['a', app]]), /gone is not installed/)
-  pkg(join(root, 'store/a@1/node_modules/b'), {version: '2.0.0'})
-  pkg(join(root, 'other/node_modules/b'), {version: '9.0.0'})
-  assert.throws(() => installedClosure([['a', app], ['b', join(root, 'other')]]), /two versions of b: 2.0.0 and 9.0.0/)
+  const b = join(root, 'store/a@1/node_modules/b')
+  const optional = {version: '2.0.0', peerDependencies: {gone: '1'}, peerDependenciesMeta: {gone: {optional: true}}}
+  pkg(b, optional)
+  assert.equal(installedClosure([['a', app]]).size, 3)
+  pkg(join(root, 'store/a@1/node_modules/gone'), {version: '1.0.0'})
+  assert.equal(installedClosure([['a', app]]).size, 4)
+  pkg(b, {...optional, peerDependencies: {missing: '1'}})
+  assert.throws(() => installedClosure([['a', app]]), /missing is not installed/)
 })

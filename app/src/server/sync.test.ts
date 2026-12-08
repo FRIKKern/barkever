@@ -33,8 +33,8 @@ function backend(t: TestContext, ...replies: Response[]) {
 
 test('an incomplete exact lookup cannot stand in for a missing document or an already-applied delete', async (t) => {
   const calls = backend(t, page([], true), page([draft], true))
-  await assert.rejects(docsById('note', [note._id]), /Barkpark.*query/)
-  await assert.rejects(mutate([remove]), /Barkpark.*query/)
+  await assert.rejects(docsById('note', [note._id]), {status: 502, message: /invalid lookup reply/})
+  await assert.rejects(mutate([remove]), {status: 502, message: /invalid lookup reply/})
   assert.equal(calls.callCount(), 2)
 })
 
@@ -46,14 +46,17 @@ test('a manifest refuses an empty nonterminal page and counts need an explicit t
 
 test('exact lookups reject malformed identity metadata and unexpected rows', async (t) => {
   backend(t, page([{...note, _rev: null}]), page([other]), Response.json({result: {documents: []}}), new Response('unavailable'))
-  for (let attempt = 0; attempt < 4; attempt++) {
-    await assert.rejects(docsById('note', [note._id]), /Barkpark.*query/)
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await assert.rejects(docsById('note', [note._id]), {status: 502, message: /invalid lookup reply/})
   }
+  await assert.rejects(docsById('note', [note._id]), {status: 502, message: /invalid JSON on GET .*query/})
 })
 
 test('an expanded delete keeps write results aligned and an absent delete is a no-op', async (t) => {
   const gone = {delete: {type: 'note', id: 'gone'}}
-  const calls = backend(t, page([draft, note]), Response.json({results: [draft, note, other].map((document) => ({document}))}))
+  const calls = backend(t, page([draft, note]), Response.json({results: [
+    {id: draft._id, operation: 'delete'}, {id: note._id, operation: 'delete', document: note}, {document: other},
+  ]}))
   assert.deepEqual(await mutate([gone, remove, create]), {status: 200, docs: [null, null, other]})
   const init = calls.calls[1].arguments[1]
   assert.deepEqual(JSON.parse(String(init?.body)).mutations, [
@@ -66,7 +69,9 @@ test('an expanded delete keeps write results aligned and an absent delete is a n
 test('malformed mutation success never acknowledges deletes or acknowledges a different document', async (t) => {
   backend(t,
     page([draft, note]), Response.json({results: [{document: draft}]}),
-    page([draft, note]), Response.json({results: [{document: draft}, {document: draft}]}),
+    page([draft, note]), Response.json({results: [
+      {id: draft._id, operation: 'delete'}, {id: note._id, operation: 'delete', document: draft},
+    ]}),
     Response.json({results: [{document: note}]}),
     Response.json({results: [{document: null}]}),
   )

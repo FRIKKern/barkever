@@ -34,8 +34,10 @@ async function settleNote(id: string, theirs: NoteDoc | null, decide: Decide, an
   const tx = (await db()).transaction([...NOTE_STORES, 'meta'] as const, 'readwrite')
   const [notes, rows, outbox] = [tx.objectStore('notes'), tx.objectStore('rows'), tx.objectStore('outbox')]
   const [note, entry] = await Promise.all([notes.get(id), outbox.get(id)])
-  const verdict = decide(knownOf(entry, note?._rev))
+  const known = knownOf(entry, note?._rev)
+  const verdict = decide(known)
   if (verdict !== 'apply') return tx.done.then(() => verdict)
+  if (entry && known !== undefined && known === theirs?._rev) return tx.done.then(() => verdict)
   const show = (next: NoteDoc | null) => {
     if (!next) {
       void notes.delete(id)
@@ -58,16 +60,17 @@ async function settleNote(id: string, theirs: NoteDoc | null, decide: Decide, an
     ? preserveBlind(previous, theirs, reconciled, timestamp, me, mine)
     : reconciled
   const settled = merged && theirs ? sameContent(merged, theirs) : merged === theirs
+  const rebased = known !== theirs?._rev
   if (settled) {
     if (entry) void outbox.delete(id)
     show(theirs)
   } else {
-    void outbox.put({...(entry ?? {id, v: 1, at}), base: theirs, sent: undefined, delete: merged ? undefined : true})
+    void outbox.put({...(entry ?? {id, v: 1, at}), ...(rebased && {sent: undefined, failed: undefined}), base: theirs, delete: merged ? undefined : true})
     show(merged && {...merged, _id: id, _type: 'note', _rev: theirs?._rev})
   }
   if (touchedByOthers(theirs, me)) void tx.objectStore('meta').delete(madeKey(id))
   await tx.done
-  if (!settled && merged !== reconciled) notify({kind: 'remote', ids: [id], queued: true})
+  if (!settled && (merged !== reconciled || (rebased && entry?.failed))) notify({kind: 'remote', ids: [id], queued: true})
   else if (announce) notify({kind: 'remote', ids: [id]})
   return verdict
 }
@@ -104,7 +107,7 @@ const RETRY_MAX_MS = 5 * 60_000
 export async function fail(sent: Entry, why: string): Promise<void> {
   const tx = (await db()).transaction('outbox', 'readwrite')
   const entry = await tx.store.get(sent.id)
-  if (!entry || entry.v !== sent.v) return tx.done
+  if (!entry || entry.v !== sent.v || entry.base?._rev !== sent.base?._rev) return tx.done
   const n = (entry.failed?.n ?? 0) + 1
   const failed: Failure = {n, retryAt: Date.now() + Math.min(RETRY_MS * 2 ** (n - 1), RETRY_MAX_MS), why}
   void tx.store.put({...entry, failed})

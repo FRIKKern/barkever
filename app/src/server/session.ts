@@ -20,7 +20,7 @@ const usableToken = (token: unknown): token is string => typeof token === 'strin
 let secret: string | undefined
 function sessionSecret(): string {
   if (secret) return secret
-  const set = process.env.BARKEVER_SESSION_SECRET
+  const set = process.env.BARKEVER_SESSION_SECRET?.trim()
   if (set && set.length < 32) throw new Error('BARKEVER_SESSION_SECRET needs 32 or more random characters')
   if (!set) console.warn('[session] BARKEVER_SESSION_SECRET is not set: sign-ins end when this server restarts')
   return (secret = set || randomBytes(32).toString('base64url'))

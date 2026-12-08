@@ -5,8 +5,11 @@ import {newDevice, use} from '../chaos/fake-db.ts'
 import {mergeLocal, reconcile} from './merge.ts'
 import {blockText, type Block} from '../lib/model.ts'
 import type {NoteDoc as Note} from './note.ts'
+import type {Entry} from './db.ts'
+import {onChange, type Change} from './bus.ts'
 
-const {ack, settle} = await import('./settle.ts')
+const {ack, fail, settle} = await import('./settle.ts')
+const {dismissVersion, keepVersion} = await import('./local.ts')
 
 const AT = '2026-10-29T12:00:00.000Z'
 const ME = 'dev-me'
@@ -74,4 +77,64 @@ test('a push refused before the base moved on never counts as landed later: anot
   await settle('note', 'n1', tagged(note('r5', 'T', 'A', [p('a', 'one')]), ['r2']), () => 'apply')
   const n = d.stores.notes.get('n1') as Note
   assert.deepEqual([n.tags, n.body?.blocks.map(blockText)], [['r2'], ['one more']])
+})
+
+test('a new server revision wakes a backed-off edit', async () => {
+  const d = newDevice(ME)
+  use(d)
+  const base = note('r1', 'T')
+  const mine = {...base, title: 'Typed offline'}
+  const sent: Entry = {id: 'n1', base, v: 1, at: 0, sent: [mine], failed: {n: 6, retryAt: Date.now() + 120_000, why: 'offline'}}
+  d.stores.notes.set('n1', mine)
+  d.stores.outbox.set('n1', sent)
+  const changes: Change[] = []
+  const off = onChange((change) => changes.push(change))
+  try {
+    await settle('note', 'n1', {...base, _rev: 'r2', tags: ['river']}, () => 'apply', false)
+    const rebased = d.stores.outbox.get('n1') as Entry
+    assert.deepEqual([rebased.base?._rev, rebased.v, rebased.sent, rebased.failed], ['r2', 1, undefined, undefined])
+    assert.deepEqual(changes, [{kind: 'remote', ids: ['n1'], queued: true}])
+  } finally {
+    off()
+  }
+})
+
+test('an older push failure cannot delay an edit after its server revision changed', async () => {
+  const d = newDevice(ME)
+  use(d)
+  const base = note('r1', 'T')
+  const mine = {...base, title: 'Typed offline'}
+  const sent: Entry = {id: 'n1', base, v: 1, at: 0, sent: [mine]}
+  d.stores.notes.set('n1', mine)
+  d.stores.outbox.set('n1', sent)
+  await settle('note', 'n1', {...base, _rev: 'r2', tags: ['river']}, () => 'apply')
+  const rebased = d.stores.outbox.get('n1') as Entry
+  assert.deepEqual([rebased.base?._rev, rebased.v], ['r2', 1])
+  await fail(sent, 'late failure for r1')
+  assert.deepEqual(d.stores.outbox.get('n1'), rebased)
+})
+
+test('fetching the same revision keeps in-flight push evidence and backoff', async () => {
+  const d = newDevice(ME)
+  use(d)
+  const base = note('r1', 'T')
+  const mine = {...base, title: 'Typed offline'}
+  const sent: Entry = {id: 'n1', base, v: 1, at: 0, sent: [mine], failed: {n: 1, retryAt: 12345, why: 'offline'}}
+  d.stores.notes.set('n1', mine)
+  d.stores.outbox.set('n1', sent)
+  await settle('note', 'n1', base, () => 'apply')
+  assert.deepEqual(d.stores.outbox.get('n1'), sent)
+})
+
+test('keeping or dismissing a version already gone leaves the replica and outbox alone', async () => {
+  const d = newDevice(ME)
+  use(d)
+  const current = {...note('r2', 'Already resolved'), _gen: 3}
+  d.stores.notes.set('n1', current)
+  await keepVersion('n1', 'gone', {title: 'Older view'})
+  assert.deepEqual(d.stores.notes.get('n1'), current)
+  assert.equal(d.stores.outbox.size, 0)
+  await dismissVersion('n1', 'gone')
+  assert.deepEqual(d.stores.notes.get('n1'), current)
+  assert.equal(d.stores.outbox.size, 0)
 })

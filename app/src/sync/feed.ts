@@ -56,8 +56,13 @@ export async function openFeed(onSuspect: (type: DocType, id: string) => void): 
       }
       const id = bare(f.documentId)
       const doc = f.result
-      if (f.mutation !== 'delete' && (typeof doc?._id !== 'string' || bare(doc._id) !== id || doc._type !== type || typeof doc._rev !== 'string' || !doc._rev)) {
-        throw new Error('Barkpark returned an invalid mutation document')
+      if (f.mutation !== 'delete') {
+        if (typeof doc?._id !== 'string' || bare(doc._id) !== id || doc._type !== type) {
+          throw new Error('Barkpark returned an invalid mutation document')
+        }
+        if (typeof f.rev !== 'string' || !f.rev.length || f.rev !== doc._rev) {
+          throw new Error('Barkpark returned an invalid mutation frame revision')
+        }
       }
       const verdict = await settle(type, id, f.mutation === 'delete' ? null : fromServer(doc), decideFor(f), !catchingUp)
       if (verdict === 'suspect') onSuspect(type, id)

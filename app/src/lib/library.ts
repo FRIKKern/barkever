@@ -41,16 +41,21 @@ const STARS = 'stars'
 const withStars = (list: string[], stars: Stars) => [...list.filter((x) => stars[x] !== false), ...Object.keys(stars).filter((x) => stars[x] && !list.includes(x))]
 const pendingStars = async () => ((await (await db()).get('meta', STARS)) as Stars | undefined) ?? {}
 
-async function editStars(edit: (s: Stars) => void) {
+async function editStars(edit: (s: Stars) => void, shortcuts?: string[]) {
   const tx = (await db()).transaction('meta', 'readwrite')
-  const stars = ((await tx.store.get(STARS)) as Stars | undefined) ?? {}
+  const stars = {...((await tx.store.get(STARS)) as Stars | undefined)}
   edit(stars)
+  if (shortcuts) {
+    const cached = (await tx.store.get('prefs')) as Prefs | undefined
+    await tx.store.put({recents: cached?.recents ?? [], shortcuts}, 'prefs')
+  }
   await tx.store.put(stars, STARS)
   await tx.done
 }
 
 const STAR_RETRY_MS = 2000
 const STAR_RETRY_MAX_MS = 5 * 60_000
+const lockedStars = <T>(run: () => Promise<T>): Promise<T> => navigator.locks.request(`${replicaKey()}-stars`, run)
 let retries = 0
 let retry: ReturnType<typeof setTimeout> | undefined
 
@@ -70,20 +75,17 @@ async function sendAll(): Promise<{shortcuts?: string[]; failed: boolean; droppe
     const on = stars[id]
     try {
       const answer = await starFn({data: {id, on}})
+      await editStars((s) => s[id] === on && delete s[id], answer.shortcuts)
       shortcuts = answer.shortcuts
       if (answer.refused) {
         dropped.push({id, on})
         console.warn(`stars: Barkpark refused ${on ? 'starring' : 'unstarring'} ${id} (${answer.refused}); dropped`)
       }
-      await editStars((s) => s[id] === on && delete s[id])
     } catch (e) {
       failed = true
       console.warn(`stars: ${id} did not reach Barkpark; kept to retry`, e)
     }
   }
-  const d = await db()
-  const cached = (await d.get('meta', 'prefs')) as Prefs | undefined
-  if (shortcuts && cached) await d.put('meta', {...cached, shortcuts}, 'prefs')
   return {shortcuts, failed, dropped}
 }
 
@@ -95,8 +97,11 @@ let otherTabs: BroadcastChannel | undefined
 async function sendStars(qc: QueryClient) {
   clearTimeout(retry)
   await db()
-  const {shortcuts, failed, dropped} = await navigator.locks.request(`${replicaKey()}-stars`, sendAll)
-  if (shortcuts) setPrefs(qc, {shortcuts: withStars(shortcuts, await pendingStars())})
+  const {failed, dropped} = await lockedStars(async () => {
+    const result = await sendAll()
+    if (result.shortcuts) setPrefs(qc, {shortcuts: withStars(result.shortcuts, await pendingStars())})
+    return result
+  })
   if (dropped.length) {
     showDropped(qc, dropped)
     otherTabs?.postMessage(dropped)
@@ -107,15 +112,17 @@ async function sendStars(qc: QueryClient) {
 
 async function loadPrefs(): Promise<Prefs> {
   const d = await db()
-  const stars = await pendingStars()
-  let prefs: Prefs
-  try {
-    prefs = await fetchPrefs()
-    await d.put('meta', prefs, 'prefs')
-  } catch {
-    prefs = ((await d.get('meta', 'prefs')) as Prefs | undefined) ?? {shortcuts: [], recents: []}
+  const load = async () => {
+    let prefs: Prefs
+    try {
+      prefs = await fetchPrefs()
+      await d.put('meta', prefs, 'prefs')
+    } catch {
+      prefs = ((await d.get('meta', 'prefs')) as Prefs | undefined) ?? {shortcuts: [], recents: []}
+    }
+    return {...prefs, shortcuts: withStars(prefs.shortcuts, await pendingStars())}
   }
-  return {...prefs, shortcuts: withStars(prefs.shortcuts, {...stars, ...(await pendingStars())})}
+  return globalThis.navigator?.locks ? lockedStars(load) : load()
 }
 
 export const prefsQuery = queryOptions({queryKey: ['prefs'], staleTime: 30_000, networkMode: 'always', queryFn: loadPrefs})
@@ -136,11 +143,16 @@ export const followReplica = (qc: QueryClient) =>
 
 const setPrefs = (qc: QueryClient, patch: Partial<Prefs>) => qc.setQueryData<Prefs>(prefsQuery.queryKey, (p) => p && {...p, ...patch})
 
+let recentWrites = Promise.resolve()
+
 export function rememberRecent(qc: QueryClient, id: string) {
   const p = qc.getQueryData<Prefs>(prefsQuery.queryKey)
   if (p?.recents[0] === id) return
   if (p) setPrefs(qc, {recents: [id, ...p.recents.filter((x) => x !== id)]})
-  pushRecentFn({data: id}).then((recents) => setPrefs(qc, {recents}), keepLocal)
+  const queued = recentWrites.then(() => pushRecentFn({data: id})).then((recents) => {
+    if (recentWrites === queued) setPrefs(qc, {recents})
+  }, keepLocal)
+  recentWrites = queued
 }
 
 export function star(qc: QueryClient, id: string, on: boolean) {

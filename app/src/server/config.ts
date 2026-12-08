@@ -15,8 +15,9 @@ export function barkparkConfig(env: NodeJS.ProcessEnv = process.env) {
     if (!v) throw new Error(`missing ${key} (see app/.env.example)`)
     return v
   }
-  const url = URL.parse(need('BARKPARK_URL'))
-  if (!url || !['http:', 'https:'].includes(url.protocol) || url.href !== `${url.origin}/`) {
+  const raw = need('BARKPARK_URL')
+  const url = /^https?:\/\/[^/?#@\\\s]+\/?$/i.test(raw) ? URL.parse(raw) : null
+  if (!url || url.href !== `${url.origin}/`) {
     throw new Error('Set BARKPARK_URL to the Barkpark server origin (see app/.env.example).')
   }
   return {
