@@ -3,7 +3,8 @@ import type {ServerDoc} from '../server/sync'
 import {validEventId} from './cursor'
 
 export type Frame = {eventId: number; mutation: string; type: string; documentId: string; rev: string; previousRev: string | null; result: ServerDoc}
-type Stream = {opened: Promise<boolean>; caughtUp: Promise<boolean>; closed: Promise<void>; close: () => void}
+type CloseReason = 'closed' | 'frame'
+type Stream = {opened: Promise<boolean>; caughtUp: Promise<boolean>; closed: Promise<CloseReason>; close: () => void}
 
 const QUIET_MS = 1000
 
@@ -12,21 +13,22 @@ export function openStream(since: number | null, onFrame: (f: Frame) => void | P
   let welcomed = false
   let ended = false
   let last = performance.now()
-  let finish!: () => void
+  let finish!: (reason: CloseReason) => void
   let welcome!: (ok: boolean) => void
-  const closed = new Promise<void>((r) => (finish = r))
+  const closed = new Promise<CloseReason>((r) => (finish = r))
   const opened = new Promise<boolean>((r) => (welcome = r))
   void closed.then(() => welcome(false))
-  const close = () => {
+  const stop = (reason: CloseReason) => {
     if (ended) return
     ended = true
     es.close()
-    finish()
+    finish(reason)
   }
+  const close = () => stop('closed')
   const failFrame = (error: unknown) => {
     if (ended) return
     console.warn('sync frame', error instanceof SyntaxError ? 'Barkpark returned invalid mutation JSON' : error)
-    close()
+    stop('frame')
   }
   es.addEventListener('welcome', () => {
     if (ended) return

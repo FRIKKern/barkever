@@ -44,6 +44,7 @@ test('a malformed frame closes the connection before it can reach the feed', asy
   send('{"eventId":"11","type":"note"}')
   assert.equal(source.closed, true)
   assert.equal(received.mock.callCount(), 0)
+  assert.equal(await connection.closed, 'frame')
   assert.equal(await connection.opened, false)
   assert.equal(await connection.caughtUp, false)
 })
@@ -62,7 +63,7 @@ test('a rejected frame apply closes an opened stream and lets sync reconnect', a
   send('{"eventId":11,"type":"note"}')
   await Promise.resolve()
   assert.equal(source.closed, true)
-  await connection.closed
+  assert.equal(await connection.closed, 'frame')
   assert.equal(await connection.caughtUp, false)
   send('{"eventId":12,"type":"note"}')
   assert.deepEqual(received, [11])

@@ -2,13 +2,20 @@ import {notify} from '../replica/bus'
 import {db} from '../replica/db'
 import {settle, type Decide} from '../replica/settle'
 import {bare, fromServer, type DocType} from '../replica/note'
-import {keeper} from './cursor'
+import {keeper, type Kept} from './cursor'
 import type {Frame} from './stream'
 
 const SAVE_MS = 300
 const TYPES = new Set<string>(['note', 'notebook'])
 
-type Feed = {since: number | null; onFrame: (f: Frame) => Promise<void>; drained: () => Promise<void>; caughtUp: () => void; close: () => Promise<void>}
+type Feed = {
+  since: number | null
+  onFrame: (f: Frame) => Promise<void>
+  drained: () => Promise<void>
+  caughtUp: () => void
+  commitRecovery: () => Promise<void>
+  close: (options?: {discardPending?: boolean}) => Promise<void>
+}
 
 const decideFor = (f: Frame): Decide => {
   const prev = f.previousRev ?? undefined
@@ -16,22 +23,30 @@ const decideFor = (f: Frame): Decide => {
   return (known) => (known === f.rev ? 'skip' : known === prev ? 'apply' : 'suspect')
 }
 
-export async function openFeed(onSuspect: (type: DocType, id: string) => void): Promise<Feed> {
+export async function openFeed(onSuspect: (type: DocType, id: string) => void, {recover = false} = {}): Promise<Feed> {
   const d = await db()
   const cursor = keeper(
-    {cursor: ((await d.get('meta', 'cursor')) as number | undefined) ?? null, seen: ((await d.get('meta', 'seen')) as number[] | undefined) ?? []},
+    recover ? {cursor: null, seen: []} : {
+      cursor: ((await d.get('meta', 'cursor')) as number | undefined) ?? null,
+      seen: ((await d.get('meta', 'seen')) as number[] | undefined) ?? [],
+    },
     () => performance.now(),
   )
   let chain = Promise.resolve()
   let saving: ReturnType<typeof setTimeout> | undefined
+  let canSave = !recover
 
+  const write = async (kept: Kept) => {
+    const tx = d.transaction('meta', 'readwrite')
+    await Promise.all([tx.store.put(kept.cursor, 'cursor'), tx.store.put(kept.seen, 'seen'), tx.done])
+  }
   const keep = async () => {
     clearTimeout(saving)
+    if (!canSave) return
     const kept = cursor.keep()
     if (kept.due !== undefined) saving = setTimeout(checkpoint, kept.due)
     try {
-      const tx = d.transaction('meta', 'readwrite')
-      await Promise.all([tx.store.put(kept.cursor, 'cursor'), tx.store.put(kept.seen, 'seen'), tx.done])
+      await write(kept)
     } catch (e) {
       console.warn('sync cursor', e)
     }
@@ -41,6 +56,7 @@ export async function openFeed(onSuspect: (type: DocType, id: string) => void): 
     void queued.then(() => { if (queued === chain) void keep() }, () => {})
   }
   const save = () => {
+    if (!canSave) return
     clearTimeout(saving)
     saving = setTimeout(checkpoint, SAVE_MS)
   }
@@ -83,8 +99,13 @@ export async function openFeed(onSuspect: (type: DocType, id: string) => void): 
     onFrame: (f) => chain = chain.then(() => apply(f)),
     drained: () => chain,
     caughtUp,
-    close: () => {
-      cursor.stop()
+    commitRecovery: async () => {
+      await write({cursor: null, seen: []})
+      canSave = true
+      save()
+    },
+    close: (options) => {
+      cursor.stop(options)
       caughtUp()
       return chain.then(keep, () => {
         cursor.stop({discardPending: true})
