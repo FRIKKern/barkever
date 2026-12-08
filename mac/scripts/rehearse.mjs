@@ -2,20 +2,26 @@
 import {_electron as electron} from '@playwright/test'
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
-import {existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
+import {constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
 import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {NONE} from '../src/ai/messages.mjs'
 import {installFakeBin} from '../test/fake-bin.mjs'
 import {failedRequests} from './failed-requests.mjs'
-import {signedBy} from './signature.mjs'
+import {adHocDmgDigest, assessApp, sha256, verifyApp, verifyDmg, verifyUnsignedDmg} from './signature.mjs'
+import {rehearsalIdentity} from './signing.mjs'
+
+const args = process.argv.slice(2)
+if (args.length && (args.length !== 1 || !['--ad-hoc', '--release'].includes(args[0]))) throw new Error('Usage: node mac/scripts/rehearse.mjs [--ad-hoc|--release]')
 
 const MAC = fileURLToPath(new URL('..', import.meta.url))
 const {version} = JSON.parse(readFileSync(join(MAC, 'package.json'), 'utf8'))
-const dmg = join(MAC, 'dist', `Barkever-${version}-${process.arch}.dmg`)
+const name = `Barkever-${version}-${process.arch}.dmg`
+const dmg = join(MAC, 'dist', name)
 const shot = join(MAC, 'dist', 'rehearsal.png')
 const root = mkdtempSync('/tmp/barkever-rehearsal-')
 const home = join(root, 'home')
+const image = join(root, name)
 const mount = join(root, 'mount')
 const app = join(root, 'Applications', 'Barkever.app')
 const data = join(home, 'Library', 'Application Support', 'Barkever')
@@ -39,28 +45,26 @@ const step = async (name, fn) => {
 let barkever
 let child
 try {
+  const identity = rehearsalIdentity(process.env, args[0])
+  const adHoc = identity === '-'
   if (!existsSync(dmg)) throw new Error(`no DMG at ${dmg}; run node mac/scripts/build.mjs first`)
-  await step('mount DMG', () => (sh('hdiutil', ['attach', dmg, '-nobrowse', '-readonly', '-mountpoint', mount]), dmg))
+  copyFileSync(dmg, image, constants.COPYFILE_FICLONE)
+  if (adHoc) {
+    if (!existsSync(adHocDmgDigest)) throw new Error('No local ad hoc DMG checksum. Run node mac/scripts/build.mjs first.')
+    if (readFileSync(adHocDmgDigest, 'utf8') !== `${await sha256(image)}\n`) throw new Error('ad hoc DMG does not match the local build')
+    verifyUnsignedDmg(image)
+  } else {
+    await step('DMG signature, stapler validate and spctl --assess', () => verifyDmg(image, identity))
+  }
+  await step('mount DMG', () => (sh('hdiutil', ['attach', image, '-nobrowse', '-readonly', '-mountpoint', mount]), dmg))
   await step('copy to Applications', () => {
     mkdirSync(dirname(app))
     sh('ditto', [join(mount, 'Barkever.app'), app])
     sh('hdiutil', ['detach', mount])
     return app
   })
-  const signer = signedBy(sh('codesign', ['-dv', '--verbose=2', app]))
-  await step('codesign --verify --deep --strict', () => (sh('codesign', ['--verify', '--deep', '--strict', app]), signer.label))
-  await step('hardened runtime flag', () => {
-    if (!signer.runtime) throw new Error('the runtime flag is not set')
-    return 'flags include runtime'
-  })
-  if (signer.developerId) {
-    await step('spctl --assess --type execute', () => {
-      const said = sh('spctl', ['--assess', '--type', 'execute', '--verbose', app])
-      if (!said.includes('source=Notarized Developer ID')) throw new Error(`spctl did not see a notarized Developer ID: ${said.trim()}`)
-      return 'accepted, source=Notarized Developer ID'
-    })
-    await step('xcrun stapler validate', () => sh('xcrun', ['stapler', 'validate', app]).trim().split('\n').pop())
-  }
+  await step('app signature, codesign --verify --deep --strict and hardened runtime', () => verifyApp(app, identity))
+  if (!adHoc) await step('spctl --assess --type execute', () => assessApp(app))
   await step('launch with an empty home and Finder PATH', async () => {
     mkdirSync(home)
     mkdirSync(tmp)
