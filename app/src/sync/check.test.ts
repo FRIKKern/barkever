@@ -95,6 +95,18 @@ test('a malformed note rejects the entire refetch batch and keeps an uncertain d
     encodedListInlineChildren: {body: {blocks: [{
       id: 'list1', type: 'list', task: true, items: ['[{"type":"strong","children":"old"}]'],
     }]}},
+    encodedNonFiniteTextValue: {body: {blocks: [{
+      id: 'list1', type: 'list', items: ['[{"type":"strong","children":[{"type":"text","value":-1e309}]}]'],
+    }]}},
+    encodedBooleanTextValue: {body: {blocks: [{
+      id: 'list1', type: 'list', items: ['[{"type":"strong","children":[{"type":"text","value":true}]}]'],
+    }]}},
+    encodedNumericWrapperValue: {body: {blocks: [{
+      id: 'list1', type: 'list', items: ['[{"type":"strong","value":42,"children":[{"type":"text","value":42}]}]'],
+    }]}},
+    encodedNestedInlineChildren: {body: {blocks: [{
+      id: 'list1', type: 'list', items: ['[{"type":"strong","children":[{"type":"text","value":42},{"type":"em","children":"old"}]}]'],
+    }]}},
     nestedInlineChildren: {body: {blocks: [{
       id: 'list1', type: 'list', items: [[{type: 'strong', children: [{type: 'link', children: {legacy: 'keep'}}]}]],
     }]}},
@@ -214,6 +226,7 @@ test('refetch preserves the legacy list shapes the editor reads or skips', async
       {content: [{type: 'strong', children: [{type: 'text', value: 'Bold'}]}, null, {type: 'text', value: 'Kept'}]},
       [null, {type: 'text', value: 'Inline item'}], 'Plain item', null, 5, true,
       '[{"type":"strong","children":[{"type":"text","value":"Bold"}]}]',
+      '[{"type":"strong","children":[{"type":"text","value":42}]}]',
       '[]', '[["draft"],{"type":"strong","children":"old"}]', '{"line":"Harbor"}',
       {text: '[{"type":"strong","children":"old"}]', checked: true},
     ],

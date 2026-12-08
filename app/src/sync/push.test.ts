@@ -135,6 +135,7 @@ for (const stale of [false, true]) {
     const otherItems = [
       'Plain item', '[Draft checklist', '[null,{"type":"strong","children":"old"}]',
       ' [{"type":"strong","children":[{"type":"text","value":"Bold"}]},null]',
+      ' [{"type":"strong","children":[{"type":"text","value":42}]}] ',
     ]
     const checklist = {id: 'l1', type: 'list', task: true, items: [item, ...otherItems]}
     const healthy = {...written('n1', 'r1'), title: 'Old', tags: [], links: [], body: {blocks: []}}
@@ -213,6 +214,15 @@ test('an invalid write reply acknowledges none of the batch', async (t) => {
       id: 'l1', type: 'list', task: true, items: ['[{"type":"strong","children":"old"}]'],
     }]}}]],
   ]
+  const invalidEncodedItems = [
+    ['non-finite encoded text value', '[{"type":"strong","children":[{"type":"text","value":1e309}]}]'],
+    ['boolean encoded text value', '[{"type":"strong","children":[{"type":"text","value":true}]}]'],
+    ['numeric encoded wrapper value', '[{"type":"strong","value":42,"children":[{"type":"text","value":42}]}]'],
+    ['malformed nested encoded inline children', '[{"type":"strong","children":[{"type":"text","value":42},{"type":"em","children":"old"}]}]'],
+  ]
+  for (const [name, item] of invalidEncodedItems) {
+    replies.push([name, [written('n1'), {...written('n2'), body: {blocks: [{id: 'l1', type: 'list', items: [item]}]}}]])
+  }
   for (const [name, docs] of replies) {
     await t.test(name, async () => {
       const ids = ['n1', 'n2']
