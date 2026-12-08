@@ -11,12 +11,15 @@ export function seal(data: object, secret: string): string {
 }
 
 export function unseal<T>(sealed: string, secret: string): T | undefined {
-  const [version, iv, body, tag] = sealed.split('.')
-  if (version !== VERSION || !iv || !body || !tag) return undefined
+  const [version, ...encoded] = sealed.split('.')
+  if (version !== VERSION || encoded.length !== 3) return undefined
+  const [iv, body, tag] = encoded.map((part) => Buffer.from(part, 'base64url'))
+  if (iv.length !== 12 || !body.length || tag.length !== 16) return undefined
+  if ([iv, body, tag].some((part, i) => part.toString('base64url') !== encoded[i])) return undefined
   try {
-    const decipher = createDecipheriv('aes-256-gcm', key(secret), Buffer.from(iv, 'base64url'), {authTagLength: 16})
-    decipher.setAuthTag(Buffer.from(tag, 'base64url'))
-    return JSON.parse(Buffer.concat([decipher.update(Buffer.from(body, 'base64url')), decipher.final()]).toString('utf8')) as T
+    const decipher = createDecipheriv('aes-256-gcm', key(secret), iv, {authTagLength: 16})
+    decipher.setAuthTag(tag)
+    return JSON.parse(Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8')) as T
   } catch {
     return undefined
   }

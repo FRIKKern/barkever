@@ -32,6 +32,12 @@ export function bpFetch(path: string, init: RequestInit = {}): Promise<Response>
 
 export async function bpJson<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   const res = await bpFetch(path, {method, body: body === undefined ? undefined : JSON.stringify(body), signal})
-  if (!res.ok) throw new BarkparkError(res.status, `Barkpark ${res.status} on ${method} ${path.split('?')[0]}`)
-  return (await res.json()) as T
+  const request = `${method} ${path.split('?')[0]}`
+  if (!res.ok) throw new BarkparkError(res.status, `Barkpark ${res.status} on ${request}`)
+  try {
+    return await res.json() as T
+  } catch {
+    signal?.throwIfAborted()
+    throw new BarkparkError(502, `Barkpark returned invalid JSON on ${request}`)
+  }
 }
