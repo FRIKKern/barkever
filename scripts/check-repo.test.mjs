@@ -862,6 +862,70 @@ for (const tag of ["title", "textarea", "style", "xmp", "iframe", "noembed", "no
   });
 }
 
+test("README suppresses GFM autolinks until an enclosing inactive link bracket closes", () => {
+  const readme = [
+    "[wrapper [inner](guide.md) https://example.test/![Logo](missing-logo.svg)]",
+    "[wrapper [inner][guide] ftp://example.test/![Other](missing-other.svg)]",
+    "https://example.test/![Literal](missing-example.svg)",
+    "",
+    "[guide]: guide.md",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-logo.svg" is not a tracked file',
+    'README.md: image target "missing-other.svg" is not a tracked file',
+  ]);
+});
+
+test("README does not consume a destination or title for an inactive nested link", () => {
+  const readme = [
+    '![[[inner](guide.md)](guide.md "title ] here")](missing-logo.svg)',
+    '![[[inner][guide]](guide.md "title ] here")](missing-reference-logo.svg)',
+    "![Real](missing-real.svg)",
+    "",
+    "[guide]: guide.md",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-real.svg" is not a tracked file',
+  ]);
+});
+
+test("README checks reference image targets and ignores images in a resolved description", () => {
+  const readme = [
+    "![Logo ![Example](missing-example.svg)][hero]",
+    "![Collapsed][] and ![Shortcut]",
+    "![Duplicate]",
+    "![Straße][STRASSE]",
+    "![Unresolved ![Visible](missing-inner.svg)][unknown]",
+    "",
+    " > [hero]: docs/img/hero-light.webp",
+    "",
+    "[collapsed]: missing-collapsed.svg",
+    "[shortcut]: missing-shortcut.svg",
+    "[duplicate]: docs/img/hero-light.webp",
+    "[DUPLICATE]: missing-duplicate.svg",
+    "[straße]: missing-folded.svg",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-collapsed.svg" is not a tracked file',
+    'README.md: image target "missing-shortcut.svg" is not a tracked file',
+    'README.md: image target "missing-folded.svg" is not a tracked file',
+    'README.md: image target "missing-inner.svg" is not a tracked file',
+  ]);
+});
+
+test("README recognizes GFM autolinks with Unicode hosts outside brackets", () => {
+  const readme = [
+    "See https://éxample.test/![Example](missing-example.svg)",
+    "See www.例え.test/![Example](missing-www-example.svg)",
+    "See [https://例え.test/![Real](missing-real.svg)]",
+    "See https://。example.test/![Real](missing-punctuation.svg)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-real.svg" is not a tracked file',
+    'README.md: image target "missing-punctuation.svg" is not a tracked file',
+  ]);
+});
+
 test("README checks a missing img srcset candidate alongside a tracked src", () => {
   assert.deepEqual(checked((d) => d.write("README.md",
     '<img src="docs/img/hero-light.webp" srcset="docs/img/missing.webp 2x">\n',
