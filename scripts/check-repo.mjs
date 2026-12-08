@@ -10,23 +10,26 @@ export const IMG = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".
 const words = (s) => s.replace(/```[\s\S]*?```/g, "").split(/\s+/).filter(Boolean).length;
 
 function* readmeImageTargets(readme) {
-  const text = readme.replace(/```[\s\S]*?```|<!--[\s\S]*?-->/g, "");
+  const blocks = /^ {0,3}(`{3,})[^`\r\n]*\r?\n[\s\S]*?(?:^ {0,3}\1`*[ \t]*\r?$|(?![\s\S]))|<!--[\s\S]*?-->/gm;
+  const inlineLiterals = /(<!--[\s\S]*?-->)|\\[\\`]|(`+)(?!`)(?:(?!\n[ \t]*\r?\n)[\s\S])*?(?<!`)\2(?!`)|`+/g;
+  const text = readme.replace(blocks, (match, fence) => fence ? "\n\n" : match)
+    .replace(inlineLiterals, (match, comment, ticks) => comment || ticks ? " " : match);
   const tags = /<(img|source)(?=[\s/>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/gi;
   const attributes = /\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g;
   for (const [, tag, attrs] of text.matchAll(tags)) {
-    const wanted = tag.toLowerCase() === "img" ? "src" : "srcset";
+    const wanted = new Set(tag.toLowerCase() === "img" ? ["src", "srcset"] : ["srcset"]);
     for (const [, name, doubleQuoted, singleQuoted, bare] of attrs.matchAll(attributes)) {
-      if (name.toLowerCase() !== wanted) continue;
+      const attribute = name.toLowerCase();
+      if (!wanted.delete(attribute)) continue;
       const value = doubleQuoted ?? singleQuoted ?? bare ?? "";
-      if (wanted === "src") yield value.trim();
+      if (attribute === "src") yield value.trim();
       else {
         for (const [, url] of value.matchAll(/([^\s,]\S*)(?:(?<=,)|[^,]*)/g)) yield url.replace(/,+$/, "");
       }
-      break;
     }
   }
 
-  const markdownImages = /!\[(?:\\.|[^[\]\\]|\[[^[\]]*\])*\]\(\s*(?:<([^<>\n]*)>|((?:\\.|[^\s()\\]|\([^()\s]*\))*))(?=\s|\))/g;
+  const markdownImages = /(?<!\\)(?:\\\\)*!\[(?:\\.|[^[\]\\]|\[[^[\]]*\])*\]\(\s*(?:<([^<>\n]*)>|((?:\\.|[^\s()\\]|\([^()\s]*\))*))(?=\s|\))/g;
   for (const [, angle, bare] of text.matchAll(markdownImages)) {
     yield (angle ?? bare).replace(/\\([!-/:-@[-`{-~])/g, "$1");
   }

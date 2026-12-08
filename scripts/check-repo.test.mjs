@@ -106,6 +106,59 @@ test("README accepts tracked image paths with suffixes and external URLs", () =>
   }), []);
 });
 
+test("README ignores images inside inline code spans", () => {
+  const readme = [
+    "![Hero](docs/img/hero-light.webp)",
+    "",
+    "Use `![Example](missing-single.png)` in Markdown.",
+    "Use `` `![Example](missing-double.png)` `` to show the backticks.",
+    "Use ```` ``` ![Example](missing-quadruple.png) ```` to show three backticks.",
+    "Use `<!--` and `--> ![Example](missing-after-comment.png)` to show comment delimiters.",
+    "Use ``a multiline example",
+    "![Example](missing-multiline.png)`` in a guide.",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), []);
+});
+
+test("README ignores escaped image markers while checking images after escaped backslashes", () => {
+  const readme = String.raw`![Hero](docs/img/hero-light.webp)
+
+Use \![Example](missing-escaped.png) or \\\![Example](missing-escaped-after-backslash.png).`;
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), []);
+  assert.deepEqual(checked((d) => d.write("README.md", readme + String.raw`
+\\![Example](missing-after-backslash.png)`)), [
+    'README.md: image target "missing-after-backslash.png" is not a tracked file',
+  ]);
+});
+
+test("README checks images after unmatched and escaped backticks", () => {
+  const readme = [
+    "![Hero](docs/img/hero-light.webp)",
+    "",
+    "An unmatched `` delimiter before ![Example](missing-after-unmatched.png).",
+    "",
+    "Another unmatched `` delimiter in a new paragraph.",
+    "",
+    "An escaped \\` delimiter before ![Example](missing-after-escaped.png) and a lone `.",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-after-unmatched.png" is not a tracked file',
+    'README.md: image target "missing-after-escaped.png" is not a tracked file',
+  ]);
+});
+
+test("README checks a missing img srcset candidate alongside a tracked src", () => {
+  assert.deepEqual(checked((d) => d.write("README.md",
+    '<img src="docs/img/hero-light.webp" srcset="docs/img/missing.webp 2x">\n',
+  )), ['README.md: image target "docs/img/missing.webp" is not a tracked file']);
+});
+
+test("README accepts tracked img srcset candidates", () => {
+  assert.deepEqual(checked((d) => d.write("README.md",
+    '<img SRCSET="docs/img/hero-light.webp?size=1200,800 1x, docs/img/hero-dark.webp 2x" src="docs/img/hero-light.webp">\n',
+  )), []);
+});
+
 test("a --test-timeout of 2147483647 ms, the most Node takes, passes", () => {
   assert.deepEqual(checked(testTimeout(" --test-timeout=2147483647")), []);
 });
