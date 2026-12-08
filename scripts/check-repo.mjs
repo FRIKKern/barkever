@@ -14,11 +14,22 @@ const { decodeHTMLAttribute } = createRequire(appRequire.resolve("happy-dom"))("
 
 const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/s;
 const standaloneBlock = /^ {0,3}#{1,6}(?:[ \t]|$)|^[ \t]*$|^ {0,3}(?:=+|-+|(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$/;
-const rawHtmlStart = /^ {0,3}<(?:pre|script|style|textarea)(?=[ \t>]|$)/i;
 const rawHtmlEnd = /<\/(?:pre|script|style|textarea)>/i;
-const startsHtmlBlock = (content) => /^ {0,3}<!\[CDATA\[/.test(content)
-  || /^ {0,3}(?:<!(?:--|[a-z])|<\?|<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|pre|script|search|section|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(?=[ \t/>]|$))/i.test(content);
+const htmlBlocks = [
+  { start: /^ {0,3}<(?:script|style|textarea)(?=[ \t>]|$)/i, end: rawHtmlEnd, opaque: true },
+  { start: /^ {0,3}<pre(?=[ \t>]|$)/i, end: rawHtmlEnd },
+  { start: /^ {0,3}<!--/, end: /-->/, opaque: true },
+  { start: /^ {0,3}<\?/, end: /\?>/, opaque: true },
+  { start: /^ {0,3}<![a-z]/i, end: />/, opaque: true },
+  { start: /^ {0,3}<!\[CDATA\[/, end: /\]\]>/, opaque: true },
+  { start: /^ {0,3}<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t>]|\/>|$)/i },
+  { start: /^ {0,3}(?:<\/[a-z][a-z\d-]*[ \t]*>|<(?!(?:pre|script|style|textarea)(?![a-z\d-]))[a-z][a-z\d-]*(?:[ \t]+[a-z_:][a-z\d_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|"[^"]*"|'[^']*'))?)*[ \t]*\/?>)[ \t]*$/i, requiresBlockStart: true },
+];
 const listItem = /^( {0,3})(?:([*+-])|([0-9]{1,9})([.)]))(?:([ \t]+)(\S.*)|[ \t]*$)/;
+
+function openingHtmlBlock(content, atBlockStart) {
+  return htmlBlocks.find((block) => (!block.requiresBlockStart || atBlockStart) && block.start.test(content));
+}
 
 function expandIndent(line, column) {
   return line.replace(/^[ \t]+/, (indent) => {
@@ -84,7 +95,7 @@ function closingBackticks(content, ticks, offset = 0) {
 function multilineCodeEnd(lines, index, containers, ticks) {
   for (let next = index + 1; next < lines.length; next++) {
     const { content, column, continued } = continueContainers(lines[next], containers);
-    if (startsHtmlBlock(content) || startsMarkdownBlock(content, column, containers[continued]?.kind)) return;
+    if (openingHtmlBlock(content) || startsMarkdownBlock(content, column, containers[continued]?.kind)) return;
     const end = closingBackticks(content, ticks);
     if (end !== undefined) return { index: next, suffix: content.slice(end) };
     containers = containers.slice(0, continued);
@@ -125,10 +136,8 @@ function htmlTagAfter(content, tag, continueCodeSpan) {
 
 function delimitReadmeBlocks(readme) {
   let fence = "";
-  let htmlComment = false;
-  let rawHtml = false;
+  let htmlBlock;
   let htmlTag = "";
-  let htmlTagInBlock = false;
   let codeEnd;
   let quoteDepth = 0;
   const containers = [];
@@ -141,26 +150,14 @@ function delimitReadmeBlocks(readme) {
       return "\0";
     }
     fence = "";
-    if (htmlComment && continued === containers.length) {
-      const end = content.indexOf("-->");
-      if (end !== -1) {
-        htmlComment = false;
-        htmlTag = htmlTagAfter(content.slice(end + 3), "");
-      }
-      return `\0${line}\0`;
-    }
-    htmlComment = false;
     const [previousContainer] = containers.splice(continued);
-    if (previousContainer) rawHtml = false;
-    if (previousContainer || /^ *$/.test(content)
-      || (htmlTag && !htmlTagInBlock && startsMarkdownBlock(content, column))) {
-      htmlTag = "";
-      htmlTagInBlock = false;
-    }
+    const endedHtmlBlock = htmlBlock && (previousContainer || (!htmlBlock.end && /^ *$/.test(content)));
+    if (endedHtmlBlock) htmlBlock = undefined;
+    if (previousContainer || (htmlTag && startsMarkdownBlock(content, column))) htmlTag = "";
     const inAttribute = htmlTag === '"' || htmlTag === "'";
 
     let openedList = false;
-    while (!rawHtml && !inAttribute) {
+    while (!htmlBlock && !inAttribute) {
       const quote = stripQuote(content, column);
       if (quote) {
         containers.push({ kind: ">" });
@@ -183,37 +180,36 @@ function delimitReadmeBlocks(readme) {
       openedList = true;
     }
 
-    if (rawHtml || (!inAttribute && rawHtmlStart.test(content))) {
-      rawHtml = !rawHtmlEnd.test(content);
+    const openingHtml = !htmlBlock && !inAttribute && openingHtmlBlock(content, afterBlock || containers.length > continued);
+    if (openingHtml) htmlBlock = openingHtml;
+    if (htmlBlock) {
+      const end = htmlBlock.end?.exec(content);
+      const text = htmlBlock.opaque ? (end ? content.slice(end.index + end[0].length) : "") : content;
+      if (end) htmlBlock = undefined;
       htmlTag = "";
-      htmlTagInBlock = false;
       afterBlock = true;
-      return `\0${line}\0`;
+      return `${openingHtml ? "\0" : ""}${text}${end ? "\0" : ""}`;
     }
 
     fence = inAttribute ? "" : openingFence(content);
     if (fence) {
       htmlTag = "";
-      htmlTagInBlock = false;
       afterBlock = true;
       return "\0";
     }
-    htmlComment = !inAttribute && /^ {0,3}<!--/.test(content) && !content.includes("-->");
 
     const standalone = !inAttribute && standaloneBlock.test(content);
-    const htmlBlock = !inAttribute && startsHtmlBlock(content);
     if (standalone) htmlTag = "";
     else if (!codeEnd || codeEnd.index === index) {
       const suffix = codeEnd?.suffix ?? content;
       codeEnd = undefined;
       htmlTag = htmlTagAfter(suffix, htmlTag, (ticks) => {
-        if (!htmlBlock) codeEnd = multilineCodeEnd(lines, index, containers, ticks);
+        codeEnd = multilineCodeEnd(lines, index, containers, ticks);
         return codeEnd;
       });
     }
-    htmlTagInBlock = Boolean(htmlTag) && (htmlTagInBlock || htmlBlock);
     const depth = containers.filter(({ kind }) => kind === ">").length;
-    const startsBlock = standalone || openedList || depth > quoteDepth || htmlBlock;
+    const startsBlock = endedHtmlBlock || standalone || openedList || depth > quoteDepth;
     if (startsBlock) quoteDepth = depth;
     afterBlock = standalone;
     return `${startsBlock ? "\0" : ""}${line}${standalone ? "\0" : ""}`;
@@ -221,7 +217,7 @@ function delimitReadmeBlocks(readme) {
 }
 
 function* readmeImageTargets(readme) {
-  const inlineLiterals = /(<!--[\s\S]*?-->)|<\/?[a-z][a-z\d-]*(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>|\\[\\`]|(`+)(?!`)[^\0]*?(?<!`)\2(?!`)|`+/gi;
+  const inlineLiterals = /(<!--[^\0]*?-->)|<\/?[a-z][a-z\d-]*(?=[\s/>])(?:[^"'<>\0]|"[^"\0]*"|'[^'\0]*')*>|\\[\\`]|(`+)(?!`)[^\0]*?(?<!`)\2(?!`)|`+/gi;
   const text = delimitReadmeBlocks(readme)
     .replace(inlineLiterals, (match, comment, ticks) => comment || ticks ? " " : match)
     .replaceAll("\0", "");
