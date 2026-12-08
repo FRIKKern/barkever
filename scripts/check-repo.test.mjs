@@ -252,6 +252,19 @@ test("README recognizes fenced examples relative to their list item", () => {
   ]);
 });
 
+for (const [containers, lines] of Object.entries({
+  "an ordered list then a quote": ["1. Item", "    > ```md", "    > ![Example](missing-example.svg)", "    > ````", "    > ![Real](missing-real.svg)"],
+  "an unordered list then a quote": ["- Item", "    > ~~~md", '    > <img src="missing-example.svg">', "    > ~~~", "    > ![Real](missing-real.svg)"],
+  "a quote then a list": ["> - ```md", ">   ![Example](missing-example.svg)", ">   ```", ">   ![Real](missing-real.svg)"],
+  "alternating lists and quotes": ["1. > - > ~~~md", "   >   > ![Example](missing-example.svg)", "   >   > ~~~", "   >   > ![Real](missing-real.svg)"],
+})) {
+  test(`README recognizes fenced examples in ${containers}`, () => {
+    assert.deepEqual(checked((d) => d.write("README.md", lines.join("\n"))), [
+      'README.md: image target "missing-real.svg" is not a tracked file',
+    ]);
+  });
+}
+
 test("README checks an img with a comment opener in a quoted attribute", () => {
   const readme = [
     '<img alt="<!--" src="missing.png">',
@@ -264,6 +277,34 @@ test("README checks an img with a comment opener in a quoted attribute", () => {
     'README.md: image target "missing-single-quote.png" is not a tracked file',
   ]);
 });
+
+for (const [name, tag] of Object.entries({
+  double: ['<a title="foo', '<!-- bar">link</a>'],
+  single: ["<a", " title='foo", "<!-- bar >", "baz'>link</a>"],
+})) {
+  test(`README recognizes fences after multiline ${name}-quoted HTML attributes`, () => {
+    const readme = [
+      ...tag,
+      "",
+      "```md",
+      "![Example](missing-markdown-example.svg)",
+      '<img src="missing-html-example.svg">',
+      "```",
+      "![Real](missing-after-fence.svg)",
+      "",
+      "<!-- a real comment",
+      "~~~md",
+      "![Example](missing-comment-example.svg)",
+      '<img src="missing-comment-html.svg">',
+      "-->",
+      "![Real](missing-after-comment.svg)",
+    ].join("\n");
+    assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+      'README.md: image target "missing-after-fence.svg" is not a tracked file',
+      'README.md: image target "missing-after-comment.svg" is not a tracked file',
+    ]);
+  });
+}
 
 test("README checks a missing img srcset candidate alongside a tracked src", () => {
   assert.deepEqual(checked((d) => d.write("README.md",
