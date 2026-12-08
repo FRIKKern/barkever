@@ -33,11 +33,13 @@ const {push} = await import('./push.ts')
 const {useSignal} = await import(requestContext) as {useSignal: (signal: AbortSignal) => void}
 hooks.deregister()
 
+const lookup = (documents: unknown, hasMore = false) => ({result: {documents, hasMore}})
+
 test('a malformed delete rejects the whole RPC before contacting Barkpark', async (t) => {
   const env = process.env
   process.env = {BARKPARK_URL: 'https://backend.invalid'}
   t.after(() => { process.env = env })
-  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({result: {documents: []}}))
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(lookup([])))
   const create = {create: {_id: 'n2', _type: 'note'}}
   for (const bad of [{force: 'false'}, {ifRevisionID: null}, {id: 'n1,n2'}]) {
     const deleteNote = {delete: {id: 'n1', type: 'note', ...bad}}
@@ -47,6 +49,47 @@ test('a malformed delete rejects the whole RPC before contacting Barkpark', asyn
   const deletion = {delete: {id: 'n1', type: 'note', ifRevisionID: 'r1', force: false}}
   assert.deepEqual(await pushMutations({data: {mutations: [deletion]}}), {status: 200, docs: [null]})
   assert.equal(fetch.mock.callCount(), 1)
+  assert.deepEqual(await pullDocs({data: {type: 'note', ids: ['n1']}}), [])
+})
+
+test('an invalid lookup keeps queued deletes and rejects refetches', async (t) => {
+  const env = process.env
+  process.env = {BARKPARK_URL: 'https://backend.invalid'}
+  t.after(() => { process.env = env })
+  const row = {_id: 'n1', _type: 'note', _rev: 'r1'}
+  const entry = {id: row._id, base: row, v: 1, at: 0, delete: true}
+  const cases = {
+    'empty string documents': lookup(''),
+    'null documents': lookup(null),
+    'object documents': lookup({}),
+    'missing documents': {result: {hasMore: false}},
+    'null result': {result: null},
+    'missing hasMore': {result: {documents: []}},
+    'more pages': lookup([], true),
+    'null row after a valid row': lookup([row, null]),
+    'missing row ID': lookup([{_type: 'note', _rev: 'r1'}]),
+    'unexpected row ID': lookup([{...row, _id: 'n2'}]),
+    'duplicate row ID': lookup([row, row]),
+    'wrong row type': lookup([{...row, _type: 'notebook'}]),
+    'missing row revision': lookup([{_id: 'n1', _type: 'note'}]),
+    'empty row revision': lookup([{...row, _rev: ''}]),
+  }
+  for (const [name, reply] of Object.entries(cases)) {
+    await t.test(name, async (t) => {
+      const fetch = t.mock.method(globalThis, 'fetch', async (_url: string, _init: RequestInit) => Response.json(reply))
+      await t.test('delete lookup', async () => {
+        const d = newDevice('invalid-delete-lookup')
+        use(d)
+        d.stores.outbox.set(entry.id, entry)
+        await assert.rejects(push(), /invalid lookup reply/)
+        assert.deepEqual([...d.stores.outbox.values()], [entry])
+      })
+      await t.test('refetch lookup', async () => {
+        await assert.rejects(pullDocs({data: {type: 'note', ids: [row._id]}}), /invalid lookup reply/)
+      })
+      assert.deepEqual(fetch.mock.calls.map(({arguments: [, init]}) => init?.method), ['GET', 'GET'])
+    })
+  }
 })
 
 test('each dispatched draft and published delete needs an exact Barkpark receipt before the batch clears', async (t) => {
@@ -63,7 +106,7 @@ test('each dispatched draft and published delete needs an exact Barkpark receipt
   let reply: unknown
   const posted: string[][] = []
   t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
-    if (init.method !== 'POST') return Response.json({result: {documents: ids.map(row)}})
+    if (init.method !== 'POST') return Response.json(lookup(ids.map(row)))
     posted.push(JSON.parse(String(init.body)).mutations.map((m: {delete: {id: string}}) => m.delete.id))
     return Response.json(reply)
   })
@@ -103,7 +146,7 @@ test('sync RPCs bound stalled Barkpark response bodies across delete lookup and 
   t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
     const {signal} = init
     calls.push(signal)
-    if (calls.length === 1) return Response.json({result: {documents: [row]}})
+    if (calls.length === 1) return Response.json(lookup([row]))
     const response = new Response()
     response.json = () => new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason), {once: true}))
     return response

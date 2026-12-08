@@ -28,12 +28,26 @@ function syncMutation(input: unknown): boolean {
 
 const bare = (id: string) => id.replace(/^drafts\./, '')
 
+async function lookup(type: string, ids: string[], signal?: AbortSignal, perspective: 'drafts' | 'raw' = 'drafts'): Promise<ServerDoc[]> {
+  const fields = perspective === 'raw' ? '&fields=_none' : ''
+  const params = `limit=1000${fields}&filter[_id][in]=${encodeURIComponent(ids.join(','))}`
+  const result = (await query(type, params, signal, perspective))?.result
+  const invalid = () => new Error('Barkpark returned an invalid lookup reply')
+  if (result?.hasMore !== false || !Array.isArray(result.documents)) throw invalid()
+  const remaining = new Set(ids)
+  for (const row of result.documents) {
+    if (!row || row._type !== type || typeof row._id !== 'string' || !bare(row._id) || !remaining.delete(row._id)
+      || typeof row._rev !== 'string' || !row._rev) throw invalid()
+  }
+  return result.documents
+}
+
 async function rowsOf(deletes: Delete[], signal?: AbortSignal): Promise<Map<string, ServerDoc>> {
   const out = new Map<string, ServerDoc>()
   for (const type of new Set(deletes.map((m) => m.delete.type))) {
     const ids = deletes.filter((m) => m.delete.type === type).flatMap((m) => [bare(m.delete.id), `drafts.${bare(m.delete.id)}`])
     for (let i = 0; i < ids.length; i += 200) {
-      const docs = (await query(type, `limit=1000&fields=_none&filter[_id][in]=${encodeURIComponent(ids.slice(i, i + 200).join(','))}`, signal, 'raw')).result.documents
+      const docs = await lookup(type, ids.slice(i, i + 200), signal, 'raw')
       for (const d of docs) out.set(d._id, d)
     }
   }
@@ -71,7 +85,7 @@ export async function docsById(type: string, ids: string[], signal?: AbortSignal
   const out: ServerDoc[] = []
   for (let i = 0; i < ids.length; i += 100) {
     const want = ids.slice(i, i + 100).flatMap((id) => [id, `drafts.${id}`])
-    out.push(...(await query(type, `limit=1000&filter[_id][in]=${encodeURIComponent(want.join(','))}`, signal)).result.documents)
+    out.push(...await lookup(type, want, signal))
   }
   return out
 }
