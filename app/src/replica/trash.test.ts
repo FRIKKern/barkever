@@ -69,6 +69,23 @@ test('restore brings everything back exactly, and the note is no longer in trash
   assert.deepEqual(kept(local(d)), kept(PLAN))
 })
 
+test('repeated trash and restore keep the original timestamp and outbox version', async (t) => {
+  const d = device()
+  t.mock.timers.enable({apis: ['Date'], now: new Date('2026-11-18T10:00:00Z')})
+  await restoreNote('n1')
+  assert.deepEqual([local(d), entry(d)], [PLAN, undefined])
+  await trashNote('n1')
+  const trashed = [local(d), entry(d)]
+  t.mock.timers.tick(1000)
+  await trashNote('n1')
+  assert.deepEqual([local(d), entry(d)], trashed)
+  await restoreNote('n1')
+  const restored = [local(d), entry(d)]
+  t.mock.timers.tick(1000)
+  await restoreNote('n1')
+  assert.deepEqual([local(d), entry(d)], restored)
+})
+
 test('trash goes out as a field edit on the note, never as a delete', async () => {
   const d = device()
   await trashNote('n1')

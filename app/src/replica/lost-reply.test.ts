@@ -92,6 +92,80 @@ test('the block order comes from the push that proved it landed, not from a late
   assert.deepEqual(out?.body?.blocks.map((x) => x.id), ['a', 'c', 'b'])
 })
 
+const olderAttempts = {
+  'unconfirmed title-only attempt': undefined,
+  'failed attempt sharing a conflict key': [copy('local-1~a', {title: 'Old'}, ['title'])],
+}
+for (const [attempt, conflicts] of Object.entries(olderAttempts)) {
+  test(`a Studio reorder after a landed push survives an older ${attempt}`, () => {
+    const [a, b, c] = [p('a', 'A'), p('b', 'B'), p('c', 'C')]
+    const base = sign(note('r1', 'T', [a, b, c]), ME)
+    const queued = sign({...base, title: 'Queued title', conflicts}, ME)
+    const landed = sign(note('r1', 'T', [b, a, c], {conflicts}), ME)
+    const studio = {...landed, _rev: 'r3', title: 'Renamed in Studio', body: base.body}
+    const out = merged(base, [queued, landed], landed, studio)
+    assert.deepEqual(out?.body, studio.body)
+    assert.equal(out?.title, studio.title)
+
+    const matchingTitle = {...studio, title: queued.title}
+    assert.deepEqual(merged(base, [queued, landed], landed, matchingTitle)?.body, studio.body)
+  })
+}
+
+test('a remote reorder survives a queued title edit whether or not an unconfirmed push also reordered', () => {
+  const [a, b, c] = [p('a', 'A'), p('b', 'B'), p('c', 'C')]
+  const base = note('r1', 'T', [a, b, c])
+  const mine = {...base, title: 'Typed offline'}
+  const theirs = note('r2', 'T', [b, a, c])
+  for (const attempt of [mine, {...mine, body: {blocks: [c, a, b]}}]) {
+    const out = merged(base, [attempt], mine, theirs)
+    assert.equal(out?.title, 'Typed offline')
+    assert.deepEqual(out?.body?.blocks.map((x) => x.id), ['b', 'a', 'c'])
+  }
+})
+
+test('an echoed reorder is the base for a later local undo even when other server fields changed', () => {
+  const [a, b, c] = [p('a', 'A'), p('b', 'B'), p('c', 'C')]
+  const base = note('r1', 'T', [a, b, c])
+  const attempt = note('r1', 'T', [b, a, c])
+  const theirs = note('r2', 'Renamed elsewhere', [b, a, c])
+  const out = merged(base, [attempt], base, theirs)
+  assert.equal(out?.title, 'Renamed elsewhere')
+  assert.deepEqual(out?.body?.blocks.map((x) => x.id), ['a', 'b', 'c'])
+})
+
+test('a local reorder undo survives a remote append after the reorder push lost its reply', () => {
+  const [a, b, c, d] = [p('a', 'A'), p('b', 'B'), p('c', 'C'), p('d', 'D')]
+  const base = sign(note('r1', 'T', [a, b, c]), ME)
+  const attempt = sign(note('r1', 'T', [b, a, c]), ME)
+  const theirs = sign(note('r3', 'T', [b, a, c, d]), 'dev-other')
+  const out = merged(base, [attempt], base, theirs)
+  assert.deepEqual(out?.body?.blocks, [a, b, c, d])
+})
+
+test('a remote reorder survives a local title edit after a lost reply for a reorder that added a block', () => {
+  const [a, b, c, x] = [p('a', 'A'), p('b', 'B'), p('c', 'C'), p('x', 'X')]
+  const base = sign(note('r1', 'T', [a, b, c]), ME)
+  const attempt = sign(note('r1', 'T', [b, a, c, x]), ME)
+  const theirs = sign(note('r3', 'T', [c, a, b, x]), 'dev-other')
+  const out = merged(base, [attempt], {...attempt, title: 'Typed offline'}, theirs)
+  assert.deepEqual(out?.body?.blocks, [c, a, b, x])
+  assert.equal(out?.title, 'Typed offline')
+  assert.deepEqual(out?.conflicts ?? [], [])
+})
+
+test('a remote reorder survives a local title edit when an earlier unlanded push added the same block', () => {
+  const [a, b, c, x] = [p('a', 'A'), p('b', 'B'), p('c', 'C'), p('x', 'X')]
+  const base = sign(note('r1', 'T', [a, b, c]), ME)
+  const unlanded = sign(note('r1', 'T', [a, b, c, x]), ME)
+  const landed = sign(note('r1', 'T', [b, a, c, x]), ME)
+  const theirs = sign(note('r3', 'T', [c, a, b, x]), 'dev-other')
+  const out = merged(base, [unlanded, landed], {...landed, title: 'Typed offline'}, theirs)
+  assert.deepEqual(out?.body?.blocks, [c, a, b, x])
+  assert.equal(out?.title, 'Typed offline')
+  assert.deepEqual(out?.conflicts ?? [], [])
+})
+
 test('a copy key the base already held proves nothing: it was on the server before my push', () => {
   const held = copy('local-1~a', {title: 'Old'}, ['title'])
   const base = note('r1', 'T', [], {conflicts: [held]})

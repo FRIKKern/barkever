@@ -13,10 +13,24 @@ const key = () => `${replicaKey()}-journal`
 const THIS_TAB = crypto.randomUUID()
 let lastSeq = 0
 
-function upgraded({title, titleSeq, titles = [], ...j}: Stored): Jotted {
-  const known = title === undefined || titles.some((t) => t.seq === titleSeq)
-  const all = known ? titles : [...titles, {seq: titleSeq ?? j.seq, title}]
-  return all.length ? {...j, titles: all} : j
+const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
+const sequence = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+const optionalText = (value: unknown) => value === undefined || typeof value === 'string'
+const blocks = (value: unknown) => Array.isArray(value) && value.every((b) => record(b) && typeof b.id === 'string' && typeof b.type === 'string')
+const step = (s: unknown): s is Step => record(s) && sequence(s.seq) && optionalText(s.tab) && blocks(s.base) && blocks(s.after)
+const titleStep = (t: unknown): t is TitleStep => record(t) && sequence(t.seq) && optionalText(t.tab) && optionalText(t.shown) && typeof t.title === 'string'
+const replayMark = (r: unknown): r is Replayed => record(r) && sequence(r.seq) && typeof r.tab === 'string' && typeof r.at === 'number' && Number.isFinite(r.at)
+const valid = <T>(items: unknown, check: (item: unknown) => item is T) => Array.isArray(items) ? items.filter(check) : []
+
+function upgraded(raw: Record<string, unknown>): Jotted | undefined {
+  const titles = valid(raw.titles, titleStep)
+  const steps = valid(raw.steps, step)
+  const replayed = valid(raw.replayed, replayMark)
+  let seq = sequence(raw.seq) ? raw.seq : 0
+  const titleSeq = sequence(raw.titleSeq) ? raw.titleSeq : seq
+  if (titleSeq && typeof raw.title === 'string' && !titles.some((t) => t.seq === titleSeq)) titles.push({seq: titleSeq, title: raw.title})
+  for (const list of [titles, steps, replayed]) for (const item of list) seq = Math.max(seq, item.seq)
+  return compact({seq, titles, steps, replayed})
 }
 
 function readableByLastVersion(j: Jotted): Stored {
@@ -25,12 +39,16 @@ function readableByLastVersion(j: Jotted): Stored {
 }
 
 function load(): Journal {
+  const journal: Journal = Object.create(null)
   try {
-    const stored = JSON.parse(localStorage.getItem(key()) ?? '{}') as Record<string, Stored>
-    return Object.fromEntries(Object.entries(stored).map(([id, j]) => [id, upgraded(j)]))
-  } catch {
-    return {}
-  }
+    const stored: unknown = JSON.parse(localStorage.getItem(key()) ?? '{}')
+    if (!record(stored)) return journal
+    for (const [id, raw] of Object.entries(stored)) {
+      const entry = record(raw) && upgraded(raw)
+      if (entry) journal[id] = entry
+    }
+  } catch {}
+  return journal
 }
 
 function save(j: Journal): boolean {
@@ -69,9 +87,14 @@ export function jotJoined(id: string, {shown, title, base, after}: Jot): {seq: n
 
 export const jot = (id: string, patch: Jot): number => jotJoined(id, patch).seq
 
-function put(j: Journal, id: string, {seq, titles = [], steps = [], replayed = []}: Jotted) {
-  if (!steps.length && !titles.length && !replayed.length) delete j[id]
-  else j[id] = {seq, ...(titles.length && {titles}), ...(steps.length && {steps}), ...(replayed.length && {replayed})}
+function compact({seq, titles, steps, replayed}: Jotted): Jotted | undefined {
+  if (titles?.length || steps?.length || replayed?.length) return {seq, ...(titles?.length && {titles}), ...(steps?.length && {steps}), ...(replayed?.length && {replayed})}
+}
+
+function put(j: Journal, id: string, entry: Jotted) {
+  const kept = compact(entry)
+  if (kept) j[id] = kept
+  else delete j[id]
 }
 
 // A step this tab replays for another live tab leaves a mark, so that tab skips the step in its owed retries instead of
