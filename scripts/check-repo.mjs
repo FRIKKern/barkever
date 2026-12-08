@@ -14,7 +14,8 @@ const { decodeHTMLAttribute } = createRequire(appRequire.resolve("happy-dom"))("
 
 const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/s;
 const standaloneBlock = /^ {0,3}#{1,6}(?:[ \t]|$)|^[ \t]*$|^ {0,3}(?:=+|-+|(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$/;
-const htmlBlockStart = /^ {0,3}(?:<!|<\?|<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|pre|script|search|section|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(?=[ \t/>]|$))/i;
+const startsHtmlBlock = (content) => /^ {0,3}<!\[CDATA\[/.test(content)
+  || /^ {0,3}(?:<!(?:--|[a-z])|<\?|<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|pre|script|search|section|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(?=[ \t/>]|$))/i.test(content);
 const listItem = /^( {0,3})(?:([*+-])|([0-9]{1,9})([.)]))(?:([ \t]+)(\S.*)|[ \t]*$)/;
 
 function expandIndent(line, column) {
@@ -76,7 +77,7 @@ function closingBackticks(content, ticks, offset = 0) {
 function multilineCodeEnd(lines, index, containers, ticks) {
   for (let next = index + 1; next < lines.length; next++) {
     const { content, column, continued } = continueContainers(lines[next], containers);
-    if (standaloneBlock.test(content) || htmlBlockStart.test(content) || openingFence(content)
+    if (standaloneBlock.test(content) || startsHtmlBlock(content) || openingFence(content)
       || stripQuote(content, column) || openingListItem(content, false, containers[continued]?.kind)) return;
     const end = closingBackticks(content, ticks);
     if (end !== undefined) return { index: next, suffix: content.slice(end) };
@@ -142,7 +143,7 @@ function delimitReadmeBlocks(readme) {
     }
     htmlComment = false;
     const [previousContainer] = containers.splice(continued);
-    if (previousContainer) htmlTag = "";
+    if (previousContainer || /^ *$/.test(content)) htmlTag = "";
     const inAttribute = htmlTag === '"' || htmlTag === "'";
 
     let openedList = false;
@@ -178,7 +179,7 @@ function delimitReadmeBlocks(readme) {
     htmlComment = !inAttribute && /^ {0,3}<!--/.test(content) && !content.includes("-->");
 
     const standalone = standaloneBlock.test(content);
-    const htmlBlock = !inAttribute && htmlBlockStart.test(content);
+    const htmlBlock = !inAttribute && startsHtmlBlock(content);
     if (!codeEnd || codeEnd.index === index) {
       const suffix = codeEnd?.suffix ?? content;
       codeEnd = undefined;

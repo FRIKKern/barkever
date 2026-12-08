@@ -154,6 +154,8 @@ const readmeBlockStarts = {
   "a block quote": "> Quote `",
   "a list item": "- Item `",
   "an HTML block": "<div>\nHTML block `\n</div>",
+  "an HTML declaration": "<!DOCTYPE html>\nAnother paragraph `",
+  "a CDATA block": "<![CDATA[ ` ]]>",
 };
 for (const [block, start] of Object.entries(readmeBlockStarts)) {
   test(`README checks images before ${block}`, () => {
@@ -196,6 +198,20 @@ test("README recognizes a real comment after a multiline code span with HTML", (
   ].join("\n");
   assert.deepEqual(checked((d) => d.write("README.md", readme)), [
     'README.md: image target "missing-after-comment.svg" is not a tracked file',
+  ]);
+});
+
+test("README recognizes a real comment after literal <! text in a multiline code span", () => {
+  const readme = [
+    "Use `a tag like",
+    '<! example <a title="` for an example.',
+    "<!--",
+    "~~~md",
+    "-->",
+    "![Real](missing-real.svg)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-real.svg" is not a tracked file',
   ]);
 });
 
@@ -366,6 +382,20 @@ test("README recognizes fences after a quote marker inside an HTML attribute", (
     "![Example](missing-example.svg)",
     "~~~",
     "![Real](missing-after-fence.svg)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-after-fence.svg" is not a tracked file',
+  ]);
+});
+
+test("README recognizes a blockquote fence after a paragraph with an unfinished HTML attribute", () => {
+  const readme = [
+    'An unfinished tag example <a title="',
+    "",
+    "> ~~~md",
+    "> ![Example](missing-example.svg)",
+    "> ~~~",
+    "> ![Real](missing-after-fence.svg)",
   ].join("\n");
   assert.deepEqual(checked((d) => d.write("README.md", readme)), [
     'README.md: image target "missing-after-fence.svg" is not a tracked file',
