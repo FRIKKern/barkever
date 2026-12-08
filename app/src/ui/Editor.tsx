@@ -141,7 +141,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
             placeholder="Untitled"
             value={title}
             onChange={(e) => onTitle(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), body.current?.focus())}
+            onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && (e.preventDefault(), body.current?.focus())}
             spellCheck={false}
             aria-label="Title"
             data-testid="title"
@@ -155,7 +155,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
               {ins} in · {outs} out
             </span>
           </div>
-          <ConflictView note={note} w={w} onKeep={() => (lastKey.current = 0)} />
+          <ConflictView note={note} w={w} s={s} onKeep={() => (lastKey.current = 0)} />
           {edit.run && <AiBody s={s} edit={{...edit, run: edit.run}} title={linker.title} />}
           <div hidden={!!edit.run}>
             <BodyCanvas note={note} s={s} handle={body} linker={linker} toTitle={() => titleRef.current?.focus()} />

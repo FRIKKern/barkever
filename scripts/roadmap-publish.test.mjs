@@ -162,6 +162,33 @@ test("a second publish commits nothing and writes nothing to GitHub", () => {
   assert.deepEqual(box.github().log, []);
 });
 
+test("sync keeps a stamped P7 open until every idea has an outcome, and reopens it if a task is cancelled", () => {
+  const board = goodBoard();
+  board["task-42e5633d742184c5"].children.push({ doc_id: "task-cc", title: "P7 Later: related notes, old review tool", lifecycle_status: "done" });
+  board["task-cc"] = {
+    doc: { doc_id: "task-cc", lifecycle_status: "done", content: { acceptance_criteria: [criterion("Each idea has an outcome", true)] } },
+    children: [{ doc_id: "task-dd", title: "Related notes", lifecycle_status: "open" }],
+  };
+  const box = sandbox({ board });
+  const path = join(box.main, "docs/ROADMAP.md");
+  const roadmap = readFileSync(path, "utf8") + "| P7 | Later | P1 | More ideas |\n\n## P7 triage\n\n| Item | Drop reason |\n|---|---|\n";
+  const sync = (state) => {
+    const r = box.run("--sync");
+    assert.equal(r.status, 0, r.stderr);
+    const { milestones, issues } = box.github();
+    assert.equal(milestones.find((m) => m.title === "P7 Later").state, state);
+    assert.equal(issues.find((i) => i.title.startsWith("P7:")).state, state);
+    return r.stderr;
+  };
+  writeFileSync(path, roadmap + "| Old review tool |   |\n");
+  assert.match(sync("open"), /File “Old review tool” as its own child task or record a drop reason/);
+  writeFileSync(path, roadmap + "| Old review tool | The contract ended. |\n");
+  assert.equal(sync("closed"), "");
+  board["task-cc"].children[0].lifecycle_status = "cancelled";
+  box.setBoard(board);
+  assert.match(sync("open"), /File “related notes” as its own child task or record a drop reason/);
+});
+
 test("an issue we closed is not created again, and more than one page is read", () => {
   const box = sandbox();
   assert.equal(box.run().status, 0);

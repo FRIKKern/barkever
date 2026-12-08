@@ -86,20 +86,22 @@ export const recorded = <T>(id: string, write: Promise<T>): Promise<T | undefine
 
 export const stage = (id: string): Stage => (unwritten.has(id) ? 'unsaved' : failed ? 'unchecked' : typed.has(id) ? 'typed' : !known || queued.has(id) ? 'queued' : 'saved')
 
-export const unsynced = () => (known ? new Set([...typed.keys(), ...queued, ...unwritten]).size : null)
+export const unsynced = () => (known && !failed ? new Set([...typed.keys(), ...queued, ...unwritten]).size : null)
 
 const READ_LIMIT_MS = 5000
 
-export const unsyncedNow = (): Promise<number | null> =>
-  Promise.race([
+export function unsyncedNow(): Promise<number | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([
     db()
       .then((d) => d.getAllKeys('outbox'))
       .then(
         (keys) => new Set([...typed.keys(), ...unwritten, ...jotted().map(([id]) => id), ...keys]).size,
         () => null,
       ),
-    new Promise<null>((done) => setTimeout(() => done(null), READ_LIMIT_MS)),
-  ])
+    new Promise<null>((done) => { timer = setTimeout(() => done(null), READ_LIMIT_MS) }),
+  ]).finally(() => clearTimeout(timer))
+}
 
 onChange(() => void look())
 if (typeof window !== 'undefined') void look()

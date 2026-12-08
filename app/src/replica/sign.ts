@@ -26,6 +26,8 @@ const sum = (n: NoteDoc) => digest(canon(signed(n).map((f) => n[f])))
 export const sign = (n: NoteDoc, me: string): NoteDoc => ({...n, by: `${me}.${sum(n)}`})
 
 export function writerOf(n: NoteDoc): string | undefined {
-  const dot = n.by?.lastIndexOf('.') ?? -1
-  return dot > 0 && n.by!.slice(dot + 1) === sum(n) ? n.by!.slice(0, dot) : undefined
+  const {by} = n
+  if (typeof by !== 'string') return undefined
+  const dot = by.lastIndexOf('.')
+  return dot > 0 && by.slice(dot + 1) === sum(n) ? by.slice(0, dot) : undefined
 }

@@ -1,4 +1,4 @@
-import {app, BrowserWindow, dialog, ipcMain, safeStorage, shell, utilityProcess, type UtilityProcess} from 'electron'
+import {app, autoUpdater, BrowserWindow, dialog, ipcMain, safeStorage, shell, utilityProcess, type UtilityProcess} from 'electron'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {budget, DAILY_TOKENS} from './ai/budget.ts'
@@ -10,6 +10,8 @@ import {HOST, installPort} from './port.ts'
 import {serverEnv} from './server-env.ts'
 import {keepSession} from './keep-session.ts'
 import {knownPath, loginShellPath, mergePath} from './shell-path.ts'
+import {hasDeveloperSignature, squirrelInstaller} from './update-install.ts'
+import {createUpdater} from './updater.ts'
 import {openVault} from './vault.ts'
 
 const DIST = fileURLToPath(new URL('../../app/dist', import.meta.url))
@@ -44,15 +46,15 @@ function open(origin: string) {
 async function start() {
   await app.whenReady()
   const data = app.getPath('userData')
-  const home = app.getPath('home')
+  const path = knownPath()
   const vault = openVault(join(data, 'vault.bin'), safeStorage)
   const port = await installPort(join(data, 'port'))
   const origin = `http://${HOST}:${port}`
-  const server = await startServer(port, serverEnv(process.env, vault.secret, knownPath(home)))
+  const server = await startServer(port, serverEnv(process.env, vault.secret, path))
   app.on('will-quit', () => server.kill())
   const shellPath = loginShellPath()
-  void shellPath.then((path) => path && server.postMessage({path: mergePath(path, knownPath(home))}))
-  let tools = knownPath(home)
+  void shellPath.then((resolved) => resolved && server.postMessage({path: mergePath(resolved, path)}))
+  let tools = path
   void shellPath.then((path) => (tools = mergePath(tools, path)))
   const spend = budget(join(data, 'ai-budget.json'), DAILY_TOKENS)
   const power = aiSwitch(join(data, 'ai-switch.json'))
@@ -60,9 +62,27 @@ async function start() {
   const ai = () => ({providers: installed(tools, process.env), budget: spend, env: childEnv(process.env, tools)})
   ipcMain.handle('barkever:ask', askHandler(origin, power, ai))
   ipcMain.handle('barkever:edit', editHandler(origin, power, ai))
+  const feedOverride = process.env.BARKEVER_UPDATE_FEED
+  const testMode = Boolean(process.env.BARKEVER_E2E || process.env.NODE_ENV === 'test' || app.commandLine.hasSwitch('use-mock-keychain'))
+  const signed = !feedOverride && process.platform === 'darwin' && app.isPackaged && !testMode && hasDeveloperSignature(app.getPath('exe'))
   await keepSession(origin, vault)
-  installMenu(() => open(origin))
+  const updates = createUpdater({
+    platform: process.platform,
+    packaged: app.isPackaged,
+    signed: await signed,
+    testMode,
+    version: app.getVersion(),
+    feed: `https://github.com/FRIKKern/barkever/releases/latest/download/update-${process.arch}.json`,
+    feedOverride,
+    temp: app.getPath('temp'),
+    installer: squirrelInstaller(autoUpdater),
+    report: () => installMenu(() => open(origin), updates),
+  })
+  installMenu(() => open(origin), updates)
   open(origin)
+  if (updates.state.status === 'idle') setTimeout(() => {
+    if (updates.state.status === 'idle') void updates.check()
+  }, feedOverride ? 0 : 15_000).unref()
   app.on('activate', () => BrowserWindow.getAllWindows().length || open(origin))
   app.on('second-instance', () => {
     const win = BrowserWindow.getAllWindows()[0]

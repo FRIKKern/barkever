@@ -2,6 +2,7 @@ import {expect, test, type Page} from '@playwright/test'
 import {barkpark, DATASET, deleteNotes} from './fixtures-cleanup'
 import {oldEditor} from './old-editor'
 import {clickCaret} from './caret'
+import {deleteFromTrash} from './devices'
 
 test.describe.configure({mode: 'serial', timeout: 150_000})
 
@@ -161,8 +162,9 @@ test('J05 live titles: a typed [[Title]] links, a rename repaints every link, th
   await expect.poll(() => shown(page)).toEqual([RENAMED, RENAMED])
 
   const before = (await onServer(target))!
-  other.once('dialog', (d) => void d.accept())
   await other.getByTestId('delete-note').click()
+  await deleteFromTrash(other, target)
+  await synced(other)
   await expect(links(page).first()).toHaveAttribute('data-missing', {timeout: 15_000})
   await expect(links(page).nth(1)).toHaveAttribute('data-missing')
   await expect.poll(() => shown(page)).toEqual([TARGET, TARGET])

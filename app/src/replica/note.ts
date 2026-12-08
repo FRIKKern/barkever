@@ -29,8 +29,11 @@ const STORED = [...NOTE_FIELDS, 'by'] as const
 export const bare = (id: string) => id.replace(/^drafts\./, '')
 
 export function fromServer(doc: Record<string, unknown>): Doc {
-  const keys = doc._type === 'note' ? STORED : (['name', 'parent'] as const)
-  const out: Record<string, unknown> = {_id: bare(String(doc._id)), _type: doc._type, _rev: doc._rev, _updatedAt: doc._updatedAt}
+  const {_id, _type, _rev, _updatedAt} = doc ?? {}
+  if (typeof _id !== 'string' || !bare(_id) || (_type !== 'note' && _type !== 'notebook')
+    || (_rev !== undefined && (typeof _rev !== 'string' || !_rev))) throw new Error('Barkpark returned an invalid document')
+  const keys = _type === 'note' ? STORED : (['name', 'parent'] as const)
+  const out: Record<string, unknown> = {_id: bare(_id), _type, _rev, _updatedAt}
   for (const k of keys) if (doc[k] !== undefined) out[k] = doc[k]
   return out as Doc
 }
