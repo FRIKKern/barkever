@@ -34,10 +34,21 @@ if (left.length) fail(`the copy does not match its source:\n${left.join("\n")}`)
 
 const reportPath = join(root, REPORT);
 const before = existsSync(reportPath) ? readFileSync(reportPath) : undefined;
-const run = spawnSync("pnpm", ["--filter", "@barkever/app", "exec", "tsx", "scripts/conformance.tsx"], { cwd: root, env: { ...process.env, CONFORMANCE_WRITE: "1" }, encoding: "utf8" });
-process.stderr.write(run.stdout + run.stderr);
-if (run.status !== 0 || !existsSync(reportPath)) fail("conformance did not run on the new pack (see above)", CONFORMANCE_FAILED);
-const moved = before ? rowsMoved(JSON.parse(before), JSON.parse(readFileSync(reportPath, "utf8"))) : [];
+const run = spawnSync("pnpm", ["--filter", "@barkever/app", "exec", "tsx", "scripts/conformance.tsx"], {
+  cwd: root, env: { ...process.env, CONFORMANCE_PACK: join(pack, "goldens"), CONFORMANCE_WRITE: "1" }, encoding: "utf8",
+});
+process.stderr.write(`${run.stdout ?? ""}${run.stderr ?? ""}`);
+if (run.error) console.error(run.error.message);
+const restoreReport = () => before ? writeFileSync(reportPath, before) : rmSync(reportPath, { force: true });
+const conformanceFailed = (message) => { restoreReport(); fail(message, CONFORMANCE_FAILED); };
+if (run.error || run.status !== 0) conformanceFailed("conformance did not run on the new pack (see above)");
+let report;
+try { report = JSON.parse(readFileSync(reportPath, "utf8")); }
+catch { conformanceFailed("conformance did not write a readable report"); }
+if (report?.pack_stamp !== source.files["goldens/stamp.json"] || !Array.isArray(report.rows)) {
+  conformanceFailed("conformance report does not match the new pack");
+}
+const moved = before ? rowsMoved(JSON.parse(before), report) : [];
 if (moved.length) writeFileSync(reportPath, before);
 for (const m of moved) {
   console.error(m.line);

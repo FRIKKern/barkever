@@ -101,9 +101,14 @@ const started = Date.now();
 const release = () => { if (holder(slot)?.pid === process.pid) ifPresent(() => unlinkSync(slot)); };
 
 child = spawn(cmd, args, { stdio: "inherit" });
-child.on("exit", (code, signal) => {
+const finish = (code, signal) => {
   release();
   const record = { at: new Date().toISOString(), cwd: process.cwd(), cmd: [cmd, ...args].join(" "), waitedS: Math.round((started - asked) / 1000), ranS: Math.round((Date.now() - started) / 1000), code: code ?? signal };
   ifPresent(() => appendFileSync(`${HEAVY_DIR}/runs.jsonl`, JSON.stringify(record) + "\n"));
   process.exit(code ?? 1);
+};
+child.on("exit", finish);
+child.on("error", (error) => {
+  console.error(`heavy: ${error.message}`);
+  finish(error.code === "ENOENT" ? 127 : 126);
 });
