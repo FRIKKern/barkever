@@ -26,7 +26,7 @@ async function keepEditor(c: Cache, res: Response) {
   const paths = [...new Set([files.script, ...files.styles])]
   const hits = await Promise.all(paths.map((path) => c.match(path, {ignoreVary: true})))
   const missing = paths.filter((_, i) => !hits[i])
-  if (missing.length) await c.addAll(missing)
+  if (missing.length) await c.addAll(missing.map((path) => new Request(new URL(path, location.origin), {redirect: 'error'})))
   await c.put(EDITOR, res)
 }
 

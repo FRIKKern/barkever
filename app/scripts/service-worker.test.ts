@@ -15,6 +15,7 @@ const keyOf = (request: string | Request) => {
   const {pathname, search} = urlOf(request)
   return pathname + search
 }
+const redirected = (res: Response) => Object.defineProperty(res, 'redirected', {value: true})
 
 function worker() {
   const routes = new Map<string, () => Response>()
@@ -25,7 +26,9 @@ function worker() {
     requests.push(path)
     const route = routes.get(path)
     if (!route) throw new TypeError('network unavailable')
-    return route()
+    const response = route()
+    if (typeof request !== 'string' && request.redirect === 'error' && response.redirected) throw new TypeError('redirect disallowed')
+    return response
   }
   const match = async (request: string | Request) => entries.get(keyOf(request))?.clone()
   const cache = {
@@ -33,17 +36,18 @@ function worker() {
     put: async (request: string | Request, response: Response) => {
       entries.set(keyOf(request), response.clone())
     },
-    addAll: async (paths: string[]) => {
-      assert.equal(new Set(paths).size, paths.length)
-      const responses = await Promise.all(paths.map(fetch))
+    addAll: async (assets: (string | Request)[]) => {
+      const keys = assets.map(keyOf)
+      assert.equal(new Set(keys).size, keys.length)
+      const responses = await Promise.all(assets.map(fetch))
       if (responses.some((response) => !response.ok)) throw new TypeError('precache failed')
-      paths.forEach((path, index) => entries.set(path, responses[index]))
+      keys.forEach((key, index) => entries.set(key, responses[index]))
     },
   }
   type FetchEvent = {request: Request; respondWith(promise: Promise<Response>): void; waitUntil(promise: Promise<unknown>): void}
   const handlers = new Map<string, (event: FetchEvent) => void>()
   runInNewContext(source, {
-    PRECACHE: {build: 'test', files: []}, Response, URL,
+    PRECACHE: {build: 'test', files: []}, Request, Response, URL,
     location: {origin}, fetch,
     caches: {
       open: async (name: string) => (assert.equal(name, cacheName), cache),
@@ -102,6 +106,20 @@ test('an invalid editor manifest leaves the offline manifest intact', async () =
   assert.deepEqual(sw.requests, [editor, editor, editor, editor])
 })
 
+test('a redirecting editor asset leaves the previous manifest cached offline', async () => {
+  const sw = worker()
+  sw.entries.set(editor, Response.json(old))
+  sw.entries.set(old.script, new Response('old script'))
+  sw.routes.set(editor, () => Response.json(next))
+  sw.routes.set(next.script, () => new Response('next script'))
+  sw.routes.set(next.styles[0], () => redirected(new Response('<html>Sign in</html>', {headers: {'content-type': 'text/html'}})))
+
+  assert.deepEqual(await (await sw.request(editor)).json(), next)
+  sw.routes.clear()
+  assert.deepEqual(await (await sw.request(editor)).json(), old)
+  assert.deepEqual([...sw.entries.keys()], [editor, old.script])
+})
+
 test('editor requests use the cached manifest on a server error and keep other HTTP statuses', async () => {
   const sw = worker()
   assert.equal((await sw.request(editor)).type, 'error')
@@ -125,7 +143,6 @@ test('a followed navigation redirect cannot overwrite the cached root shell', as
 
 test('followed redirects are served without caching uncached assets', async () => {
   const sw = worker()
-  const redirected = (res: Response) => Object.defineProperty(res, 'redirected', {value: true})
   for (const path of ['/assets/app.js', next.script]) {
     sw.routes.set(path, () => {
       const res = redirected(new Response('sign-in page'))
@@ -135,4 +152,14 @@ test('followed redirects are served without caching uncached assets', async () =
     assert.equal(await (await sw.request(path)).text(), 'sign-in page')
   }
   assert.deepEqual([...sw.entries.keys()], [])
+})
+
+test('uncached assets with a successful response are cached for offline requests', async () => {
+  const sw = worker()
+  for (const path of ['/assets/app.js', next.script]) {
+    sw.routes.set(path, () => new Response(path))
+    assert.equal(await (await sw.request(path)).text(), path)
+    sw.routes.delete(path)
+    assert.equal(await (await sw.request(path)).text(), path)
+  }
 })
