@@ -77,3 +77,50 @@ test("a tab's rejected save comes back at the next boot after another tab saved 
   assert.deepEqual(((notes.get('n1') as NoteDoc).body?.blocks ?? []).map(blockText), ['one failed words'])
   assert.deepEqual(mine.jotted(), [])
 })
+
+test('a malformed record or step does not erase valid edits, including a legacy title', () => {
+  fresh()
+  const before = [p('a', 'one')]
+  const after = [p('a', 'one more')]
+  localStorage.setItem('chaos-dev-me-journal', JSON.stringify({
+    broken: null,
+    n1: {seq: 'bad', title: 'First draft', titleSeq: 7, titles: [null], steps: [{seq: 8, base: before, after}, {seq: 9, base: before, after: [null]}]},
+  }))
+  const seq = mine.jot('n2', {title: 'Another note'})
+  const entries = new Map(mine.jotted())
+  assert.equal(entries.size, 2)
+  assert.deepEqual(entries.get('n1'), {seq: 8, titles: [{seq: 7, title: 'First draft'}], steps: [{seq: 8, base: before, after}]})
+  assert.equal(entries.get('n2')?.seq, seq)
+  assert.equal(entries.get('n2')?.titles?.[0].title, 'Another note')
+})
+
+test('note IDs that are object property names can be journaled independently', () => {
+  fresh()
+  const seq = mine.jot('__proto__', {title: 'Prototype notes'})
+  mine.jot('constructor', {title: 'Constructor notes'})
+  assert.deepEqual(mine.jotted().map(([id]) => id), ['__proto__', 'constructor'])
+  mine.unjot('__proto__', seq)
+  assert.deepEqual(mine.jotted().map(([id, j]) => [id, j.titles?.[0].title]), [['constructor', 'Constructor notes']])
+  assert.ok(Number.isSafeInteger(seq))
+})
+
+test('a failed replay can retry in the same tab without losing the journal', async () => {
+  const boot = './local.ts?boot=retry'
+  const {replayJournal: replay} = (await import(boot)) as typeof import('./local.ts')
+  const d = newDevice('dev-replay-retry')
+  use(d)
+  const base = [p('a', 'one')]
+  d.stores.notes.set('n1', {_id: 'n1', _type: 'note', _rev: 'r1', body: {blocks: base}} satisfies NoteDoc)
+  mine.jot('n1', {base, after: [p('a', 'recovered words')]})
+  const read = d.stores.notes.get
+  d.stores.notes.get = () => { throw new Error('the first read failed') }
+  try {
+    await assert.rejects(replay(), /the first read failed/)
+    assert.equal(mine.jotted().length, 1)
+  } finally {
+    d.stores.notes.get = read
+  }
+  await replay()
+  assert.deepEqual((d.stores.notes.get('n1') as NoteDoc).body?.blocks.map(blockText), ['recovered words'])
+  assert.deepEqual(mine.jotted(), [])
+})
