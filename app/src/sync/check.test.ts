@@ -89,6 +89,12 @@ test('a malformed note rejects the entire refetch batch and keeps an uncertain d
     inline: {body: {blocks: [{id: 'p1', type: 'paragraph', content: [{type: 'text', value: 42}]}]}},
     listItem: {body: {blocks: [{id: 'list1', type: 'bulletList', items: [{text: 42}]}]}},
     listInline: {body: {blocks: [{id: 'list1', type: 'list', items: [{content: [{type: 'text', value: 42}]}]}]}},
+    listInlineChildren: {body: {blocks: [{
+      id: 'list1', type: 'list', task: true, items: [{content: [{type: 'strong', children: 'old'}]}],
+    }]}},
+    nestedInlineChildren: {body: {blocks: [{
+      id: 'list1', type: 'list', items: [[{type: 'strong', children: [{type: 'link', children: {legacy: 'keep'}}]}]],
+    }]}},
     nestedList: {body: {blocks: [{id: 'list1', type: 'list', items: [{children: [{type: 'list', items: [{text: 42}]}]}]}]}},
     listTask: {body: {blocks: [{id: 'list1', type: 'list', task: 'true', items: []}]}},
     updatedAt: {_updatedAt: 42},
@@ -202,7 +208,7 @@ test('refetch preserves the legacy list shapes the editor reads or skips', async
     items: [
       ...[null, {legacy: 'keep'}, 'old', 5].map((children) => ({text: 'Kept', children})),
       {text: 'Fallback', content: 'old', checked: 'yes', children},
-      {content: [{type: 'strong', children: 'old'}, null, {type: 'text', value: 'Kept'}]},
+      {content: [{type: 'strong', children: [{type: 'text', value: 'Bold'}]}, null, {type: 'text', value: 'Kept'}]},
       [null, {type: 'text', value: 'Inline item'}], 'Plain item', null, 5, true,
     ],
   }

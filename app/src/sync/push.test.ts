@@ -202,6 +202,9 @@ test('an invalid write reply acknowledges none of the batch', async (t) => {
     ['numeric title', [written('n1'), {...written('n2'), title: 42}]],
     ['invalid blocks', [written('n1'), {...written('n2'), body: {blocks: [null]}}]],
     ['unreadable checklist line', [written('n1'), {...written('n2'), body: {blocks: [{id: 'l1', type: 'list', task: true, items: [{text: 42}]}]}}]],
+    ['malformed checklist inline children', [written('n1'), {...written('n2'), body: {blocks: [{
+      id: 'l1', type: 'list', task: true, items: [{content: [{type: 'strong', children: 'old'}]}],
+    }]}}]],
   ]
   for (const [name, docs] of replies) {
     await t.test(name, async () => {

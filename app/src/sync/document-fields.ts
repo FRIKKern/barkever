@@ -17,20 +17,15 @@ const inlines = (value: unknown) => arrayOf(value, inline)
 const blocks = (value: unknown) => arrayOf(value, block)
 const body = (value: unknown) => isRecord(value) && blocks(value.blocks)
 
-const inlineFields = (value: Record<string, unknown>) => nonemptyString(value.type)
-  && optionalStrings(value.value, value.text, value.docId, value.target, value.alias)
-
 function inline(value: unknown): boolean {
-  return isRecord(value) && inlineFields(value) && optional(value.children, inlines)
-}
-
-function listInline(value: Record<string, unknown>): boolean {
-  return inlineFields(value) && recordsIn(value.children, listInline)
+  return isRecord(value) && nonemptyString(value.type)
+    && optionalStrings(value.value, value.text, value.docId, value.target, value.alias)
+    && (value.children === undefined || inlines(value.children))
 }
 
 function listItem(value: unknown): boolean {
-  if (Array.isArray(value)) return recordsIn(value, listInline)
-  return !isRecord(value) || (optionalStrings(value.text) && recordsIn(value.content, listInline)
+  if (Array.isArray(value)) return recordsIn(value, inline)
+  return !isRecord(value) || (optionalStrings(value.text) && recordsIn(value.content, inline)
     && recordsIn(value.children, (child) => optional(child.id, nonemptyString) && blockFields(child, true)))
 }
 
@@ -42,7 +37,7 @@ function blockFields(value: Record<string, unknown>, nested = false): boolean {
   const list = isString(value.type) && isListType(value.type)
   return optionalStrings(value.text, value.caption, value.lang, value.src, value.alt)
     && optional(value.level, Number.isFinite)
-    && (nested || list ? recordsIn(value.content, listInline) : optional(value.content, inlines))
+    && (nested || list ? recordsIn(value.content, inline) : optional(value.content, inlines))
     && optional(value.width, dimension) && optional(value.height, dimension)
     && (!list || (optional(value.task, isBoolean) && whenArray(value.items, listItem)))
 }
