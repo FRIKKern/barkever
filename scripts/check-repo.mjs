@@ -14,21 +14,26 @@ const { decodeHTMLAttribute } = createRequire(appRequire.resolve("happy-dom"))("
 
 const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/s;
 const standaloneBlock = /^ {0,3}#{1,6}(?:[ \t]|$)|^[ \t]*$|^ {0,3}(?:=+|-+|(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$/;
-const rawHtmlEnd = /<\/(?:pre|script|style|textarea)>/i;
+const blankLine = /^ *$/;
+const commentBlock = { start: /^<!--/, end: /-->/ };
+const htmlMarkup = [
+  commentBlock,
+  { start: /^<\?/, end: /\?>/ },
+  { start: /^<![a-z]/i, end: />/ },
+  { start: /^<!\[CDATA\[/, end: /\]\]>/ },
+];
 const htmlBlocks = [
-  { start: /^ {0,3}<(?:script|style|textarea)(?=[ \t>]|$)/i, end: rawHtmlEnd, opaque: true },
-  { start: /^ {0,3}<pre(?=[ \t>]|$)/i, end: rawHtmlEnd },
-  { start: /^ {0,3}<!--/, end: /-->/, opaque: true },
-  { start: /^ {0,3}<\?/, end: /\?>/, opaque: true },
-  { start: /^ {0,3}<![a-z]/i, end: />/, opaque: true },
-  { start: /^ {0,3}<!\[CDATA\[/, end: /\]\]>/, opaque: true },
-  { start: /^ {0,3}<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t>]|\/>|$)/i },
-  { start: /^ {0,3}(?:<\/[a-z][a-z\d-]*[ \t]*>|<(?!(?:pre|script|style|textarea)(?![a-z\d-]))[a-z][a-z\d-]*(?:[ \t]+[a-z_:][a-z\d_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|"[^"]*"|'[^']*'))?)*[ \t]*\/?>)[ \t]*$/i, requiresBlockStart: true },
+  { start: /^<(?:pre|script|style|textarea)(?=[ \t>]|$)/i, end: /<\/(?:pre|script|style|textarea)>/i },
+  ...htmlMarkup,
+  { start: /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t>]|\/>|$)/i, endsAtBlank: true },
+  { start: /^<picture(?:[ \t]+[^<>]*)?>[ \t]*$/i, end: /^ {0,3}<\/picture>[ \t]*$/i, endsAtBlank: true, requiresBlockStart: true },
+  { start: /^(?:<\/[a-z][a-z\d-]*[ \t]*>|<(?!(?:pre|script|style|textarea)(?![a-z\d-]))[a-z][a-z\d-]*(?:[ \t]+[a-z_:][a-z\d_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|"[^"]*"|'[^']*'))?)*[ \t]*\/?>)[ \t]*$/i, endsAtBlank: true, requiresBlockStart: true },
 ];
 const listItem = /^( {0,3})(?:([*+-])|([0-9]{1,9})([.)]))(?:([ \t]+)(\S.*)|[ \t]*$)/;
 
 function openingHtmlBlock(content, atBlockStart) {
-  return htmlBlocks.find((block) => (!block.requiresBlockStart || atBlockStart) && block.start.test(content));
+  const source = content.replace(/^ {0,3}/, "");
+  return htmlBlocks.find((block) => (!block.requiresBlockStart || atBlockStart) && block.start.test(source));
 }
 
 function expandIndent(line, column) {
@@ -57,7 +62,7 @@ function continueContainers(line, containers) {
       if (!quote) break;
       ({ content, column } = quote);
     } else {
-      if (!content.startsWith(" ".repeat(indent)) && !/^ *$/.test(content)) break;
+      if (!content.startsWith(" ".repeat(indent)) && !blankLine.test(content)) break;
       content = content.slice(indent);
       column += indent;
     }
@@ -79,85 +84,126 @@ function openingListItem(content, atBlockStart, previousKind) {
   if (atBlockStart || previousKind === (bullet ?? punctuation) || (item && (bullet || Number(number) === 1))) return match;
 }
 
-function startsMarkdownBlock(content, column, previousKind) {
-  return standaloneBlock.test(content) || openingFence(content)
-    || stripQuote(content, column) || openingListItem(content, false, previousKind);
-}
-
-function closingBackticks(content, ticks, offset = 0) {
+function closingBackticks(text, ticks, offset) {
   const runs = /`+/g;
   runs.lastIndex = offset;
-  for (let run; (run = runs.exec(content));) {
+  for (let run; (run = runs.exec(text));) {
     if (run[0] === ticks) return runs.lastIndex;
   }
 }
 
-function multilineCodeEnd(lines, index, containers, ticks) {
+const htmlTag = /<(\/?)([a-z][a-z\d-]*)(?=[\s/>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/iy;
+
+function htmlTokenAt(text, start) {
+  const rest = text.slice(start);
+  for (const rule of htmlMarkup) {
+    const opener = rule.start.exec(rest);
+    if (!opener) continue;
+    const tail = rest.slice(opener[0].length);
+    const close = rule.end.exec(tail);
+    if (!close) return { start, end: text.length, rule, incomplete: true };
+    return { start, end: start + opener[0].length + close.index + close[0].length };
+  }
+  htmlTag.lastIndex = start;
+  const tag = htmlTag.exec(text);
+  if (tag) return { start, end: htmlTag.lastIndex, closing: Boolean(tag[1]), name: tag[2].toLowerCase(), attributes: tag[3] };
+}
+
+function afterHtmlToken(text, token) {
+  if (token.closing || !/^(?:script|style|textarea|title|iframe|xmp|noembed|noframes)$/.test(token.name)) return token.end;
+  const close = new RegExp(`</${token.name}(?=[\\s/>])[^>]*>`, "gi");
+  close.lastIndex = token.end;
+  return close.exec(text) ? close.lastIndex : text.length;
+}
+
+function* htmlTokens(text) {
+  for (let start = text.indexOf("<"); start !== -1;) {
+    const token = htmlTokenAt(text, start);
+    if (token) yield token;
+    start = text.indexOf("<", token ? afterHtmlToken(text, token) : start + 1);
+  }
+}
+
+function* markdownTokens(text) {
+  const markers = /\\[!-/:-@[-`{-~]|`+|[<!]/g;
+  const image = /!\[(?:\\.|[^[\]\\]|\[[^[\]]*\])*\]\(\s*(?:<([^<>\n]*)>|((?:\\.|[^\s()\\]|\([^()\s]*\))*))(?=\s|\))/y;
+  for (let marker; (marker = markers.exec(text));) {
+    if (marker[0][0] === "`") {
+      const end = closingBackticks(text, marker[0], markers.lastIndex);
+      if (end !== undefined) markers.lastIndex = end;
+    } else if (marker[0] === "<") {
+      const token = htmlTokenAt(text, marker.index);
+      if (!token || token.incomplete) continue;
+      yield token;
+      markers.lastIndex = afterHtmlToken(text, token);
+    } else if (marker[0] === "!") {
+      image.lastIndex = marker.index;
+      const target = image.exec(text);
+      if (!target) continue;
+      yield { target: (target[1] ?? target[2]).replace(/\\([!-/:-@[-`{-~])/g, "$1") };
+      markers.lastIndex = image.lastIndex;
+    }
+  }
+}
+
+function commentInInlineTag(paragraph, content, lines, index, containers) {
+  if (!paragraph.some((line) => line.includes("<"))) return false;
+  const prefix = paragraph.join("\n") + "\n";
+  const continuation = [content];
   for (let next = index + 1; next < lines.length; next++) {
     const { content, column, continued } = continueContainers(lines[next], containers);
-    if (openingHtmlBlock(content) || startsMarkdownBlock(content, column, containers[continued]?.kind)) return;
-    const end = closingBackticks(content, ticks);
-    if (end !== undefined) return { index: next, suffix: content.slice(end) };
+    const block = openingHtmlBlock(content);
+    if ((block && block !== commentBlock) || standaloneBlock.test(content) || openingFence(content)
+      || stripQuote(content, column) || openingListItem(content, false, containers[continued]?.kind)) break;
+    continuation.push(content);
     containers = containers.slice(0, continued);
   }
-}
-
-function htmlTagAfter(content, tag, continueCodeSpan) {
-  const outsideTag = /<!--(?:.*?-->|.*$)|\\[\\`<]|(`+)|(<\/?[a-z][a-z\d-]*)(?=[ \t/>]|$)/gi;
-  const insideTag = /[<>"']/g;
-  for (let offset = 0; offset < content.length;) {
-    if (!tag) {
-      outsideTag.lastIndex = offset;
-      const start = outsideTag.exec(content);
-      if (!start) break;
-      offset = outsideTag.lastIndex;
-      if (start[2]) tag = ">";
-      if (start[1]) {
-        const end = closingBackticks(content, start[1], offset);
-        if (end !== undefined) offset = end;
-        else if (continueCodeSpan?.(start[1])) break;
-      }
-    } else if (tag === ">") {
-      insideTag.lastIndex = offset;
-      const end = insideTag.exec(content);
-      if (!end) break;
-      const [char] = end;
-      offset = char === "<" ? end.index : insideTag.lastIndex;
-      tag = char === '"' || char === "'" ? char : "";
-    } else {
-      const end = content.indexOf(tag, offset);
-      if (end === -1) break;
-      offset = end + 1;
-      tag = ">";
-    }
+  for (const token of markdownTokens(prefix + continuation.join("\n"))) {
+    if (token.name && token.start < prefix.length && token.end > prefix.length + content.indexOf("<!--")) return true;
   }
-  return tag;
+  return false;
 }
 
-function delimitReadmeBlocks(readme) {
-  let fence = "";
-  let htmlBlock;
-  let htmlTag = "";
-  let codeEnd;
-  let quoteDepth = 0;
+function continueHtmlBlock(block, content) {
+  const end = block.end?.exec(content);
+  if (!end) return block;
+  const suffix = content.slice(end.index + end[0].length);
+  for (const token of htmlTokens(suffix)) {
+    if (token.incomplete && token.rule === commentBlock) return commentBlock;
+  }
+}
+
+function* readmeBlocks(readme) {
+  const lines = readme.replaceAll("\0", "\uFFFD").split(/\r\n?|\n/);
   const containers = [];
-  let afterBlock = true;
-  return readme.replaceAll("\0", "\uFFFD").split(/\r\n?|\n/).map((line, index, lines) => {
+  let paragraph = [];
+  let htmlBlock;
+  let htmlLines = [];
+  let fence = "";
+  let indentedCode = false;
+
+  for (const [index, line] of lines.entries()) {
     let { content, column, continued } = continueContainers(line, containers);
-    if (fence && continued === containers.length) {
+    const sameContainer = continued === containers.length;
+
+    if (fence && sameContainer) {
       const [, marker, info] = content.match(fenceLine) ?? [];
       if (marker?.startsWith(fence) && /^[ \t]*$/.test(info)) fence = "";
-      return "\0";
+      continue;
     }
     fence = "";
-    const [previousContainer] = containers.splice(continued);
-    const endedHtmlBlock = htmlBlock && (previousContainer || (!htmlBlock.end && /^ *$/.test(content)));
-    if (endedHtmlBlock) htmlBlock = undefined;
-    if (previousContainer || (htmlTag && startsMarkdownBlock(content, column))) htmlTag = "";
-    const inAttribute = htmlTag === '"' || htmlTag === "'";
 
-    let openedList = false;
-    while (!htmlBlock && !inAttribute) {
+    if (indentedCode && sameContainer && (blankLine.test(content) || content.startsWith("    "))) continue;
+    indentedCode = false;
+
+    if (htmlBlock && (!sameContainer || (htmlBlock.endsAtBlank && blankLine.test(content)))) {
+      yield { html: true, text: htmlLines.join("\n") };
+      htmlBlock = undefined;
+      htmlLines = [];
+    }
+
+    const endedContainers = containers.splice(continued);
+    while (!htmlBlock) {
       const quote = stripQuote(content, column);
       if (quote) {
         containers.push({ kind: ">" });
@@ -166,10 +212,11 @@ function delimitReadmeBlocks(readme) {
       }
 
       const openedContainer = containers.length > continued;
-      const list = openingListItem(content, afterBlock || openedContainer, openedContainer ? undefined : previousContainer?.kind);
-      if (!list) break;
+      const previousKind = openedContainer ? undefined : endedContainers[0]?.kind;
+      const itemStart = openingListItem(content, !paragraph.length || openedContainer, previousKind);
+      if (!itemStart) break;
 
-      const [, before, bullet, number, punctuation, padding, item] = list;
+      const [, before, bullet, number, punctuation, padding, item] = itemStart;
       const markerWidth = before.length + (bullet?.length ?? number.length + punctuation.length);
       const spaces = expandIndent(padding ?? " ", column + markerWidth);
       const paddingWidth = spaces.length > 4 ? 1 : spaces.length;
@@ -177,69 +224,73 @@ function delimitReadmeBlocks(readme) {
       containers.push({ kind: bullet ?? punctuation, indent });
       column += indent;
       content = spaces.slice(paddingWidth) + (item ?? "");
-      openedList = true;
     }
 
-    const openingHtml = !htmlBlock && !inAttribute && openingHtmlBlock(content, afterBlock || containers.length > continued);
-    if (openingHtml) htmlBlock = openingHtml;
+    const openedContainer = containers.length > continued;
+    if (!htmlBlock) {
+      fence = openingFence(content);
+      htmlBlock = openingHtmlBlock(content, !paragraph.length || openedContainer);
+      if (htmlBlock === commentBlock && !openedContainer && commentInInlineTag(paragraph, content, lines, index, containers)) {
+        htmlBlock = undefined;
+      }
+    }
+
+    const standalone = standaloneBlock.test(content);
+    if (paragraph.length && (openedContainer || htmlBlock || fence || standalone)) {
+      yield { text: paragraph.join("\n") };
+      paragraph = [];
+    }
+
     if (htmlBlock) {
-      const end = htmlBlock.end?.exec(content);
-      const text = htmlBlock.opaque ? (end ? content.slice(end.index + end[0].length) : "") : content;
-      if (end) htmlBlock = undefined;
-      htmlTag = "";
-      afterBlock = true;
-      return `${openingHtml ? "\0" : ""}${text}${end ? "\0" : ""}`;
+      htmlLines.push(content);
+      htmlBlock = continueHtmlBlock(htmlBlock, content);
+      if (!htmlBlock) {
+        yield { html: true, text: htmlLines.join("\n") };
+        htmlLines = [];
+      }
+      continue;
     }
+    if (fence || blankLine.test(content)) continue;
+    if (!paragraph.length && content.startsWith("    ")) {
+      indentedCode = true;
+      continue;
+    }
+    if (standalone) {
+      yield { text: content };
+      continue;
+    }
+    if (paragraph.length) containers.push(...endedContainers);
+    paragraph.push(content);
+  }
 
-    fence = inAttribute ? "" : openingFence(content);
-    if (fence) {
-      htmlTag = "";
-      afterBlock = true;
-      return "\0";
-    }
+  if (htmlLines.length) yield { html: true, text: htmlLines.join("\n") };
+  if (paragraph.length) yield { text: paragraph.join("\n") };
+}
 
-    const standalone = !inAttribute && standaloneBlock.test(content);
-    if (standalone) htmlTag = "";
-    else if (!codeEnd || codeEnd.index === index) {
-      const suffix = codeEnd?.suffix ?? content;
-      codeEnd = undefined;
-      htmlTag = htmlTagAfter(suffix, htmlTag, (ticks) => {
-        codeEnd = multilineCodeEnd(lines, index, containers, ticks);
-        return codeEnd;
-      });
+function* htmlImageTargets(token) {
+  if (token.closing || (token.name !== "img" && token.name !== "source")) return;
+  const attributes = /\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g;
+  const wanted = new Set(token.name === "img" ? ["src", "srcset"] : ["srcset"]);
+  for (const [, name, doubleQuoted, singleQuoted, bare] of token.attributes.matchAll(attributes)) {
+    const attribute = name.toLowerCase();
+    if (!wanted.delete(attribute)) continue;
+    const value = decodeHTMLAttribute(doubleQuoted ?? singleQuoted ?? bare ?? "");
+    if (attribute === "src") yield value.trim();
+    else {
+      for (const [, url] of value.matchAll(/([^\s,]\S*)(?:(?<=,)|[^,]*)/g)) yield url.replace(/,+$/, "");
     }
-    const depth = containers.filter(({ kind }) => kind === ">").length;
-    const startsBlock = endedHtmlBlock || standalone || openedList || depth > quoteDepth;
-    if (startsBlock) quoteDepth = depth;
-    afterBlock = standalone;
-    return `${startsBlock ? "\0" : ""}${line}${standalone ? "\0" : ""}`;
-  }).join("\n");
+  }
 }
 
 function* readmeImageTargets(readme) {
-  const inlineLiterals = /(<!--[^\0]*?-->)|<\/?[a-z][a-z\d-]*(?=[\s/>])(?:[^"'<>\0]|"[^"\0]*"|'[^'\0]*')*>|\\[\\`]|(`+)(?!`)[^\0]*?(?<!`)\2(?!`)|`+/gi;
-  const text = delimitReadmeBlocks(readme)
-    .replace(inlineLiterals, (match, comment, ticks) => comment || ticks ? " " : match)
-    .replaceAll("\0", "");
-  const tags = /<(img|source)(?=[\s/>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/gi;
-  const attributes = /\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g;
-  for (const [, tag, attrs] of text.matchAll(tags)) {
-    const wanted = new Set(tag.toLowerCase() === "img" ? ["src", "srcset"] : ["srcset"]);
-    for (const [, name, doubleQuoted, singleQuoted, bare] of attrs.matchAll(attributes)) {
-      const attribute = name.toLowerCase();
-      if (!wanted.delete(attribute)) continue;
-      const value = decodeHTMLAttribute(doubleQuoted ?? singleQuoted ?? bare ?? "");
-      if (attribute === "src") yield value.trim();
-      else {
-        for (const [, url] of value.matchAll(/([^\s,]\S*)(?:(?<=,)|[^,]*)/g)) yield url.replace(/,+$/, "");
-      }
+  const markdownImages = [];
+  for (const { html, text } of readmeBlocks(readme)) {
+    for (const token of (html ? htmlTokens(text) : markdownTokens(text))) {
+      if (token.target !== undefined) markdownImages.push(token.target);
+      else yield* htmlImageTargets(token);
     }
   }
-
-  const markdownImages = /(?<!\\)(?:\\\\)*!\[(?:\\.|[^[\]\\]|\[[^[\]]*\])*\]\(\s*(?:<([^<>\n]*)>|((?:\\.|[^\s()\\]|\([^()\s]*\))*))(?=\s|\))/g;
-  for (const [, angle, bare] of text.matchAll(markdownImages)) {
-    yield (angle ?? bare).replace(/\\([!-/:-@[-`{-~])/g, "$1");
-  }
+  yield* markdownImages;
 }
 
 function trackedImage(target, tracked) {

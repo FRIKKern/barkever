@@ -544,6 +544,41 @@ test("README recognizes a fence immediately after a self-closing pre tag", () =>
   ]);
 });
 
+const readmeParsingRegressions = [
+  {
+    name: "checks an image after a comment interrupting an unfinished inline tag",
+    lines: ['Example <span title="', "<!--", "~~~md", "-->", "![Real](missing-real.svg)"],
+  },
+  {
+    name: "checks an HTML image after a textarea nested in a div",
+    lines: ["<div>", "<textarea>", "<!-- literal placeholder", "</textarea>", '<img src="missing-real.svg">', "<!-- Notes -->", "</div>"],
+  },
+  {
+    name: "checks only HTML images in raw HTML blocks",
+    lines: ["<pre>", "`", '<img src="missing-real.svg">', "`", "</pre>", "", "<div>", "~~~md", "![Example](missing-example.svg)", "~~~", "</div>"],
+  },
+  {
+    name: "ignores an image in a comment starting on another comment's closing line",
+    lines: ["<!-- First --> <!-- Second", '<img src="missing-example.svg">', "-->", "![Real](missing-real.svg)"],
+  },
+  {
+    name: "checks a Markdown image after an escaped comment opener",
+    lines: [String.raw`Text \<!-- ![Real](missing-real.svg) -->`],
+  },
+  {
+    name: "ignores HTML images in indented code blocks",
+    lines: ['    <img src="missing-example.svg">', "", "![Real](missing-real.svg)"],
+  },
+];
+
+for (const { name, lines } of readmeParsingRegressions) {
+  test(`README ${name}`, () => {
+    assert.deepEqual(checked((d) => d.write("README.md", lines.join("\n"))), [
+      'README.md: image target "missing-real.svg" is not a tracked file',
+    ]);
+  });
+}
+
 test("README checks a missing img srcset candidate alongside a tracked src", () => {
   assert.deepEqual(checked((d) => d.write("README.md",
     '<img src="docs/img/hero-light.webp" srcset="docs/img/missing.webp 2x">\n',
