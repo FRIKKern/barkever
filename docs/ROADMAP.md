@@ -29,4 +29,16 @@ npm run roadmap:publish    # lead, on a clean main that holds all of staging, no
 
 `land.mjs` redraws inside each land and syncs GitHub after it, so a task closed after a land shows on the next one.
 
+## P7 triage
+
+| Item | Drop reason |
+|---|---|
+| Semantic search | |
+| Meeting notes | |
+| MCP server | |
+| Entire gates and CI | Barkever moved to GitHub. GitHub checks now cover every push. [0036](decisions/0036-leave-entire-for-github.md), [0040](decisions/0040-github-checks-every-push.md) |
+| Reminders | |
+
+Items without a drop reason need one child task each, with the item name as its title. [P7 on Barkpark](https://github.com/FRIKKern/barkpark/issues/24658)
+
 [![The journeys and how far each one is](img/journeys.svg)](../JOURNEYS.md)
