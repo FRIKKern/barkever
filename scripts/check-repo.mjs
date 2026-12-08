@@ -38,6 +38,7 @@ const htmlBlocks = [
   { start: new RegExp(`^(?!<(?:pre|script|style|textarea)(?![a-z\\d-]))${inlineHtmlTag.source}[ \\t]*$`, "i"), endsAtBlank: true, requiresBlockStart: true },
 ];
 const listItem = /^( {0,3})(?:([*+-])|([0-9]{1,9})([.)]))(?:([ \t]+)(\S.*)|[ \t]*$)/;
+const footnoteDefinition = /^ {0,3}\[\^([^\] \t]+)\]:([ \t]*)/;
 
 function openingHtmlBlock(content, atBlockStart) {
   const source = content.replace(/^ {0,3}/, "");
@@ -64,13 +65,14 @@ function continueContainers(line, containers) {
   let content = expandIndent(line, 0);
   let column = 0;
   let continued = 0;
-  for (const { kind, indent } of containers) {
+  for (const { kind, indent, footnote } of containers) {
     if (kind === ">") {
       const quote = stripQuote(content, column);
       if (!quote) break;
       ({ content, column } = quote);
     } else {
-      if (!content.startsWith(" ".repeat(indent)) && !blankLine.test(content)) break;
+      const blank = footnote ? line === "" : blankLine.test(content);
+      if (!content.startsWith(" ".repeat(indent)) && !blank) break;
       content = content.slice(indent);
       column += indent;
     }
@@ -218,13 +220,21 @@ function afterGfmUrl(text, start, prefix) {
   if (isGfmDomain(domain, www)) return gfmUrlEnd(text, start, end);
 }
 
+function decodeMarkdownReference(match, numeric) {
+  if (!numeric) return decodeHTMLStrict(match);
+  const code = Number(numeric[0].toLowerCase() === "x" ? "0" + numeric : numeric);
+  if (!code || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return "\uFFFD";
+  return String.fromCodePoint(code);
+}
+
 function decodeMarkdownDestination(text) {
-  return text.replace(/&(?:#([0-9]{1,7}|x[0-9a-f]{1,6})|[a-z][a-z\d]*);/gi, (match, numeric) => {
-    if (!numeric) return decodeHTMLStrict(match);
-    const code = Number(numeric[0].toLowerCase() === "x" ? "0" + numeric : numeric);
-    if (!code || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return "\uFFFD";
-    return String.fromCodePoint(code);
-  }).replace(/\\([!-/:-@[-`{-~])/g, "$1");
+  return text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "")
+    .replace(/&(?:#([0-9]{1,7}|x[0-9a-f]{1,6})|[a-z][a-z\d]*);/gi, decodeMarkdownReference)
+    .replace(/\\([!-/:-@[-`{-~])/g, "$1");
+}
+
+function footnoteReferenceLabel(text) {
+  if (text.startsWith("^") && text.length > 1) return normalizeReference(text.slice(1));
 }
 
 function afterLinkSpace(text, start) {
@@ -385,7 +395,7 @@ function markdownTokens(text, references) {
       const enclosing = brackets.at(-1);
       if (enclosing) enclosing.bracketAfter = true;
       brackets.push({
-        image: marker[0] === "![",
+        image: marker[0] === "![" && text[markers.lastIndex] !== "^",
         active: true,
         bracketAfter: false,
         labelStart: markers.lastIndex,
@@ -396,10 +406,18 @@ function markdownTokens(text, references) {
       if (!opener?.active) continue;
       const link = inlineLinkDestination(text, markers.lastIndex)
         ?? referenceDestination(text, marker.index, opener, references);
-      if (!link) continue;
+      if (!link) {
+        const footnote = footnoteReferenceLabel(text.slice(opener.labelStart, marker.index));
+        if (footnote) {
+          tokens.length = opener.tokenStart;
+          tokens.push({ footnote });
+        }
+        continue;
+      }
       markers.lastIndex = link.end;
       if (opener.image) {
-        tokens.length = opener.tokenStart;
+        const notesInDescription = tokens.splice(opener.tokenStart).filter((token) => token.footnote);
+        tokens.push(...notesInDescription);
         tokens.push({ target: decodeMarkdownDestination(link.target) });
       } else deactivateLinkOpeners(brackets);
     } else if (!brackets.length && (marker[0] === "www." || /^(?:https?|ftp):\/\/$/i.test(marker[0]))) {
@@ -414,7 +432,7 @@ function tableRow(line) {
   const content = line.trim();
   const cells = [];
   let start = 0;
-  for (const marker of content.matchAll(/\\[\\|]|\|/g)) {
+  for (const marker of content.matchAll(/\\\||\|/g)) {
     if (marker[0] !== "|") continue;
     if (marker.index) cells.push(content.slice(start, marker.index));
     start = marker.index + 1;
@@ -430,12 +448,14 @@ function tableHeader(header, delimiter) {
   if (row.length && row.length === rules.length && rules.every((cell) => /^:?-+:?$/.test(cell))) return row;
 }
 
-function* readmeBlocks(readme, references) {
+function* readmeBlocks(readme, references, footnotes) {
   const lines = readme.replaceAll("\0", "\uFFFD").split(/\r\n?|\n/);
   const containers = [];
   let paragraph = [];
+  let paragraphFootnote;
   let htmlBlock;
   let htmlLines = [];
+  let htmlFootnote;
   let fence = "";
   let indentedCode = false;
   let tableColumns = 0;
@@ -455,18 +475,31 @@ function* readmeBlocks(readme, references) {
     indentedCode = false;
 
     if (htmlLines.length && (!sameContainer || (htmlBlock?.endsAtBlank && blankLine.test(content)))) {
-      yield { html: true, text: htmlLines.join("\n") };
+      yield { html: true, text: htmlLines.join("\n"), footnote: htmlFootnote };
       htmlBlock = undefined;
       htmlLines = [];
     }
 
     const endedContainers = containers.splice(continued);
+    // cmark-gfm allows a type 7 HTML block to interrupt a quote when its next line omits the quote marker.
     const atBlockStart = !paragraph.length || !sameContainer;
     while (!htmlBlock) {
       const quote = stripQuote(content, column);
       if (quote) {
         containers.push({ kind: ">" });
         ({ content, column } = quote);
+        continue;
+      }
+
+      const note = footnoteDefinition.exec(content);
+      if (note) {
+        const label = normalizeReference(note[1]);
+        const footnote = [];
+        if (!footnotes.has(label)) footnotes.set(label, footnote);
+        const markerEnd = column + note[0].length - note[2].length;
+        column = markerEnd + expandIndent(note[2], markerEnd).length;
+        content = content.slice(note[0].length);
+        containers.push({ kind: "footnote", indent: 4, footnote });
         continue;
       }
 
@@ -485,6 +518,7 @@ function* readmeBlocks(readme, references) {
       content = spaces.slice(paddingWidth) + (item ?? "");
     }
 
+    const footnote = containers.findLast((container) => container.footnote)?.footnote;
     const openedContainer = containers.length > continued;
     if (!htmlBlock) {
       fence = openingFence(content);
@@ -493,14 +527,14 @@ function* readmeBlocks(readme, references) {
 
     const standalone = blankLine.test(content) || atxHeading.test(content) || thematicBreak.test(content)
       || (paragraph.length && sameContainer && !openedContainer && setextUnderline.test(content));
-    if (!htmlBlock && htmlLines.length) {
-      yield { html: true, text: htmlLines.join("\n") };
+    if (htmlLines.length && (!htmlBlock || htmlFootnote !== footnote)) {
+      yield { html: true, text: htmlLines.join("\n"), footnote: htmlFootnote };
       htmlLines = [];
     }
     const cells = tableColumns && sameContainer && !openedContainer && !htmlBlock && !fence
       && !standalone && !content.startsWith("    ") ? tableRow(content) : [];
     if (cells.length) {
-      for (const text of cells.slice(0, tableColumns)) yield { text };
+      for (const text of cells.slice(0, tableColumns)) yield { text, footnote };
       continue;
     }
     tableColumns = 0;
@@ -508,18 +542,19 @@ function* readmeBlocks(readme, references) {
       && tableHeader(paragraph.at(-1), content);
     if (header) {
       paragraph.pop();
-      if (paragraph.length) yield { text: withoutReferenceDefinitions(paragraph.join("\n"), references) };
+      if (paragraph.length) yield { text: withoutReferenceDefinitions(paragraph.join("\n"), references), footnote: paragraphFootnote };
       paragraph = [];
       tableColumns = header.length;
-      for (const text of header) yield { text };
+      for (const text of header) yield { text, footnote };
       continue;
     }
     if (paragraph.length && (openedContainer || htmlBlock || fence || standalone)) {
-      yield { text: withoutReferenceDefinitions(paragraph.join("\n"), references) };
+      yield { text: withoutReferenceDefinitions(paragraph.join("\n"), references), footnote: paragraphFootnote };
       paragraph = [];
     }
 
     if (htmlBlock) {
+      htmlFootnote = footnote;
       htmlLines.push(content);
       if (htmlBlock.end?.test(content)) htmlBlock = undefined;
       continue;
@@ -530,15 +565,16 @@ function* readmeBlocks(readme, references) {
       continue;
     }
     if (standalone) {
-      yield { text: content };
+      yield { text: content, footnote };
       continue;
     }
     if (paragraph.length) containers.push(...endedContainers);
+    else paragraphFootnote = footnote;
     paragraph.push(content);
   }
 
-  if (htmlLines.length) yield { html: true, text: htmlLines.join("\n") };
-  if (paragraph.length) yield { text: withoutReferenceDefinitions(paragraph.join("\n"), references) };
+  if (htmlLines.length) yield { html: true, text: htmlLines.join("\n"), footnote: htmlFootnote };
+  if (paragraph.length) yield { text: withoutReferenceDefinitions(paragraph.join("\n"), references), footnote: paragraphFootnote };
 }
 
 function* htmlImageTargets(token) {
@@ -558,7 +594,23 @@ function* htmlImageTargets(token) {
 
 function* readmeImageTargets(readme) {
   const references = new Map();
-  const blocks = [...readmeBlocks(readme, references)];
+  const footnotes = new Map();
+  const blocks = [...readmeBlocks(readme, references, footnotes)];
+  const body = [];
+  const usedFootnotes = new Set();
+  for (const { html, text, footnote } of blocks) {
+    const output = footnote ?? body;
+    if (html) output.push({ markup: filterHtmlBlock(text) });
+    else for (const token of markdownTokens(text, references)) {
+      if (token.footnote) usedFootnotes.add(token.footnote);
+      else if (token.target !== undefined) output.push(token);
+      else {
+        const markup = text.slice(token.start, token.end);
+        output.push({ markup: gfmFilteredTag.test(token.name) ? "&lt;" + markup.slice(1) : markup });
+      }
+    }
+  }
+
   const fragments = [];
   const inlineImages = new Map();
   let offset = 0;
@@ -566,14 +618,16 @@ function* readmeImageTargets(readme) {
     fragments.push(fragment, "\n");
     offset += fragment.length + 1;
   };
-  for (const { html, text } of blocks) {
-    if (html) append(filterHtmlBlock(text));
-    else for (const token of markdownTokens(text, references)) {
-      if (token.target === undefined) {
-        const markup = text.slice(token.start, token.end);
-        append(gfmFilteredTag.test(token.name) ? "&lt;" + markup.slice(1) : markup);
-      } else {
-        inlineImages.set(offset, token.target);
+  const rendered = [body];
+  for (const label of usedFootnotes) {
+    const note = footnotes.get(label);
+    if (note) rendered.push(note);
+  }
+  for (const section of rendered) {
+    for (const { markup, target } of section) {
+      if (target === undefined) append(markup);
+      else {
+        inlineImages.set(offset, target);
         append("<img>");
       }
     }

@@ -926,6 +926,68 @@ test("README recognizes GFM autolinks with Unicode hosts outside brackets", () =
   ]);
 });
 
+test("README keeps a GFM table pipe escaped by any nonempty run of backslashes", () => {
+  const images = Array.from({ length: 5 }, (_, index) => `| ${"\\".repeat(index + 1)}| ![Logo](missing-${index + 1}.svg) |`);
+  const readme = ["| Image |", "| --- |", "| | ![Excess](missing-excess.svg) |", ...images].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), images.map((_, index) =>
+    `README.md: image target "missing-${index + 1}.svg" is not a tracked file`));
+});
+
+test("README trims ASCII padding inside angle destinations before decoding references", () => {
+  assert.deepEqual(checked((d) => {
+    d.write("docs/img/a&b.svg", "<svg/>");
+    d.write("docs/img/\u00a0padded.svg", "<svg/>");
+    d.write("README.md", [
+      "![Logo](< docs/img/hero-light.webp >)",
+      "![Entity](<\tdocs/img/a&amp;b.svg\t>)",
+      "![Entity space](< docs/img/&nbsp;padded.svg >)",
+      "![Reference][angle]",
+      "",
+      "[angle]: < docs/img/a&amp;b.svg >",
+    ].join("\n"));
+  }), []);
+});
+
+test("README checks referenced GFM footnotes, including indented continuation blocks", () => {
+  const readme = [
+    "See the note.[^NOTE] The same note again.[^note]",
+    "",
+    "[^note]: ![Logo](missing-logo.svg)",
+    "",
+    "    ![Continuation](missing-continuation.svg)",
+    "",
+    "    ~~~md",
+    "    ![Code](missing-code.svg)",
+    "    ~~~",
+    "",
+    "[^unused]: ![Unused](missing-unused.svg)",
+    "",
+    "    ![Unused continuation](missing-unused-continuation.svg)",
+    "",
+    "An entity does not make a footnote reference.[&#94;unused]",
+    "",
+    "![Main](missing-main.svg)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-main.svg" is not a tracked file',
+    'README.md: image target "missing-logo.svg" is not a tracked file',
+    'README.md: image target "missing-continuation.svg" is not a tracked file',
+  ]);
+});
+
+test("README follows cmark-gfm type 7 HTML blocks after an unmarked quote line", () => {
+  const readme = [
+    "> Assets",
+    '<img src="docs/img/hero-light.webp">',
+    "![Literal](missing-literal.svg)",
+    "",
+    "![Rendered](missing-real.svg)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-real.svg" is not a tracked file',
+  ]);
+});
+
 test("README checks a missing img srcset candidate alongside a tracked src", () => {
   assert.deepEqual(checked((d) => d.write("README.md",
     '<img src="docs/img/hero-light.webp" srcset="docs/img/missing.webp 2x">\n',
