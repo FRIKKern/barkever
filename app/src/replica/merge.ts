@@ -180,7 +180,7 @@ export function baseFor(base: NoteDoc | null, sent: NoteDoc[], theirs: NoteDoc |
     const shared = ids.filter((id) => incomingIds.has(id))
     return shared.length > 1 && same(shared, incoming.filter((id) => attemptIds.has(id)))
   })
-  const ordered = echoed ?? idsOf((proven.at(-1) ?? blockEchoes[0] ?? base).body?.blocks ?? [])
+  const ordered = echoed ?? idsOf((proven.at(-1) ?? blockEchoes.at(-1) ?? base).body?.blocks ?? [])
   const pick = <V>(b: V, s: V[], t: V, a: V[]) => (a.some((x) => same(x, t)) ? t : proven.length && s.every((x) => same(x, s[0])) ? s[0] : landed(b, s, t))
   const ids = withMissing(ordered, incoming)
   const blocks = ids.flatMap((id) => pick(B.get(id), S.map((m) => m.get(id)), T.get(id), A.map((m) => m.get(id))) ?? [])

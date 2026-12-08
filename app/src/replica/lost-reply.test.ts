@@ -154,6 +154,18 @@ test('a remote reorder survives a local title edit after a lost reply for a reor
   assert.deepEqual(out?.conflicts ?? [], [])
 })
 
+test('a remote reorder survives a local title edit when an earlier unlanded push added the same block', () => {
+  const [a, b, c, x] = [p('a', 'A'), p('b', 'B'), p('c', 'C'), p('x', 'X')]
+  const base = sign(note('r1', 'T', [a, b, c]), ME)
+  const unlanded = sign(note('r1', 'T', [a, b, c, x]), ME)
+  const landed = sign(note('r1', 'T', [b, a, c, x]), ME)
+  const theirs = sign(note('r3', 'T', [c, a, b, x]), 'dev-other')
+  const out = merged(base, [unlanded, landed], {...landed, title: 'Typed offline'}, theirs)
+  assert.deepEqual(out?.body?.blocks, [c, a, b, x])
+  assert.equal(out?.title, 'Typed offline')
+  assert.deepEqual(out?.conflicts ?? [], [])
+})
+
 test('a copy key the base already held proves nothing: it was on the server before my push', () => {
   const held = copy('local-1~a', {title: 'Old'}, ['title'])
   const base = note('r1', 'T', [], {conflicts: [held]})
