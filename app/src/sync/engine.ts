@@ -8,6 +8,9 @@ import {openStream} from './stream'
 
 const CHECK_EVERY_MS = 10 * 60_000
 const RETRY_MS = 2000
+const REPLAY_FAILURE_LIMIT = 2
+
+type ReplayRetries = {since: number | null; failures: number}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const online = () => (navigator.onLine ? Promise.resolve() : new Promise((r) => window.addEventListener('online', r, {once: true})))
@@ -36,10 +39,11 @@ async function hold(): Promise<never> {
 }
 
 async function forever(lost: AbortSignal): Promise<void> {
+  const replay: ReplayRetries = {since: null, failures: 0}
   for (;;) {
     await online()
     if (lost.aborted) return
-    await session(lost).catch((e) => console.warn('sync session', e))
+    await session(lost, replay).catch((e) => console.warn('sync session', e))
     await sleep(RETRY_MS)
   }
 }
@@ -66,9 +70,11 @@ function lane(alive: () => boolean) {
   return {run, drained: () => chain}
 }
 
-async function session(lost: AbortSignal) {
+async function session(lost: AbortSignal, replay: ReplayRetries) {
+  const recover = replay.failures >= REPLAY_FAILURE_LIMIT
   const active = new AbortController()
   const {signal} = active
+  let recoveryFinished = !recover
   let answered = false
   let live = false
   let retry: ReturnType<typeof setTimeout> | undefined
@@ -95,26 +101,35 @@ async function session(lost: AbortSignal) {
   const feed = await openFeed((type, id) => {
     suspects[type].add(id)
     if (live) run('refetch', refetchSuspects, 500)
-  })
+  }, {recover})
   if (!navigator.onLine || lost.aborted) {
-    feed.close()
+    await feed.close()
     return
   }
   const stream = openStream(feed.since, feed.onFrame)
+  void stream.closed.then(() => active.abort())
   const stop = () => stream.close()
   window.addEventListener('offline', stop)
   lost.addEventListener('abort', stop)
   const offLocal = onChange((c) => (c.kind === 'local' || c.queued) && answered && run('push', pushing))
-  const timer = setInterval(() => run('check', () => check({onlyIfCountsDiffer: true, signal})), CHECK_EVERY_MS)
+  const timer = setInterval(() => {
+    if (recoveryFinished) run('check', () => check({onlyIfCountsDiffer: true, signal}))
+  }, CHECK_EVERY_MS)
   try {
     if (!(await stream.opened)) return
+    if (recover) {
+      await check({signal})
+      signal.throwIfAborted()
+      await feed.commitRecovery()
+      recoveryFinished = true
+    }
     answered = true
     run('push', pushing)
     if (!(await stream.caughtUp)) return
     await feed.drained()
     feed.caughtUp()
     live = true
-    run('catch-up', async () => {
+    if (!recover) run('catch-up', async () => {
       await check({signal})
       await pushing()
     })
@@ -122,13 +137,18 @@ async function session(lost: AbortSignal) {
     await stream.closed
   } finally {
     active.abort()
-    feed.close()
     clearTimeout(retry)
     window.removeEventListener('offline', stop)
     lost.removeEventListener('abort', stop)
     offLocal()
     clearInterval(timer)
     stream.close()
-    await drained()
+    const frameFailed = (await stream.closed) === 'frame'
+    await Promise.all([feed.close({discardPending: frameFailed}), drained()])
+    if (recoveryFinished) {
+      const failedAt = frameFailed ? feed.since : null
+      replay.failures = failedAt === null ? 0 : failedAt === replay.since ? replay.failures + 1 : 1
+      replay.since = failedAt
+    }
   }
 }

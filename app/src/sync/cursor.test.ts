@@ -86,3 +86,14 @@ test('an id at or below the cursor that arrives live is new, and leaves the curs
   c.at(SETTLE_MS)
   assert.deepEqual(k.keep(), {cursor: 100, seen: [], due: undefined})
 })
+
+test('malformed event ids cannot poison a saved cursor or block a fresh checkpoint', () => {
+  const c = clock()
+  const k = keeper({cursor: NaN, seen: [-1, 3, NaN, Number.MAX_SAFE_INTEGER + 1]}, c.now)
+  assert.equal(k.since, null)
+  assert.deepEqual(k.keep().seen, [3])
+  for (const id of [-1, NaN, Infinity, 2.5, Number.MAX_SAFE_INTEGER + 1]) k.saw(id)
+  k.saw(4)
+  c.at(SETTLE_MS)
+  assert.deepEqual(k.keep(), {cursor: 4, seen: [], due: undefined})
+})
