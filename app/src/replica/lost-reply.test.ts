@@ -134,6 +134,15 @@ test('an echoed reorder is the base for a later local undo even when other serve
   assert.deepEqual(out?.body?.blocks.map((x) => x.id), ['a', 'b', 'c'])
 })
 
+test('a local reorder undo survives a remote append after the reorder push lost its reply', () => {
+  const [a, b, c, d] = [p('a', 'A'), p('b', 'B'), p('c', 'C'), p('d', 'D')]
+  const base = sign(note('r1', 'T', [a, b, c]), ME)
+  const attempt = sign(note('r1', 'T', [b, a, c]), ME)
+  const theirs = sign(note('r3', 'T', [b, a, c, d]), 'dev-other')
+  const out = merged(base, [attempt], base, theirs)
+  assert.deepEqual(out?.body?.blocks, [a, b, c, d])
+})
+
 test('a copy key the base already held proves nothing: it was on the server before my push', () => {
   const held = copy('local-1~a', {title: 'Old'}, ['title'])
   const base = note('r1', 'T', [], {conflicts: [held]})
