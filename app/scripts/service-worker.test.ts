@@ -122,3 +122,17 @@ test('a followed navigation redirect cannot overwrite the cached root shell', as
   sw.routes.clear()
   assert.equal(await (await sw.request('/', 'navigate')).text(), 'app shell')
 })
+
+test('followed redirects are served without caching uncached assets', async () => {
+  const sw = worker()
+  const redirected = (res: Response) => Object.defineProperty(res, 'redirected', {value: true})
+  for (const path of ['/assets/app.js', next.script]) {
+    sw.routes.set(path, () => {
+      const res = redirected(new Response('sign-in page'))
+      const clone = res.clone.bind(res)
+      return Object.assign(res, {clone: () => redirected(clone())})
+    })
+    assert.equal(await (await sw.request(path)).text(), 'sign-in page')
+  }
+  assert.deepEqual([...sw.entries.keys()], [])
+})

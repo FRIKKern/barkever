@@ -14,7 +14,7 @@ const EDITOR_ASSETS = '/editor-assets/v/'
 const FOUND = {cacheName: CACHE, ignoreVary: true}
 
 const keep = (e: Waiting, key: RequestInfo, res: Response) => {
-  if (res.ok) e.waitUntil(caches.open(CACHE).then((c) => c.put(key, res)))
+  if (usable(res)) e.waitUntil(caches.open(CACHE).then((c) => c.put(key, res)))
 }
 
 const versionedAsset = (path: unknown): path is string =>
