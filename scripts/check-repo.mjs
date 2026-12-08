@@ -14,6 +14,8 @@ const { decodeHTMLAttribute } = createRequire(appRequire.resolve("happy-dom"))("
 
 const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/s;
 const standaloneBlock = /^ {0,3}#{1,6}(?:[ \t]|$)|^[ \t]*$|^ {0,3}(?:=+|-+|(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})[ \t]*$/;
+const rawHtmlStart = /^ {0,3}<(?:pre|script|style|textarea)(?=[ \t>]|$)/i;
+const rawHtmlEnd = /<\/(?:pre|script|style|textarea)>/i;
 const startsHtmlBlock = (content) => /^ {0,3}<!\[CDATA\[/.test(content)
   || /^ {0,3}(?:<!(?:--|[a-z])|<\?|<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|pre|script|search|section|style|summary|table|tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(?=[ \t/>]|$))/i.test(content);
 const listItem = /^( {0,3})(?:([*+-])|([0-9]{1,9})([.)]))(?:([ \t]+)(\S.*)|[ \t]*$)/;
@@ -66,6 +68,11 @@ function openingListItem(content, atBlockStart, previousKind) {
   if (atBlockStart || previousKind === (bullet ?? punctuation) || (item && (bullet || Number(number) === 1))) return match;
 }
 
+function startsMarkdownBlock(content, column, previousKind) {
+  return standaloneBlock.test(content) || openingFence(content)
+    || stripQuote(content, column) || openingListItem(content, false, previousKind);
+}
+
 function closingBackticks(content, ticks, offset = 0) {
   const runs = /`+/g;
   runs.lastIndex = offset;
@@ -77,8 +84,7 @@ function closingBackticks(content, ticks, offset = 0) {
 function multilineCodeEnd(lines, index, containers, ticks) {
   for (let next = index + 1; next < lines.length; next++) {
     const { content, column, continued } = continueContainers(lines[next], containers);
-    if (standaloneBlock.test(content) || startsHtmlBlock(content) || openingFence(content)
-      || stripQuote(content, column) || openingListItem(content, false, containers[continued]?.kind)) return;
+    if (startsHtmlBlock(content) || startsMarkdownBlock(content, column, containers[continued]?.kind)) return;
     const end = closingBackticks(content, ticks);
     if (end !== undefined) return { index: next, suffix: content.slice(end) };
     containers = containers.slice(0, continued);
@@ -120,7 +126,9 @@ function htmlTagAfter(content, tag, continueCodeSpan) {
 function delimitReadmeBlocks(readme) {
   let fence = "";
   let htmlComment = false;
+  let rawHtml = false;
   let htmlTag = "";
+  let htmlTagInBlock = false;
   let codeEnd;
   let quoteDepth = 0;
   const containers = [];
@@ -143,11 +151,16 @@ function delimitReadmeBlocks(readme) {
     }
     htmlComment = false;
     const [previousContainer] = containers.splice(continued);
-    if (previousContainer || /^ *$/.test(content)) htmlTag = "";
+    if (previousContainer) rawHtml = false;
+    if (previousContainer || /^ *$/.test(content)
+      || (htmlTag && !htmlTagInBlock && startsMarkdownBlock(content, column))) {
+      htmlTag = "";
+      htmlTagInBlock = false;
+    }
     const inAttribute = htmlTag === '"' || htmlTag === "'";
 
     let openedList = false;
-    while (!inAttribute) {
+    while (!rawHtml && !inAttribute) {
       const quote = stripQuote(content, column);
       if (quote) {
         containers.push({ kind: ">" });
@@ -170,24 +183,35 @@ function delimitReadmeBlocks(readme) {
       openedList = true;
     }
 
-    fence = openingFence(content);
+    if (rawHtml || (!inAttribute && rawHtmlStart.test(content))) {
+      rawHtml = !rawHtmlEnd.test(content);
+      htmlTag = "";
+      htmlTagInBlock = false;
+      afterBlock = true;
+      return `\0${line}\0`;
+    }
+
+    fence = inAttribute ? "" : openingFence(content);
     if (fence) {
       htmlTag = "";
+      htmlTagInBlock = false;
       afterBlock = true;
       return "\0";
     }
     htmlComment = !inAttribute && /^ {0,3}<!--/.test(content) && !content.includes("-->");
 
-    const standalone = standaloneBlock.test(content);
+    const standalone = !inAttribute && standaloneBlock.test(content);
     const htmlBlock = !inAttribute && startsHtmlBlock(content);
-    if (!codeEnd || codeEnd.index === index) {
+    if (standalone) htmlTag = "";
+    else if (!codeEnd || codeEnd.index === index) {
       const suffix = codeEnd?.suffix ?? content;
       codeEnd = undefined;
       htmlTag = htmlTagAfter(suffix, htmlTag, (ticks) => {
-        if (!standalone && !htmlBlock) codeEnd = multilineCodeEnd(lines, index, containers, ticks);
+        if (!htmlBlock) codeEnd = multilineCodeEnd(lines, index, containers, ticks);
         return codeEnd;
       });
     }
+    htmlTagInBlock = Boolean(htmlTag) && (htmlTagInBlock || htmlBlock);
     const depth = containers.filter(({ kind }) => kind === ">").length;
     const startsBlock = standalone || openedList || depth > quoteDepth || htmlBlock;
     if (startsBlock) quoteDepth = depth;

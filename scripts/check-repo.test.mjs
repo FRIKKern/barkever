@@ -402,6 +402,69 @@ test("README recognizes a blockquote fence after a paragraph with an unfinished 
   ]);
 });
 
+test("README recognizes a blockquote fence that interrupts an unfinished inline HTML attribute", () => {
+  const readme = [
+    'An unfinished tag example <a title="',
+    "> ~~~md",
+    "> ![Example](missing-example.svg)",
+    "> ~~~",
+    "> ![Real](missing-after-fence.svg)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-after-fence.svg" is not a tracked file',
+  ]);
+});
+
+for (const [name, marker] of Object.entries({ heading: "# Heading", "thematic break": "* * *" })) {
+  test(`README recognizes a real comment after an unfinished inline HTML attribute and a ${name}`, () => {
+    const readme = [
+      'An unfinished tag example <a title="',
+      marker,
+      "<!--",
+      "~~~md",
+      "-->",
+      "![Real](missing-after-comment.svg)",
+    ].join("\n");
+    assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+      'README.md: image target "missing-after-comment.svg" is not a tracked file',
+    ]);
+  });
+}
+
+for (const tag of ["pre", "script", "style", "textarea"]) {
+  test(`README recognizes fences after a blank line in a ${tag} attribute`, () => {
+    const readme = [
+      `<${tag} title="first`,
+      "",
+      `<!-- literal attribute text">demo</${tag}>`,
+      "",
+      "~~~md",
+      "![Example](missing-example.svg)",
+      "~~~",
+      "![Real](missing-after-fence.svg)",
+    ].join("\n");
+    assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+      'README.md: image target "missing-after-fence.svg" is not a tracked file',
+    ]);
+  });
+}
+
+test("README treats quote, fence, and comment markers in a pre block as raw text", () => {
+  const readme = [
+    "> - <PRE>",
+    ">   > ~~~md",
+    ">   <!-- literal text",
+    ">   </PRE>",
+    ">   ~~~md",
+    ">   ![Example](missing-example.svg)",
+    ">   ~~~",
+    ">   ![Real](missing-after-fence.svg)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-after-fence.svg" is not a tracked file',
+  ]);
+});
+
 test("README checks a missing img srcset candidate alongside a tracked src", () => {
   assert.deepEqual(checked((d) => d.write("README.md",
     '<img src="docs/img/hero-light.webp" srcset="docs/img/missing.webp 2x">\n',
