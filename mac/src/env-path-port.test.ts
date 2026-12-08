@@ -5,6 +5,7 @@ import {syncBuiltinESMExports} from 'node:module'
 import {dirname, join} from 'node:path'
 import {test} from 'node:test'
 import {Worker} from 'node:worker_threads'
+import {barkparkConfig} from '../../app/src/server/config.ts'
 import {testDir} from './ai/fakes.ts'
 import {installPort, savedPort} from './port.ts'
 import {serverEnv} from './server-env.ts'
@@ -165,6 +166,15 @@ test('the server normalizes config values while preserving paths and the environ
     HOME: '/Users/Åse ',
     TMPDIR: '/tmp/folder ',
   })
-  assert.equal(serverEnv({BARKPARK_URL: ' \t '}, 'fixture', '/bin').BARKPARK_URL, serverEnv({}, 'fixture', '/bin').BARKPARK_URL)
   assert.equal(serverEnv({BARKPARK_DATASET: ' \t '}, 'fixture', '/bin').BARKPARK_DATASET, ' \t ')
+})
+
+test('the server defaults the Barkpark origin when it is unset or empty', () => {
+  assert.equal(serverEnv({}, 'fixture', '/bin').BARKPARK_URL, 'https://guerrilla.barkpark.cloud')
+  assert.equal(serverEnv({BARKPARK_URL: ''}, 'fixture', '/bin').BARKPARK_URL, 'https://guerrilla.barkpark.cloud')
+})
+
+test('the server rejects a whitespace-only Barkpark origin', () => {
+  const env = serverEnv({BARKPARK_URL: '   '}, 'fixture', '/bin')
+  assert.throws(() => barkparkConfig(env), /server origin/)
 })
