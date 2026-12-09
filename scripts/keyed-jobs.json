@@ -1,6 +1,19 @@
 {
   "jobs": [
     {
+      "job": "release.yml sign",
+      "sha256": "2063634eceb43a010a2fb65b8e30d768a1983aa795253c877ab2c17b1682fe52",
+      "runs": {
+        "mac/scripts/release-source.mjs": "1101919e72a310a3f798cd6ce10140a641f6311827f39f3f1139d26ce7985460",
+        "mac/scripts/release-gate.mjs": "6c8816909ed24c235f67654ba1b0054d4f36705a26c1ef946c23658f10f3a82d",
+        "mac/scripts/build.mjs": "113eacff8cf05cf5b22acfdeabbfa5fde85793458d62733a4f5029bab30a7a43",
+        "mac/scripts/signing.mjs": "b9a1aa545a97fe354dbb950d87bdc1209892b10bef3687021184937e0f905b1e",
+        "mac/scripts/signature.mjs": "dd1a2785c00f29a8f420b607e643ba8fe0346de01cc2394d3e0e1e7d92791f6b",
+        "mac/scripts/rehearse.mjs": "ec092875ef020590ce100fe31926aba426259d7ad351065cf68b5e6371a41633",
+        "mac/entitlements.plist": "a2f94dda68da5a6d994132cfc3ee49f07b83bccc5c1b9d5653e2e5fdb228ff41"
+      }
+    },
+    {
       "job": "promote.yml promote",
       "sha256": "ef147ef5668b13285dd5d8a06e7d9cdd8ab2dc3e76c24e32f789c63e3f4afe59",
       "runs": {

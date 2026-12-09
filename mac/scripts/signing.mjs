@@ -9,6 +9,9 @@ const APPLE_ID = {APPLE_ID: '--apple-id', APPLE_APP_SPECIFIC_PASSWORD: '--passwo
 const API_KEY = {APPLE_API_KEY: '--key', APPLE_API_KEY_ID: '--key-id', APPLE_API_ISSUER: '--issuer'}
 const PROFILE = {APPLE_KEYCHAIN_PROFILE: '--keychain-profile', APPLE_KEYCHAIN: '--keychain'}
 const SIGN_HOOK = fileURLToPath(import.meta.url)
+export const ENTITLEMENTS = fileURLToPath(new URL('../entitlements.plist', import.meta.url))
+export const AD_HOC_ENTITLEMENTS = fileURLToPath(new URL('../entitlements.ad-hoc.plist', import.meta.url))
+const entitled = (plist) => ({entitlements: plist, entitlementsInherit: plist})
 
 export function developerIds(findIdentity) {
   const byHash = new Map()
@@ -64,12 +67,14 @@ export function signing(env, ids, {release = false} = {}) {
   const identity = identityFrom(env, ids)
   if (!identity) {
     return {
-      config: {mac: {identity: '-', hardenedRuntime: true, notarize: false, sign: SIGN_HOOK}},
+      config: {mac: {identity: '-', hardenedRuntime: true, ...entitled(AD_HOC_ENTITLEMENTS), notarize: false, sign: SIGN_HOOK}},
+      env: {CSC_FOR_PULL_REQUEST: 'true'},
       says: 'Signing ad hoc: no Developer ID Application identity in the keychain and no CSC_NAME.',
     }
   }
   return {
-    config: {forceCodeSigning: true, mac: {identity: identity.hash, hardenedRuntime: true, notarize: false, sign: SIGN_HOOK}},
+    config: {forceCodeSigning: true, mac: {identity: identity.hash, hardenedRuntime: true, ...entitled(ENTITLEMENTS), notarize: false, sign: SIGN_HOOK}},
+    env: {},
     notaryArgs: notaryFrom(env),
     says: `Signing with Developer ID ${identity.name} (${identity.hash}) from ${identity.from}; notarizing the DMG.`,
   }
@@ -89,15 +94,30 @@ function signWithElectronBuilder(options) {
   return fromBuilder('app-builder-lib/out/codeSign/macCodeSign.js').sign(options)
 }
 
+const SUBMISSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function printNotaryLog(id, notaryArgs, run) {
+  try {
+    console.error(run('xcrun', ['notarytool', 'log', id, ...notaryArgs], {sensitive: true}).stdout)
+  } catch {
+    console.error(`notarytool could not fetch the log for submission ${id}`)
+  }
+}
+
 export function notarizeDmg(dmg, hash, notaryArgs, run = runApple) {
   run('codesign', ['--sign', hash, '--timestamp', dmg])
-  const {stdout} = run('xcrun', ['notarytool', 'submit', dmg, '--wait', '--output-format', 'json', ...notaryArgs], {sensitive: true})
-  let status
+  const submitted = run('xcrun', ['notarytool', 'submit', dmg, '--wait', '--output-format', 'json', ...notaryArgs], {sensitive: true, anyExit: true})
+  let response
   try {
-    status = JSON.parse(stdout)?.status
-  } catch {
-    throw new Error('notarytool returned an invalid response')
+    response = JSON.parse(submitted.stdout)
+  } catch {}
+  const {id, status} = response ?? {}
+  if (typeof id === 'string' && SUBMISSION.test(id) && typeof status === 'string' && status !== 'Accepted') {
+    printNotaryLog(id, notaryArgs, run)
+    throw new Error(`notarytool did not accept the DMG: submission ${id} is ${status}`)
   }
+  if (submitted.status !== 0) throw new Error('xcrun notarytool failed')
+  if (response === undefined) throw new Error('notarytool returned an invalid response')
   if (status !== 'Accepted') throw new Error('notarytool did not accept the DMG')
   run('xcrun', ['stapler', 'staple', dmg])
   verifyDmg(dmg, hash, run)

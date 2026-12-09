@@ -6,9 +6,9 @@ export const adHocDmgDigest = new URL('../node_modules/.barkever-ad-hoc-dmg-sha2
 
 const DEVELOPER_ID = 'anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
 
-export function runApple(cmd, args, {sensitive = false, spawn = spawnSync} = {}) {
+export function runApple(cmd, args, {sensitive = false, anyExit = false, spawn = spawnSync} = {}) {
   const result = spawn(cmd, args, {encoding: 'utf8'})
-  if (result.status === 0 && !result.error) return result
+  if (!result.error && (result.status === 0 || (anyExit && Number.isInteger(result.status)))) return result
   const detail = [result.error?.code, result.signal, result.stderr, result.stdout].filter(Boolean).join('\n').trim()
   throw new Error(`${cmd} ${args[0]} failed${!sensitive && detail ? `: ${detail}` : ''}`)
 }

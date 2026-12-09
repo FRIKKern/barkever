@@ -19,7 +19,7 @@ const ROOT = join(MAC, '..')
 const APP = join(ROOT, 'app')
 const OUT = join(MAC, 'dist')
 const json = (file) => JSON.parse(readFileSync(file, 'utf8'))
-const run = (cmd, args) => execFileSync(cmd, args, {cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit']})
+const run = (cmd, args, env = process.env) => execFileSync(cmd, args, {cwd: ROOT, env, stdio: ['ignore', 'inherit', 'inherit']})
 
 const args = process.argv.slice(2)
 if (args.length && (args.length !== 1 || args[0] !== '--release')) throw new Error('Usage: node mac/scripts/build.mjs [--release]')
@@ -56,7 +56,7 @@ try {
   }
   const configFile = join(work, 'builder.json')
   writeFileSync(configFile, JSON.stringify(config, null, 2))
-  run(join(MAC, 'node_modules/.bin/electron-builder'), ['--mac', `--${process.arch}`, '--publish', 'never', '--projectDir', stage, '--config', configFile])
+  run(join(MAC, 'node_modules/.bin/electron-builder'), ['--mac', `--${process.arch}`, '--publish', 'never', '--projectDir', stage, '--config', configFile], {...process.env, ...sign.env})
 
   const built = join(process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'Barkever.app')
   const dmg = `Barkever-${mac.version}-${process.arch}.dmg`

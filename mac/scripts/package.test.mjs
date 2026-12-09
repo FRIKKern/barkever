@@ -11,7 +11,7 @@ import {NONE} from '../src/ai/messages.mjs'
 import {bareImports, bundlePackages} from './bundle-imports.mjs'
 import {installedClosure} from './installed.mjs'
 import {assessApp, runApple, verifyApp, verifyDmg} from './signature.mjs'
-import {developerIds, NOTARY_PROFILE, notarizeDmg, sign as signApp, signing} from './signing.mjs'
+import {AD_HOC_ENTITLEMENTS, developerIds, ENTITLEMENTS, NOTARY_PROFILE, notarizeDmg, sign as signApp, signing} from './signing.mjs'
 
 const h = (n) => n.toString(16).toUpperCase().padStart(40, '0')
 const jane = 'Jane Doe (TEAM111111)'
@@ -50,8 +50,9 @@ test('developer ids keep each Developer ID Application certificate once, by SHA-
 
 test('C1 auto: the one Developer ID signs by its SHA-1, past a dev cert and a self-made cert with the same name', () => {
   const sign = pick({}, [h(1), 'Apple Development: Jane Doe (PERS222222)'], [h(2), `${jane} local`], devId(3))
-  assert.deepEqual(sign.config, {forceCodeSigning: true, mac: {identity: h(3), hardenedRuntime: true, notarize: false, sign: signHook}})
+  assert.deepEqual(sign.config, {forceCodeSigning: true, mac: {identity: h(3), hardenedRuntime: true, entitlements: ENTITLEMENTS, entitlementsInherit: ENTITLEMENTS, notarize: false, sign: signHook}})
   assert.deepEqual(sign.notaryArgs, ['--keychain-profile', NOTARY_PROFILE])
+  assert.deepEqual(sign.env, {})
   assert.equal(sign.says, `Signing with Developer ID ${jane} (${h(3)}) from the keychain; notarizing the DMG.`)
 })
 
@@ -98,8 +99,9 @@ test('C8 a renewal: two certs with one name refuse by name and list both hashes;
 test('C9 no Developer ID under -p codesigning signs ad hoc with the hardened runtime and never notarizes, whatever notary settings are around', () => {
   for (const env of [{}, {APPLE_API_KEY: 'k', APPLE_API_KEY_ID: 'i', APPLE_API_ISSUER: 's'}, {APPLE_KEYCHAIN_PROFILE: NOTARY_PROFILE}, {APPLE_ID: 'a@b.c'}]) {
     const sign = pick(env, [h(1), 'Screenscribe Dev'])
-    assert.deepEqual(sign.config, {mac: {identity: '-', hardenedRuntime: true, notarize: false, sign: signHook}})
+    assert.deepEqual(sign.config, {mac: {identity: '-', hardenedRuntime: true, entitlements: AD_HOC_ENTITLEMENTS, entitlementsInherit: AD_HOC_ENTITLEMENTS, notarize: false, sign: signHook}})
     assert.equal(sign.notaryArgs, undefined)
+    assert.deepEqual(sign.env, {CSC_FOR_PULL_REQUEST: 'true'})
     assert.match(sign.says, /ad hoc/)
   }
   assert.throws(() => signing({}, [], {release: true}), /Release signing requires CSC_NAME/)
@@ -293,6 +295,22 @@ test('release signs the actual DMG, submits it, staples it and verifies it by th
   }
 })
 
+test('a rejected submission names its id and prints the notary log, whatever notarytool exits with', (t) => {
+  const args = pick({}, devId(3)).notaryArgs
+  const id = '2efe2717-52ef-43a5-96dc-0797e4ca1041'
+  const submit = ['xcrun', 'notarytool', 'submit', dmg, '--wait', '--output-format', 'json', ...args]
+  const log = ['xcrun', 'notarytool', 'log', id, ...args]
+  const printed = []
+  t.mock.method(console, 'error', (line) => printed.push(line))
+  for (const [exit, logReply] of [[0, {stdout: '{"issues":[{"message":"The binary is not signed."}]}'}], [1, {status: 1}]]) {
+    printed.length = 0
+    const {calls, run} = mockApple([['codesign', '--sign', h(3), '--timestamp', dmg], submit, log], {1: {status: exit, stdout: JSON.stringify({id, status: 'Invalid'})}, 2: logReply})
+    assert.throws(() => notarizeDmg(dmg, h(3), args, run), {message: `notarytool did not accept the DMG: submission ${id} is Invalid`})
+    assert.equal(calls.length, 3)
+    assert.match(printed.join('\n'), exit ? new RegExp(`could not fetch the log for submission ${id}`) : /The binary is not signed/)
+  }
+})
+
 function packagingCli(t, identity = '-', buildArgs = [], buildEnv = {}) {
   const root = mkdtempSync(join(tmpdir(), 'barkever-package-'))
   t.after(() => rmSync(root, {recursive: true, force: true}))
@@ -364,8 +382,10 @@ function packagingCli(t, identity = '-', buildArgs = [], buildEnv = {}) {
     const identity = ${JSON.stringify(identity)}
     const keychain = process.env.MOCK_KEYCHAIN ?? ${JSON.stringify(identity === '-' ? '' : listing([identity, authority]))}
     const result = (stdout = '', stderr = '', status = 0) => ({stdout, stderr, status})
-    child.execFileSync = (cmd, args) => {
+    child.execFileSync = (cmd, args, options) => {
       if (cmd.endsWith('/electron-builder')) {
+        const env = options?.env ?? process.env
+        if (env.GITHUB_BASE_REF && env.CSC_FOR_PULL_REQUEST !== 'true') process.env.MOCK_UNSIGNED_APP = '1'
         const {directories: {output}, extraResources} = JSON.parse(readFileSync(args.at(-1), 'utf8'))
         assert.deepEqual(extraResources, [{from: 'runtime/node_modules', to: 'node_modules'}])
         const stage = args[args.indexOf('--projectDir') + 1]
@@ -414,6 +434,16 @@ function packagingCli(t, identity = '-', buildArgs = [], buildEnv = {}) {
   assert.equal(built.status, 0, built.stdout + built.stderr)
   return {image, digest: join(mac, 'node_modules/.barkever-ad-hoc-dmg-sha256'), appleChecks, build, rehearse: (args = [], env) => run('rehearse.mjs', args, env)}
 }
+
+test('a pull request run still signs the ad hoc build, but never lets electron-builder sign a Developer ID one', (t) => {
+  const {rehearse} = packagingCli(t, '-', [], {GITHUB_BASE_REF: 'staging'})
+  const adHoc = rehearse()
+  assert.equal(adHoc.status, 0, adHoc.stdout + adHoc.stderr)
+  const {build} = packagingCli(t, h(3), ['--release'], {CSC_NAME: h(3)})
+  const release = build(['--release'], {CSC_NAME: h(3), GITHUB_BASE_REF: 'staging'})
+  assert.equal(release.status, 1, release.stdout + release.stderr)
+  assert.match(release.stderr, /app is not signed at all/)
+})
 
 test('bare build and rehearsal use the only Developer ID in Keychain and ignore an adjacent record', (t) => {
   const {image, rehearse} = packagingCli(t, h(3))
