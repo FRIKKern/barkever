@@ -9,6 +9,9 @@ const APPLE_ID = {APPLE_ID: '--apple-id', APPLE_APP_SPECIFIC_PASSWORD: '--passwo
 const API_KEY = {APPLE_API_KEY: '--key', APPLE_API_KEY_ID: '--key-id', APPLE_API_ISSUER: '--issuer'}
 const PROFILE = {APPLE_KEYCHAIN_PROFILE: '--keychain-profile', APPLE_KEYCHAIN: '--keychain'}
 const SIGN_HOOK = fileURLToPath(import.meta.url)
+export const ENTITLEMENTS = fileURLToPath(new URL('../entitlements.plist', import.meta.url))
+export const AD_HOC_ENTITLEMENTS = fileURLToPath(new URL('../entitlements.ad-hoc.plist', import.meta.url))
+const entitled = (plist) => ({entitlements: plist, entitlementsInherit: plist})
 
 export function developerIds(findIdentity) {
   const byHash = new Map()
@@ -64,12 +67,12 @@ export function signing(env, ids, {release = false} = {}) {
   const identity = identityFrom(env, ids)
   if (!identity) {
     return {
-      config: {mac: {identity: '-', hardenedRuntime: true, notarize: false, sign: SIGN_HOOK}},
+      config: {mac: {identity: '-', hardenedRuntime: true, ...entitled(AD_HOC_ENTITLEMENTS), notarize: false, sign: SIGN_HOOK}},
       says: 'Signing ad hoc: no Developer ID Application identity in the keychain and no CSC_NAME.',
     }
   }
   return {
-    config: {forceCodeSigning: true, mac: {identity: identity.hash, hardenedRuntime: true, notarize: false, sign: SIGN_HOOK}},
+    config: {forceCodeSigning: true, mac: {identity: identity.hash, hardenedRuntime: true, ...entitled(ENTITLEMENTS), notarize: false, sign: SIGN_HOOK}},
     notaryArgs: notaryFrom(env),
     says: `Signing with Developer ID ${identity.name} (${identity.hash}) from ${identity.from}; notarizing the DMG.`,
   }

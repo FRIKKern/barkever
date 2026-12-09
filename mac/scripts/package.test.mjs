@@ -11,7 +11,7 @@ import {NONE} from '../src/ai/messages.mjs'
 import {bareImports, bundlePackages} from './bundle-imports.mjs'
 import {installedClosure} from './installed.mjs'
 import {assessApp, runApple, verifyApp, verifyDmg} from './signature.mjs'
-import {developerIds, NOTARY_PROFILE, notarizeDmg, sign as signApp, signing} from './signing.mjs'
+import {AD_HOC_ENTITLEMENTS, developerIds, ENTITLEMENTS, NOTARY_PROFILE, notarizeDmg, sign as signApp, signing} from './signing.mjs'
 
 const h = (n) => n.toString(16).toUpperCase().padStart(40, '0')
 const jane = 'Jane Doe (TEAM111111)'
@@ -50,7 +50,7 @@ test('developer ids keep each Developer ID Application certificate once, by SHA-
 
 test('C1 auto: the one Developer ID signs by its SHA-1, past a dev cert and a self-made cert with the same name', () => {
   const sign = pick({}, [h(1), 'Apple Development: Jane Doe (PERS222222)'], [h(2), `${jane} local`], devId(3))
-  assert.deepEqual(sign.config, {forceCodeSigning: true, mac: {identity: h(3), hardenedRuntime: true, notarize: false, sign: signHook}})
+  assert.deepEqual(sign.config, {forceCodeSigning: true, mac: {identity: h(3), hardenedRuntime: true, entitlements: ENTITLEMENTS, entitlementsInherit: ENTITLEMENTS, notarize: false, sign: signHook}})
   assert.deepEqual(sign.notaryArgs, ['--keychain-profile', NOTARY_PROFILE])
   assert.equal(sign.says, `Signing with Developer ID ${jane} (${h(3)}) from the keychain; notarizing the DMG.`)
 })
@@ -98,7 +98,7 @@ test('C8 a renewal: two certs with one name refuse by name and list both hashes;
 test('C9 no Developer ID under -p codesigning signs ad hoc with the hardened runtime and never notarizes, whatever notary settings are around', () => {
   for (const env of [{}, {APPLE_API_KEY: 'k', APPLE_API_KEY_ID: 'i', APPLE_API_ISSUER: 's'}, {APPLE_KEYCHAIN_PROFILE: NOTARY_PROFILE}, {APPLE_ID: 'a@b.c'}]) {
     const sign = pick(env, [h(1), 'Screenscribe Dev'])
-    assert.deepEqual(sign.config, {mac: {identity: '-', hardenedRuntime: true, notarize: false, sign: signHook}})
+    assert.deepEqual(sign.config, {mac: {identity: '-', hardenedRuntime: true, entitlements: AD_HOC_ENTITLEMENTS, entitlementsInherit: AD_HOC_ENTITLEMENTS, notarize: false, sign: signHook}})
     assert.equal(sign.notaryArgs, undefined)
     assert.match(sign.says, /ad hoc/)
   }

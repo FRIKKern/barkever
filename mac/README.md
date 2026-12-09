@@ -28,13 +28,13 @@ node mac/scripts/build.mjs
         │                     two or more ────────────────────────► refuse, list names + SHA-1s
         │                     none ───────────────────────────────► ad hoc "-"
         │
-        ├─ ad hoc ──────► sign "-", hardened runtime, same entitlements, no notarizing ─┐
-        │                                                                               ▼
-        └─ Developer ID ► sign, hardened runtime ─► notarize ─► staple ──► mac/dist/Barkever.app
-                                                    │                      mac/dist/Barkever-<v>-<arch>.dmg
-                                  keychain profile barkever-notary   (main path)
-                                  APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD (any set: wins)
-                                  APPLE_API_KEY, _KEY_ID, _ISSUER    (any set: the API key)
+        ├─ ad hoc ──────► sign "-", hardened runtime, entitlements.ad-hoc.plist, no notarizing ─┐
+        │                                                                                       ▼
+        └─ Developer ID ► sign, hardened runtime, entitlements.plist ─► notarize ─► staple ──► mac/dist/Barkever.app
+                                                                        │                      mac/dist/Barkever-<v>-<arch>.dmg
+                                                      keychain profile barkever-notary   (main path)
+                                                      APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD (any set: wins)
+                                                      APPLE_API_KEY, _KEY_ID, _ISSUER    (any set: the API key)
 
         then: codesign --verify --deep --strict, runtime flag, exactly the chosen signer,
               stapler validate (Developer ID) ─► else exit 1
@@ -43,6 +43,8 @@ node mac/scripts/rehearse.mjs ─► mount DMG ─► copy to a temp Application
                                  ─► runtime flag ─► [Developer ID: spctl --assess, stapler validate]
                                  ─► launch ─► Sign in, client ran (service worker ready), no request at 0 or >= 400 ─► quit ─► detach, delete temp
 ```
+
+Both plists allow JIT and unsigned executable memory. Only the ad hoc one also turns off library validation, because ad hoc code has no team ID to match. CI signs from secrets instead of the keychain: see [RELEASING.md](../RELEASING.md).
 
 The build's first line names the path it took. Prepush never runs the rehearsal, so run it by hand after a build. It uses its own empty profile and a mock keychain, and saves `mac/dist/rehearsal.png`.
 

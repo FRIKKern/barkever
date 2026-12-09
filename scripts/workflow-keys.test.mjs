@@ -7,7 +7,15 @@ const withFile = (name, text) => ({ ...here.files, [name]: text });
 
 test("every job in the repo holds no write power, or is pinned with every file it runs", () => {
   assert.deepEqual(keyProblems(here.files, here.pins, here.read), []);
-  assert.deepEqual(here.pins.jobs.map((p) => p.job).sort(), ["promote.yml promote", "sync-pack.yml act"]);
+  assert.deepEqual(here.pins.jobs.map((p) => p.job).sort(), ["promote.yml promote", "release.yml mac", "sync-pack.yml act"]);
+});
+
+test("release holds only the Apple signing secrets and a read-only token", () => {
+  const release = load(here.files["release.yml"]);
+  assert.deepEqual(release.permissions, { contents: "read" });
+  assert.deepEqual(Object.keys(release.jobs), ["mac"]);
+  const read = keyReasons(release, release.jobs.mac).map((why) => why.replace(/^reads secret /, "")).sort();
+  assert.deepEqual(read, ["APPLE_APP_PASSWORD", "APPLE_ID", "APPLE_TEAM_ID", "ASC_ISSUER_ID", "ASC_KEY_ID", "ASC_KEY_P8_BASE64", "MACOS_CERT_P12_BASE64", "MACOS_CERT_PASSWORD"]);
 });
 
 test("in sync-pack only act may write, it runs no schedule, and every checkout keeps no credentials", () => {
