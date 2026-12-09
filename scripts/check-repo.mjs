@@ -19,10 +19,12 @@ const atxHeading = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 const setextUnderline = /^ {0,3}(?:=+|-+)[ \t]*$/;
 const thematicBreak = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
 const tagName = /[a-z][a-z\d-]*/.source;
-const tagSpace = /[ \t]*(?:\n[ \t]*)?/.source;
-const attributeSpace = /(?:[ \t]+(?:\n[ \t]*)?|\n[ \t]*)/.source;
+const htmlWhitespace = String.raw` \t\n\f\r`;
+const htmlSpace = `[${htmlWhitespace}]`;
+const tagSpace = /[ \t\f]*(?:[\r\n][ \t\f]*)?/.source;
+const attributeSpace = /(?:[ \t\f]+(?:[\r\n][ \t\f]*)?|[\r\n][ \t\f]*)/.source;
 const attributeName = /[a-z_:][a-z\d_.:-]*/.source;
-const attributeValue = /(?:"[^"]*"|'[^']*'|[^ \t\n"'=<>`]+)/.source;
+const attributeValue = /(?:"[^"]*"|'[^']*'|[^ \t\n\f\r"'=<>`]+)/.source;
 const attribute = `${attributeName}(?:${tagSpace}=${tagSpace}${attributeValue})?`;
 const inlineHtmlTag = new RegExp(`<(?:/(${tagName})${tagSpace}|(${tagName})((?:${attributeSpace}${attribute})*)${tagSpace}/?)>`, "iy");
 const inlineAttribute = new RegExp(`${attributeSpace}${attribute}`, "iy");
@@ -116,7 +118,8 @@ function backtickClosers(text) {
   };
 }
 
-const htmlTagPrefix = /<(\/?)([a-z][a-z\d-]*)(?=[\s/>])/iy;
+const htmlTagBoundary = `(?=[${htmlWhitespace}/>])`;
+const htmlTagPrefix = new RegExp(`<(/?)(${tagName})${htmlTagBoundary}`, "iy");
 const rawTagDelimiter = /[<>"']/g;
 const gfmFilteredTag = /^(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)$/i;
 
@@ -199,7 +202,7 @@ function htmlTokenAt(text, start, scan) {
 function afterHtmlToken(text, token) {
   if (!token.closing && token.name === "plaintext") return text.length;
   if (token.closing || !/^(?:script|style|textarea|title|iframe|xmp|noembed|noframes)$/.test(token.name)) return token.end;
-  const close = new RegExp(`</${token.name}(?=[\\s/>])[^>]*>`, "gi");
+  const close = new RegExp(`</${token.name}${htmlTagBoundary}[^>]*>`, "gi");
   close.lastIndex = token.end;
   return close.exec(text) ? close.lastIndex : text.length;
 }
@@ -671,18 +674,26 @@ function* readmeBlocks(readme, references, footnotes) {
   if (paragraph.length) yield { text: withoutReferenceDefinitions(paragraph.join("\n"), references), footnote: paragraphFootnote };
 }
 
+const htmlImageAttributes = new RegExp(
+  `${htmlSpace}+([^${htmlWhitespace}=/>]+)` +
+  `(?:${htmlSpace}*=${htmlSpace}*(?:"([^"]*)"|'([^']*)'|([^${htmlWhitespace}"'<>]+)))?` +
+  `|${htmlSpace}+|[^${htmlWhitespace}]+`,
+  "gy",
+);
+const htmlImageUrl = new RegExp(`[^${htmlWhitespace}](?:.*[^${htmlWhitespace}])?`, "s");
+const htmlImageSrcset = new RegExp(`([^${htmlWhitespace},][^${htmlWhitespace}]*)(?:(?<=,)|[^,]*)`, "g");
+
 function* htmlImageTargets(token) {
   if (token.closing || (token.name !== "img" && token.name !== "source")) return;
-  const attributes = /\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?|\s+|\S+/gy;
   const wanted = new Set(token.name === "img" ? ["src", "srcset"] : ["srcset"]);
-  for (const [, name, doubleQuoted, singleQuoted, bare] of token.attributes.matchAll(attributes)) {
+  for (const [, name, doubleQuoted, singleQuoted, bare] of token.attributes.matchAll(htmlImageAttributes)) {
     if (!name) continue;
     const attribute = name.toLowerCase();
     if (!wanted.delete(attribute)) continue;
     const value = decodeHTMLAttribute(doubleQuoted ?? singleQuoted ?? bare ?? "");
-    if (attribute === "src") yield value.trim();
+    if (attribute === "src") yield value.match(htmlImageUrl)?.[0] ?? "";
     else {
-      for (const [, url] of value.matchAll(/([^\s,]\S*)(?:(?<=,)|[^,]*)/g)) yield url.replace(/,+$/, "");
+      for (const [, url] of value.matchAll(htmlImageSrcset)) yield url.replace(/,+$/, "");
     }
   }
 }

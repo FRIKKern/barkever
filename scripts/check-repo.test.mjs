@@ -1130,6 +1130,42 @@ test("README checks a missing img srcset candidate alongside a tracked src", () 
   )), ['README.md: image target "docs/img/missing.webp" is not a tracked file']);
 });
 
+test("README accepts a tracked unquoted src containing a non-breaking space", () => {
+  const path = "docs/img/brand\u00a0mark.svg";
+  assert.deepEqual(checked((d) => {
+    d.write(path, "<svg/>");
+    d.write("README.md", `<img src=${path}>\n`);
+  }), []);
+});
+
+test("README preserves non-breaking spaces at the ends of src and within srcset URLs", () => {
+  const path = "docs/img/brand\u00a0mark.svg";
+  assert.deepEqual(checked((d) => {
+    d.write(path, "<svg/>");
+    d.write("README.md", [
+      '<img src="\u00a0logo.svg\u00a0">',
+      `<img srcset="${path} 1x, docs/img/missing.svg 2x">`,
+    ].join("\n"));
+  }), [
+    'README.md: image target "\u00a0logo.svg\u00a0" is not a tracked file',
+    'README.md: image target "docs/img/missing.svg" is not a tracked file',
+  ]);
+});
+
+test("README uses HTML ASCII whitespace at image tag and attribute boundaries", () => {
+  const readme = [
+    "<div>",
+    '<img\u00a0src="missing-tag.svg">',
+    '<img alt=logo\u00a0src=missing-attribute.svg src="docs/img/hero-light.webp">',
+    "</div>",
+    "",
+    "Inline <img\fsrc=\fmissing-after-form-feed.svg> image.",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-after-form-feed.svg" is not a tracked file',
+  ]);
+});
+
 for (const comma of ["&#44;", "&#x2c;", "&#X2C;", "&comma;"]) {
   test(`README checks srcset candidates separated by ${comma}`, () => {
     const readme = `<img srcset="docs/img/hero-light.webp 1x${comma} docs/img/missing.webp 2x">\n`;
