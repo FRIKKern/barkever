@@ -13,6 +13,7 @@ const hooks = registerHooks({
     return next(/^\.\/[a-z-]+$/.test(specifier) ? `${specifier}.ts` : specifier, context)
   },
 })
+const {bpFetch} = await import('./barkpark.ts')
 const {counts, docsById, listen, manifest, mutate} = await import('./sync.ts')
 const {COOKIE, sessionToken, signIn} = await import('./session.ts')
 hooks.deregister()
@@ -30,7 +31,7 @@ function backend(t: TestContext) {
   t.after(() => { process.env = prior })
   return t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     const documents = new URL(url).pathname.endsWith('/notebook') ? [] : [note]
-    const mutation = init.body && JSON.parse(String(init.body)).mutations[0]
+    const mutation = init.body && JSON.parse(String(init.body)).mutations?.[0]
     return Response.json({results: [{id: note._id, operation: mutation && Object.keys(mutation)[0], document: note}], result: {documents, hasMore: false, total: documents.length}})
   }).mock
 }
@@ -38,7 +39,8 @@ function backend(t: TestContext) {
 test('checklist writes and note sync use the same Barkever dataset', async (t) => {
   const calls = backend(t)
   process.env.BARKPARK_DATASET = 'production'
-  const changed = {...note.body, blocks: [{...note.body.blocks[0], items: [{text: 'Pack the tent', checked: true}]}]}
+  const items = [{text: 'Pack the tent', checked: true}, {text: 'Pack a torch', checked: false}]
+  const changed = {...note.body, blocks: [{...note.body.blocks[0], items}]}
   const writes = [{create: note}, {patch: {id: note._id, type: 'note', set: {body: changed}}}]
   for (const write of writes) assert.deepEqual((await mutate([write])).docs, [note])
   await mutate([{delete: {id: note._id, type: 'note'}}])
@@ -78,6 +80,21 @@ test('sync stops before any request when a selector can escape the Barkever scop
       await assert.rejects(docsById('note', [note._id]), message)
       await assert.rejects(listen(null, new AbortController().signal), message)
     })
+  }
+  assert.equal(calls.callCount(), 0)
+})
+
+test('Barkpark transport refuses task creates and paths out of the scoped API before fetch', (t) => {
+  const calls = backend(t)
+  const init = {method: 'POST', body: JSON.stringify({title: 'Pack the tent'})}
+  for (const path of [
+    '/v1/tasks',
+    '/v1/boards/guerrilla/tasks',
+    '/v1/data/mutate/../../../../../../../w/guerrilla/p/default/v1/tasks',
+    '/v1/data/mutate/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/w/guerrilla/p/default/v1/tasks',
+    '/v1/data/mutate/fixtures%2F..%2F..%2Ftasks',
+  ]) {
+    assert.throws(() => bpFetch(path, init), {status: 400}, path)
   }
   assert.equal(calls.callCount(), 0)
 })
