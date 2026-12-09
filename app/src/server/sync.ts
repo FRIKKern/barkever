@@ -4,7 +4,7 @@ import {exactDeletes, isDelete, type Delete} from './deletes'
 
 type Json = string | number | boolean | null | Json[] | {[key: string]: Json}
 export type ServerDoc = {[key: string]: Json} & {_id: string; _type: string; _rev: string}
-export type Pushed = {status: number; docs: (ServerDoc | null)[]; error?: string}
+export type Pushed = {status: number; docs: (ServerDoc | null)[]; error?: string; refused?: true}
 export type Manifest = Record<'note' | 'notebook', {id: string; rev: string}[]>
 
 type Page = {documents: ServerDoc[]; hasMore: boolean; total?: number}
@@ -12,6 +12,17 @@ const TYPES = ['note', 'notebook'] as const
 const syncType = (type: unknown) => TYPES.some((allowed) => allowed === type)
 const nonempty = (x: unknown): x is string => typeof x === 'string' && x.length > 0
 const bare = (id: string) => id.replace(/^drafts\./, '')
+const PATCH_KEYS = new Set(['id', 'type', 'set', 'unset', 'ifRevisionID'])
+const plainFields = (keys: unknown) => Array.isArray(keys) && keys.every((k) => typeof k === 'string' && /^[a-z]\w*$/i.test(k))
+const plainObject = (x: unknown): x is object => !!x && typeof x === 'object' && !Array.isArray(x)
+
+function emittedPatch(patch: Record<string, unknown>): boolean {
+  const {set, unset, ifRevisionID} = patch
+  return Object.keys(patch).every((k) => PATCH_KEYS.has(k))
+    && (set === undefined || (plainObject(set) && plainFields(Object.keys(set))))
+    && (unset === undefined || plainFields(unset))
+    && (ifRevisionID === undefined || typeof ifRevisionID === 'string')
+}
 const invalidQuery = () => new BarkparkError(502, 'Barkpark returned an incomplete or invalid query result')
 
 const isDoc = (value: unknown, type: string): value is ServerDoc => {
@@ -42,7 +53,7 @@ function syncMutation(input: unknown): input is SyncMutation {
   if (!doc || typeof doc !== 'object') return false
   if (op === 'create') return syncType(doc._type)
   if (op === 'delete') return isDelete(input) && syncType(input.delete.type)
-  return op === 'patch' && syncType(doc.type) && nonempty(doc.id)
+  return op === 'patch' && syncType(doc.type) && nonempty(doc.id) && emittedPatch(doc)
 }
 
 async function lookup(type: string, ids: string[], signal?: AbortSignal, perspective: 'drafts' | 'raw' = 'drafts'): Promise<ServerDoc[]> {
@@ -76,7 +87,7 @@ function matchesWrite(doc: unknown, mutation: Exclude<SyncMutation, Delete>): do
 
 export async function mutate(mutations: unknown, signal?: AbortSignal): Promise<Pushed> {
   if (!Array.isArray(mutations) || !mutations.every(syncMutation)) {
-    return {status: 400, docs: [], error: 'Barkever sync writes only notes and notebooks.'}
+    return {status: 400, docs: [], error: 'Barkever sync writes only notes and notebooks.', refused: true}
   }
   const deletes = mutations.filter(isDelete)
   const rows = new Map<string, Map<string, ServerDoc>>()
