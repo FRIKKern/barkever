@@ -11,7 +11,7 @@ import {markDirty, markSaved, recorded, savePoint} from '../lib/saver'
 import {editBody} from '../replica/local'
 import type {Search} from '../lib/scope'
 import {followLinkedLine, lineSelector} from './linked-line'
-import {NoteDocument} from './NoteDocument'
+import {ReplicaNoteDocument} from './NoteDocument'
 
 export type BodyHandle = {focus: () => void; blocks: () => Block[]; show: (blocks: Block[]) => void; selected: () => string[]}
 type Props = {note: Note; s: Search; handle: Ref<BodyHandle>; linker: Linker; toTitle: () => void}
@@ -27,7 +27,7 @@ export function BodyCanvas({note, s, handle, linker, toTitle}: Props) {
   latest.current = note
   const line = useRef(s.line)
   line.current = s.line
-  const beforeRemoteUpdate = useRef<() => void>(undefined)
+  const beforeRemoteUpdate = useRef<ReturnType<typeof followLinkedLine>['beforeRemoteUpdate']>(undefined)
   const applied = useRef({gen: note.gen, rev: note.rev})
   const links = useRef(linker)
   links.current = linker
@@ -217,8 +217,11 @@ export function BodyCanvas({note, s, handle, linker, toTitle}: Props) {
     const previous = applied.current
     applied.current = {gen: note.gen, rev: note.rev}
     if (previous.gen === note.gen) return
-    if (previous.rev !== note.rev) beforeRemoteUpdate.current?.()
-    if (note.gen) canvas.current?.applyServerBlocks(note.blocks)
+    const el = canvas.current
+    if (!note.gen || !el) return
+    const afterRemoteUpdate = previous.rev !== note.rev ? beforeRemoteUpdate.current?.() : undefined
+    el.applyServerBlocks(note.blocks)
+    afterRemoteUpdate?.()
   }, [note.gen, note.rev])
 
   const spot = findLine(note.blocks, s.line)
@@ -250,7 +253,7 @@ export function BodyCanvas({note, s, handle, linker, toTitle}: Props) {
           }}
         />
       )}
-      <NoteDocument blocks={note.blocks} s={s} title={linker.title} />
+      <ReplicaNoteDocument blocks={note.blocks} s={s} title={linker.title} version={note} beforeRemoteUpdate={state.live ? undefined : (blocks) => beforeRemoteUpdate.current?.(blocks)} />
     </div>
   )
 }

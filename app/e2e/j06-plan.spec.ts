@@ -334,12 +334,15 @@ test('J06 remote paste: a paragraph grows above the linked row without moving it
   expect(await scrolls()).toEqual([true])
 })
 
-test('J06 remote while editing: a held change scrolls to the linked row only after the caret leaves', async ({page}) => {
+const afterPaint = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+const readFartherDown = (page: Page) => page.locator('.ed-scroll').evaluate((port) => port.scrollTo({top: port.scrollHeight, behavior: 'instant'}))
+
+test('J06 remote while editing: blur leaves the view where the user scrolled during a held edit', async ({page}) => {
   const id = `j06-held-${Date.now()}`
   const list = checklist(`${id}-check`, [item(TASK)])
   const elsewhere = checklist(`${id}-other`, [item(SUB)])
   const line = lineKey(list.id, 0, item(TASK), 0)
-  const blocks = [list, ...filler(id), elsewhere]
+  const blocks = [list, elsewhere, ...filler(id)]
   await seedNote(id, REMOTE, {blocks})
   await page.goto(`/?n=${id}&line=${encodeURIComponent(line)}`)
   await atLine(page, line)
@@ -347,22 +350,52 @@ test('J06 remote while editing: a held change scrolls to the linked row only aft
   await caretRow.click()
   await expect.poll(() => lineAtCaret(page)).toBe(SUB)
   await expect(caretRow).toBeInViewport()
-  await expect(lineAt(page, line)).not.toBeInViewport()
+  await expect(lineAt(page, line)).toBeInViewport()
   const scrolls = await watchLineScrolls(page, line)
 
   const above = {id: `${id}-prelude`, type: 'paragraph', content: [text('The parcel arrived early.')]}
   await updateBody(id, {blocks: [above, ...blocks]})
   await expect(page.getByTestId('body').locator('.blocks')).toContainText('The parcel arrived early.')
-  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  await afterPaint(page)
   await expect(editable(page)).not.toContainText('The parcel arrived early.')
   await expect(caretRow).toBeInViewport()
   expect(await scrolls()).toEqual([])
   expect(await lineAtCaret(page)).toBe(SUB)
 
+  await readFartherDown(page)
+  await expect(lineAt(page, line)).not.toBeInViewport()
+  expect(await lineAtCaret(page)).toBe(SUB)
   await editable(page).blur()
   await expect(editable(page)).toContainText('The parcel arrived early.')
+  await afterPaint(page)
+  expect(await scrolls()).toEqual([])
+  await expect(lineAt(page, line)).not.toBeInViewport()
+  await expect(editable(page).getByText('Filler line 35', {exact: true})).toBeInViewport()
+  expect(search(page).line).toBe(line)
+})
+
+test('J06 remote while reading: a taller paragraph leaves the view below the linked row', async ({page}) => {
+  const id = `j06-reading-${Date.now()}`
+  const paragraph = {id: `${id}-intro`, type: 'paragraph', content: [text('Notes for the parcel.')]}
+  const list = checklist(`${id}-check`, [item(TASK)])
+  const line = lineKey(list.id, 0, item(TASK), 0)
+  const below = filler(id)
+  await seedNote(id, REMOTE, {blocks: [paragraph, list, ...below]})
+  await page.goto(`/?n=${id}&line=${encodeURIComponent(line)}`)
   await atLine(page, line)
-  expect(await scrolls()).toEqual([true])
+  await readFartherDown(page)
+  await expect(lineAt(page, line)).not.toBeInViewport()
+  const reading = editable(page).getByText('Filler line 35', {exact: true})
+  await expect(reading).toBeInViewport()
+  const scrolls = await watchLineScrolls(page, line)
+
+  const expanded = 'Keep the receipt in the parcel folder. '.repeat(20) + 'End of the new paragraph.'
+  await updateBody(id, {blocks: [{...paragraph, content: [text(expanded)]}, list, ...below]})
+  await expect(editable(page)).toContainText('End of the new paragraph.')
+  await afterPaint(page)
+  expect(await scrolls()).toEqual([])
+  await expect(lineAt(page, line)).not.toBeInViewport()
+  await expect(reading).toBeInViewport()
   expect(search(page).line).toBe(line)
 })
 
