@@ -61,7 +61,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
   )
 
   useEffect(() => {
-    if (focusTitle || !note.title) titleRef.current?.focus()
+    if (focusTitle || (!note.title && !s.line)) titleRef.current?.focus()
   }, [focusTitle])
 
   useEffect(() => void (focusBody && body.current?.focus()), [focusBody])

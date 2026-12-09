@@ -34,6 +34,7 @@ const item = (value: string) => ({content: [text(value)], checked: false})
 const filler = (id: string): Block[] => Array.from({length: FILLER}, (_, i) => ({id: `${id}-p${i + 1}`, type: 'paragraph', content: [text(`Filler line ${i + 1}`)]}))
 const checklist = (id: string, items: Item[]): Block => ({id, type: 'list', task: true, items})
 const write = async (mutations: unknown[]) => expect((await barkpark(`/v1/data/mutate/${DATASET}`, {method: 'POST', body: JSON.stringify({mutations})})).ok).toBe(true)
+const updateBody = (id: string, body: {blocks: Block[]}) => write([{patch: {id, type: 'note', set: {body}}}])
 
 async function seedNote(id: string, title: string, body: {blocks: Block[]}) {
   created.push(id)
@@ -65,6 +66,24 @@ async function atLine(page: Page, line: string | Spot, live = true) {
   await expect(lineAt(page, line, live)).toHaveCount(1)
   await expect(lineAt(page, line, live)).toBeInViewport()
   await expect(lineAt(page, line, live)).toHaveCSS('background-color', await markColour(page))
+}
+
+type LineScrolls = Window & {lineScrolls?: boolean[]}
+
+async function watchLineScrolls(page: Page, line: string) {
+  await page.evaluate(({block, item}) => {
+    const watched = Object.assign(window, {lineScrolls: [] as boolean[]})
+    const scroll = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function (options) {
+      if (this.parentElement?.getAttribute('data-bp-id') === block && this.parentElement.children.item(item) === this) {
+        const {top, bottom} = this.getBoundingClientRect()
+        const viewport = this.closest('.ed-scroll')!.getBoundingClientRect()
+        watched.lineScrolls.push(top >= viewport.bottom || bottom <= viewport.top)
+      }
+      scroll.call(this, options)
+    }
+  }, spotOf(line))
+  return () => page.evaluate(() => (window as LineScrolls).lineScrolls)
 }
 
 type Stored = {_id: string; body?: {blocks: {type: string; task?: boolean; items?: {checked?: boolean; content?: {value?: string}[]}[]}[]}}
@@ -243,7 +262,7 @@ test('J06 remote: the open link follows a moved line into view, and a deleted ch
   const pack = {content: [{type: 'strong', children: [text('Pack')]}, text(' the box')], checked: false}
   const body = (...blocks: Block[]) => ({blocks: [{id: `${id}-p0`, type: 'paragraph', content: [text('Ship it Friday.')]}, ...blocks]})
   const twins = [item('Print the label'), pack, item('Print the label')]
-  const update = (next: ReturnType<typeof body>) => write([{patch: {id, type: 'note', set: {body: next}}}])
+  const update = (next: ReturnType<typeof body>) => updateBody(id, next)
   await seedNote(id, REMOTE, body(checklist(block, twins)))
 
   await page.goto('/?view=tasks')
@@ -255,10 +274,12 @@ test('J06 remote: the open link follows a moved line into view, and a deleted ch
   await atLine(page, old)
   await expect(page.locator('body')).toBeVisible()
 
+  const scrolls = await watchLineScrolls(page, old)
   await update(body(...filler(id), checklist(block, twins)))
   await expect(page.getByTestId('canvas')).toContainText('Filler line 40')
   expect(search(page).line).toBe(old)
   await atLine(page, old)
+  expect(await scrolls()).toEqual([true])
 
   await update(body(checklist(block, [item('Find the address'), ...twins])))
   await expect(page.getByTestId('canvas').locator('[data-type="taskList"] li p')).toHaveText(['Find the address', 'Print the label', 'Pack the box', 'Print the label'], {timeout: 15_000})
@@ -294,6 +315,55 @@ test('J06 remote: the open link follows a moved line into view, and a deleted ch
   await expect(page.getByTestId('line-gone')).toHaveText('That line has moved or been deleted.')
   await expect(page.getByTestId('body').locator('style')).toHaveCount(0)
   expect(errors).toEqual([])
+})
+
+test('J06 remote paste: a paragraph grows above the linked row without moving its block index', async ({page}) => {
+  const id = `j06-paste-${Date.now()}`
+  const paragraph = {id: `${id}-intro`, type: 'paragraph', content: [text('Notes for the parcel.')]}
+  const list = checklist(`${id}-check`, [item(TASK)])
+  const line = lineKey(list.id, 0, item(TASK), 0)
+  await seedNote(id, REMOTE, {blocks: [paragraph, list]})
+  await page.goto(`/?n=${id}&line=${encodeURIComponent(line)}`)
+  await atLine(page, line)
+  const scrolls = await watchLineScrolls(page, line)
+
+  const pasted = 'Add the delivery details from the dispatch sheet. '.repeat(180) + 'End of the paste.'
+  await updateBody(id, {blocks: [{...paragraph, content: [text(pasted)]}, list]})
+  await expect(editable(page)).toContainText('End of the paste.')
+  await atLine(page, line)
+  expect(await scrolls()).toEqual([true])
+})
+
+test('J06 remote while editing: a held change scrolls to the linked row only after the caret leaves', async ({page}) => {
+  const id = `j06-held-${Date.now()}`
+  const list = checklist(`${id}-check`, [item(TASK)])
+  const elsewhere = checklist(`${id}-other`, [item(SUB)])
+  const line = lineKey(list.id, 0, item(TASK), 0)
+  const blocks = [list, ...filler(id), elsewhere]
+  await seedNote(id, REMOTE, {blocks})
+  await page.goto(`/?n=${id}&line=${encodeURIComponent(line)}`)
+  await atLine(page, line)
+  const caretRow = editable(page).getByText(SUB, {exact: true})
+  await caretRow.click()
+  await expect.poll(() => lineAtCaret(page)).toBe(SUB)
+  await expect(caretRow).toBeInViewport()
+  await expect(lineAt(page, line)).not.toBeInViewport()
+  const scrolls = await watchLineScrolls(page, line)
+
+  const above = {id: `${id}-prelude`, type: 'paragraph', content: [text('The parcel arrived early.')]}
+  await updateBody(id, {blocks: [above, ...blocks]})
+  await expect(page.getByTestId('body').locator('.blocks')).toContainText('The parcel arrived early.')
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+  await expect(editable(page)).not.toContainText('The parcel arrived early.')
+  await expect(caretRow).toBeInViewport()
+  expect(await scrolls()).toEqual([])
+  expect(await lineAtCaret(page)).toBe(SUB)
+
+  await editable(page).blur()
+  await expect(editable(page)).toContainText('The parcel arrived early.')
+  await atLine(page, line)
+  expect(await scrolls()).toEqual([true])
+  expect(search(page).line).toBe(line)
 })
 
 test('J06 on a phone, offline: the board stacks its columns, a line opens marked, Back says Tasks and returns; a deep link opens at its line, one to no line opens the note', async ({page, context}) => {
