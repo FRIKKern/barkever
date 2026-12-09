@@ -12,9 +12,17 @@ const TYPES = ['note', 'notebook'] as const
 const syncType = (type: unknown) => TYPES.some((allowed) => allowed === type)
 const nonempty = (x: unknown): x is string => typeof x === 'string' && x.length > 0
 const bare = (id: string) => id.replace(/^drafts\./, '')
-const systemField = (key: unknown) => typeof key === 'string' && key.startsWith('_')
-const touchesSystemField = (patch: object) =>
-  Object.entries(patch).some(([key, value]) => systemField(key) || (!!value && typeof value === 'object' && (Array.isArray(value) ? value : Object.keys(value)).some(systemField)))
+const PATCH_KEYS = new Set(['id', 'type', 'set', 'unset', 'ifRevisionID'])
+const plainFields = (keys: unknown) => Array.isArray(keys) && keys.every((k) => typeof k === 'string' && /^[a-z]\w*$/i.test(k))
+const plainObject = (x: unknown): x is object => !!x && typeof x === 'object' && !Array.isArray(x)
+
+function emittedPatch(patch: Record<string, unknown>): boolean {
+  const {set, unset, ifRevisionID} = patch
+  return Object.keys(patch).every((k) => PATCH_KEYS.has(k))
+    && (set === undefined || (plainObject(set) && plainFields(Object.keys(set))))
+    && (unset === undefined || plainFields(unset))
+    && (ifRevisionID === undefined || nonempty(ifRevisionID))
+}
 const invalidQuery = () => new BarkparkError(502, 'Barkpark returned an incomplete or invalid query result')
 
 const isDoc = (value: unknown, type: string): value is ServerDoc => {
@@ -45,7 +53,7 @@ function syncMutation(input: unknown): input is SyncMutation {
   if (!doc || typeof doc !== 'object') return false
   if (op === 'create') return syncType(doc._type)
   if (op === 'delete') return isDelete(input) && syncType(input.delete.type)
-  return op === 'patch' && syncType(doc.type) && nonempty(doc.id) && !touchesSystemField(doc)
+  return op === 'patch' && syncType(doc.type) && nonempty(doc.id) && emittedPatch(doc)
 }
 
 async function lookup(type: string, ids: string[], signal?: AbortSignal, perspective: 'drafts' | 'raw' = 'drafts'): Promise<ServerDoc[]> {

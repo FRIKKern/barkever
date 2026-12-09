@@ -32,6 +32,7 @@ type Scope = {workspace: string; project?: string}
 function barkpark(t: TestContext) {
   const rows: Row[] = []
   const requests: string[] = []
+  const sent: unknown[] = []
   const prior = process.env
   process.env = {BARKPARK_URL: origin}
   t.after(() => { process.env = prior })
@@ -48,7 +49,9 @@ function barkpark(t: TestContext) {
       const documents = rows.filter((r) => scoped(r) && r.doc._type === type && (!ids || ids.includes(r.doc._id))).map((r) => r.doc)
       return Response.json({result: {documents, hasMore: false, total: documents.length}})
     }
-    const results = JSON.parse(String(init.body)).mutations.map((m: Record<string, Record<string, unknown>>) => {
+    const {mutations} = JSON.parse(String(init.body))
+    sent.push(mutations)
+    const results = mutations.map((m: Record<string, Record<string, unknown>>) => {
       const [[operation, body]] = Object.entries(m)
       const rev = `r${requests.length}`
       if (operation === 'create') {
@@ -64,7 +67,7 @@ function barkpark(t: TestContext) {
     })
     return results.includes(null) ? Response.json({error: {code: 'not_found'}}, {status: 404}) : Response.json({results})
   })
-  return {rows, requests}
+  return {rows, requests, sent}
 }
 
 const bpBoard = (rows: Row[], {workspace, project}: Scope) =>
@@ -110,8 +113,41 @@ test('Barkever refuses before fetch to create a task or retype a note into one',
     {patch: {id: 'trip', type: 'note', set: {_type: 'task'}}},
     {patch: {id: 'trip', type: 'note', setIfMissing: {_type: 'task'}}},
     {patch: {id: 'trip', type: 'note', unset: ['_type']}},
+    {patch: {id: 'trip', type: 'note', set: {'_type[0]': 'task'}}},
+    {patch: {id: 'trip', type: 'note', set: {'body.blocks[0]._type': 'task'}}},
+    {patch: {id: 'trip', type: 'note', inc: {_rev: 1}}},
+    {patch: {id: 'trip', type: 'note', diffMatchPatch: {_type: '@@ -1,4 +1,4 @@\n-note\n+task\n'}}},
+    {patch: {id: 'trip', type: 'note', _type: 'task'}},
+    {patch: {id: 'trip', type: 'note', set: [['_type', 'task']]}},
+    {patch: {id: 'trip', type: 'note', ifRevisionID: 1}},
   ]) {
     assert.equal((await mutate([write])).status, 400, JSON.stringify(write))
   }
   assert.deepEqual(server.requests, [])
+})
+
+for (const anchor of ['before', 'after', 'replace']) {
+  test(`a patch inserting at a ${anchor} anchor stops before fetch`, async (t) => {
+    const server = barkpark(t)
+    for (const path of ['_type[0]', 'title[-1]', 'body.blocks[0]']) {
+      const write = {patch: {id: 'trip', type: 'note', insert: {[anchor]: path, items: ['task']}}}
+      assert.equal((await mutate([write])).status, 400, JSON.stringify(write))
+    }
+    assert.deepEqual(server.requests, [])
+  })
+}
+
+test('the patch Barkever emits still carries nested _key, _ref, _weak and _type values intact', async (t) => {
+  const server = barkpark(t)
+  server.rows.push({workspace: 'barkever', project: 'default', dataset: 'fixtures', doc: {_id: 'trip', _type: 'note', _rev: 'r1', title: 'Trip'}})
+  const set = {
+    notebook: {_type: 'reference', _ref: 'nb-inbox'},
+    links: [{_type: 'reference', _ref: 'packing', _key: 'packing', _weak: true}],
+    body: {blocks: [{id: 'list-1', type: 'list', task: true, items: [{content: [{type: 'text', value: 'Pack the tent'}], checked: false}]}]},
+    by: 'dev-board',
+  }
+  const write = {patch: {id: 'trip', type: 'note', set, unset: ['trashed'], ifRevisionID: 'r1'}}
+  assert.equal((await mutate([write])).status, 200)
+  assert.deepEqual(server.sent, [[write]])
+  assert.deepEqual(server.rows.map((r) => r.doc._type), ['note'])
 })
