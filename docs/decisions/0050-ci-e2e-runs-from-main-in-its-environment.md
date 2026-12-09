@@ -8,9 +8,9 @@ main: push, 02:17 UTC nightly, dispatch
   └─► e2e-gate ─► e2e         environment e2e: deploys from main only, no admin bypass
         secrets   one missing fails the run before anything is made
         name      e2e-<utc stamp>-<run id><attempt>
-        guard     token and sign-in session get 403 or 404 on barkever/production
+        guard     token reads barkever-test (2xx); token and session get 403 or 404 on production
         suite     pnpm --filter @barkever/app e2e in barkever-test/default
-        drop      if: always(): the run dataset and its probe-p3g twin
+        drop      if: always(): the run dataset and its probe-p3g twin, 4 min each
 ```
 
 Dec 10, 2026: Executive (relaying the owner's delegate Pelle) lifted the reservation for CI e2e, scoped to the `e2e` environment (main plus nightly only), the test workspace `barkever-test`, and datasets cleaned up after every run.

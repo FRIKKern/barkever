@@ -11,7 +11,7 @@ const SESSION = 'session-fixture'
 
 type Call = {method?: string; path?: string; authorization?: string}
 
-async function guard(t: TestContext, refusals: {fixture: number; session: number}) {
+async function guard(t: TestContext, refusals: {fixture: number; session: number; listing?: number}) {
   const calls: Call[] = []
   const server = createServer((req, res) => {
     const {method, url, headers: {authorization}} = req
@@ -20,6 +20,7 @@ async function guard(t: TestContext, refusals: {fixture: number; session: number
     req.resume()
     if (path === '/v1/auth/login') return void res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({token: SESSION}))
     if (path === '/v1/auth/logout') return void res.writeHead(204).end()
+    if (path === LISTING) return void res.writeHead(refusals.listing ?? 200, {'content-type': 'application/json'}).end('{"datasets":[]}')
     res.writeHead(authorization === `Bearer ${SESSION}` ? refusals.session : refusals.fixture).end()
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -34,6 +35,7 @@ async function guard(t: TestContext, refusals: {fixture: number; session: number
 }
 
 const production = '/w/barkever/p/default/v1/data/query/production/note'
+const LISTING = '/api/workspaces/barkever-test/projects/default/datasets'
 
 test('the CI guard passes when both credentials are refused production, masks the session and signs it out', async (t) => {
   for (const [fixture, session] of [[403, 403], [404, 404], [403, 404]] as const) {
@@ -42,6 +44,7 @@ test('the CI guard passes when both credentials are refused production, masks th
       assert.equal(status, 0, out)
       assert.deepEqual(calls, [
         {method: 'HEAD', path: production, authorization: 'Bearer fixture-credential'},
+        {method: 'GET', path: LISTING, authorization: 'Bearer fixture-credential'},
         {method: 'POST', path: '/v1/auth/login', authorization: undefined},
         {method: 'HEAD', path: production, authorization: `Bearer ${SESSION}`},
         {method: 'DELETE', path: '/v1/auth/logout', authorization: `Bearer ${SESSION}`},
@@ -49,6 +52,17 @@ test('the CI guard passes when both credentials are refused production, masks th
       assert.equal(out.split(SESSION).length, 2, out)
       assert.match(out, new RegExp(`^::add-mask::${SESSION}$`, 'm'))
       assert.doesNotMatch(out, new RegExp(PASSWORD))
+    })
+  }
+})
+
+test('the CI guard fails before any sign-in when the token cannot read barkever-test, so a server that 404s everything does not pass', async (t) => {
+  for (const listing of [401, 403, 404, 500]) {
+    await t.test(String(listing), async (child) => {
+      const run = await guard(child, {fixture: 404, session: 404, listing})
+      assert.equal(run.status, 1, run.out)
+      assert.match(run.out, new RegExp(`read barkever-test/default \\(received ${listing}\\)`))
+      assert.deepEqual(run.calls.map((c) => c.path), [production, LISTING])
     })
   }
 })
@@ -65,7 +79,7 @@ test('the CI guard fails when either credential reaches production or gets any a
       const run = await guard(child, {fixture: 403, session: status})
       assert.equal(run.status, 1, run.out)
       assert.match(run.out, new RegExp(`received ${status}`))
-      assert.deepEqual(run.calls.map((c) => c.path), [production, '/v1/auth/login', production, '/v1/auth/logout'])
+      assert.deepEqual(run.calls.map((c) => c.path), [production, LISTING, '/v1/auth/login', production, '/v1/auth/logout'])
       assert.doesNotMatch(run.out, new RegExp(PASSWORD))
     })
   }

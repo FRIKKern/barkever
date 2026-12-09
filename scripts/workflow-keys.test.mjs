@@ -152,7 +152,8 @@ test("only ci's e2e job names an e2e credential, and it reaches them through the
   assert.equal(e2e.needs, "e2e-gate");
   assert.equal(e2e.if, "needs.e2e-gate.outputs.run == 'true'");
   assert.deepEqual(e2e.permissions, { contents: "read" });
-  assert.deepEqual(e2e.concurrency, { group: "ci-e2e", "cancel-in-progress": false });
+  assert.deepEqual(e2e.concurrency, { group: "e2e-main", "cancel-in-progress": false });
+  assert.deepEqual(ci.concurrency, { group: "ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref_name, github.sha) }}", "cancel-in-progress": "${{ github.ref != 'refs/heads/main' }}" });
   assert.deepEqual(e2e.env, { BARKPARK_URL: "https://guerrilla.barkpark.cloud", BARKPARK_WORKSPACE: "barkever-test", BARKPARK_PROJECT: "default" });
   assert.deepEqual(keyReasons(ci, e2e), []);
   assert.equal(e2e.steps.some((step) => step.with && "cache" in step.with), false);
@@ -187,6 +188,9 @@ test("e2e fails on a missing secret, names a unique dataset, refuses unless prod
   assert.deepEqual(steps[has].env, Object.fromEntries(E2E.map((n) => [`HAS_${n}`, `\${{ secrets.${n} != '' }}`])));
   assert.match(steps[has].run, /exit 1/);
   assert.equal(drop, steps.length - 1);
+  const install = 10;
+  assert.deepEqual([steps[suite]["timeout-minutes"], steps[drop]["timeout-minutes"], load(here.files["ci.yml"]).jobs.e2e["timeout-minutes"]], [30, 10, 50]);
+  assert.ok(install + steps[suite]["timeout-minutes"] + steps[drop]["timeout-minutes"] <= load(here.files["ci.yml"]).jobs.e2e["timeout-minutes"]);
   const secrets = (names) => Object.fromEntries(names.map((n) => [n, `\${{ secrets.${n} }}`]));
   assert.deepEqual(steps[guard].env, secrets(E2E));
   assert.equal(steps[guard]["working-directory"], "app");

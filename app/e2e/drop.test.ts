@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
-import {drop, dropEach, stale, sweep, toDrop, type Clock, type Dropped, type Send} from './drop.ts'
+import {RUN_DROP_CAP_MS, drop, dropEach, dropEvery, stale, sweep, toDrop, type Clock, type Dropped, type Send} from './drop.ts'
 
 type Call = {path: string; query: string; method: string; at: number}
 type Reply = number | {status: number; reason?: string; code?: string; retryAfter?: number; id?: string | null; html?: boolean}
@@ -106,6 +106,23 @@ test('one at a time: a dataset that is not gone stops the rest', async () => {
   bp.close()
   assert.deepEqual(bp.calls.map((c) => c.path.split('/').pop()), [A])
   assert.equal(said.length, 1)
+})
+
+test('every dataset gets its own budget: one stuck at 202 is kept at its cap and the next is still deleted', {timeout: 5_000}, async () => {
+  const bp = await fakeBarkpark({[A]: [202], [B]: [200]})
+  let now = 0
+  const clock: Clock = {now: () => now, pause: async (ms) => void (now += ms)}
+  const said: string[] = []
+  assert.equal(await dropEvery([A, B], (d) => drop(d, bp.send, 20, 160, clock), (l) => said.push(l)), false)
+  bp.close()
+  assert.equal(now, 160)
+  assert.deepEqual(bp.calls.map((c) => c.path.split('/').pop()).slice(-1), [B])
+  assert.match(said[0]!, new RegExp(`^kept ${A}: Barkpark is still deleting it`))
+  assert.equal(said[1], `dropped ${B} (3 documents)`)
+})
+
+test('a CI teardown of the run and its twin, each at its cap, fits inside the 10-minute drop step', () => {
+  assert.ok(2 * RUN_DROP_CAP_MS + 60_000 <= 10 * 60_000)
 })
 
 test('a 202 with no dataset_id is kept: a poll never goes out without the run it polls', async () => {

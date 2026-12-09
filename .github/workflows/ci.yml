@@ -12,8 +12,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref_name, github.sha) }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 defaults:
   run:
@@ -155,9 +155,9 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 50
     concurrency:
-      group: ci-e2e
+      group: e2e-main
       cancel-in-progress: false
     env:
       BARKPARK_URL: https://guerrilla.barkpark.cloud
@@ -201,7 +201,7 @@ jobs:
         run: pnpm --filter @barkever/app e2e
       - name: Delete this run's datasets
         if: always() && env.E2E_DATASET != ''
-        timeout-minutes: 12
+        timeout-minutes: 10
         working-directory: app
         env:
           BARKEVER_E2E_BARKPARK_TOKEN: ${{ secrets.BARKEVER_E2E_BARKPARK_TOKEN }}

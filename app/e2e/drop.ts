@@ -67,6 +67,18 @@ export async function dropEach(datasets: string[], one: (dataset: string) => Pro
   return true
 }
 
+export const RUN_DROP_CAP_MS = 4 * 60_000
+
+export async function dropEvery(datasets: string[], one: (dataset: string) => Promise<Dropped>, say: (line: string) => void): Promise<boolean> {
+  let gone = true
+  for (const dataset of datasets) {
+    const {gone: dropped, said} = await one(dataset)
+    say(said)
+    gone &&= dropped
+  }
+  return gone
+}
+
 export async function sweep(listed: Response, now: number, yes: boolean, one: (dataset: string) => Promise<Dropped>, say: (line: string) => void): Promise<boolean> {
   if (!listed.ok) throw new Error(`listing datasets: Barkpark ${listed.status}`)
   const all = ((await listed.json()) as {datasets: {slug: string}[]}).datasets.map((d) => d.slug)
