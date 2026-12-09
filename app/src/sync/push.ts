@@ -90,7 +90,7 @@ async function send(ids: string[], signal?: AbortSignal): Promise<boolean> {
     const second = await send(out.slice(half).map((p) => p.e.id), signal)
     return first || second
   }
-  await fail(out[0].e, `${res.status} ${res.error ?? ''}`.trim())
+  await fail(out[0].e, `${res.status} ${res.error ?? ''}`.trim(), res.refused)
   return false
 }
 

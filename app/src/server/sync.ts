@@ -4,7 +4,7 @@ import {exactDeletes, isDelete, type Delete} from './deletes'
 
 type Json = string | number | boolean | null | Json[] | {[key: string]: Json}
 export type ServerDoc = {[key: string]: Json} & {_id: string; _type: string; _rev: string}
-export type Pushed = {status: number; docs: (ServerDoc | null)[]; error?: string}
+export type Pushed = {status: number; docs: (ServerDoc | null)[]; error?: string; refused?: true}
 export type Manifest = Record<'note' | 'notebook', {id: string; rev: string}[]>
 
 type Page = {documents: ServerDoc[]; hasMore: boolean; total?: number}
@@ -21,7 +21,7 @@ function emittedPatch(patch: Record<string, unknown>): boolean {
   return Object.keys(patch).every((k) => PATCH_KEYS.has(k))
     && (set === undefined || (plainObject(set) && plainFields(Object.keys(set))))
     && (unset === undefined || plainFields(unset))
-    && (ifRevisionID === undefined || nonempty(ifRevisionID))
+    && (ifRevisionID === undefined || typeof ifRevisionID === 'string')
 }
 const invalidQuery = () => new BarkparkError(502, 'Barkpark returned an incomplete or invalid query result')
 
@@ -87,7 +87,7 @@ function matchesWrite(doc: unknown, mutation: Exclude<SyncMutation, Delete>): do
 
 export async function mutate(mutations: unknown, signal?: AbortSignal): Promise<Pushed> {
   if (!Array.isArray(mutations) || !mutations.every(syncMutation)) {
-    return {status: 400, docs: [], error: 'Barkever sync writes only notes and notebooks.'}
+    return {status: 400, docs: [], error: 'Barkever sync writes only notes and notebooks.', refused: true}
   }
   const deletes = mutations.filter(isDelete)
   const rows = new Map<string, Map<string, ServerDoc>>()

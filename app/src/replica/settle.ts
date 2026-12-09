@@ -104,14 +104,15 @@ export async function ack(sent: Entry, doc: NoteDoc | null): Promise<void> {
 const RETRY_MS = 2000
 const RETRY_MAX_MS = 5 * 60_000
 
-export async function fail(sent: Entry, why: string): Promise<void> {
+export async function fail(sent: Entry, why: string, refused?: boolean): Promise<void> {
   const tx = (await db()).transaction('outbox', 'readwrite')
   const entry = await tx.store.get(sent.id)
   if (!entry || entry.v !== sent.v || entry.base?._rev !== sent.base?._rev) return tx.done
   const n = (entry.failed?.n ?? 0) + 1
-  const failed: Failure = {n, retryAt: Date.now() + Math.min(RETRY_MS * 2 ** (n - 1), RETRY_MAX_MS), why}
+  const failed: Failure = {n, retryAt: refused ? Infinity : Date.now() + Math.min(RETRY_MS * 2 ** (n - 1), RETRY_MAX_MS), why}
   void tx.store.put({...entry, failed})
   await tx.done
-  console.warn(`sync: ${sent.id} did not reach Barkpark (${why}); attempt ${n}, next in ${Math.round((failed.retryAt - Date.now()) / 1000)} s`)
+  const next = refused ? 'held until the note changes' : `next in ${Math.round((failed.retryAt - Date.now()) / 1000)} s`
+  console.warn(`sync: ${sent.id} did not reach Barkpark (${why}); attempt ${n}, ${next}`)
   notify({kind: 'remote', ids: [sent.id]})
 }

@@ -20,7 +20,7 @@ const hooks = registerHooks({
 })
 const {docsById, manifest, mutate} = await import('./sync.ts')
 const {push} = await import('../sync/push.ts')
-const {createNote, editBody, tick} = await import('../replica/local.ts')
+const {createNote, editBody, editTitle, tick} = await import('../replica/local.ts')
 hooks.deregister()
 
 const origin = 'https://barkpark.invalid'
@@ -137,7 +137,7 @@ for (const anchor of ['before', 'after', 'replace']) {
   })
 }
 
-test('the patch Barkever emits still carries nested _key, _ref, _weak and _type values intact', async (t) => {
+test('transport fidelity: a hand-built patch fixture reaches fetch byte for byte, nested _key, _ref, _weak and _type values included', async (t) => {
   const server = barkpark(t)
   server.rows.push({workspace: 'barkever', project: 'default', dataset: 'fixtures', doc: {_id: 'trip', _type: 'note', _rev: 'r1', title: 'Trip'}})
   const set = {
@@ -150,4 +150,56 @@ test('the patch Barkever emits still carries nested _key, _ref, _weak and _type 
   assert.equal((await mutate([write])).status, 200)
   assert.deepEqual(server.sent, [[write]])
   assert.deepEqual(server.rows.map((r) => r.doc._type), ['note'])
+})
+
+function seeded(t: TestContext, revs: Record<string, unknown>) {
+  const server = barkpark(t)
+  const device = newDevice('dev-held')
+  use(device)
+  const calls: unknown[][] = []
+  answer({mutate: (ms, signal) => (calls.push(ms), mutate(ms, signal)), docs: docsById, manifest})
+  for (const [id, rev] of Object.entries(revs)) {
+    const doc = {_id: id, _type: 'note', _rev: rev, title: 'Old', tags: [], links: [], body: {blocks: []}} as unknown as ServerDoc
+    server.rows.push({workspace: 'barkever', project: 'default', dataset: 'fixtures', doc})
+    device.stores.notes.set(id, doc)
+    device.stores.rows.set(id, {id, rev})
+  }
+  return {server, device, calls}
+}
+
+test('a write the sync gate refuses is held, kept and shown until the note changes again', async (t) => {
+  const {server, device, calls} = seeded(t, {healthy: 'r1', broken: 7})
+  await editTitle('healthy', 'Old', 'Fresh')
+  await editTitle('broken', 'Old', 'Kept')
+  assert.equal(await push(), undefined)
+
+  assert.equal(server.rows.find((r) => r.doc._id === 'healthy')?.doc.title, 'Fresh')
+  assert.equal(device.stores.outbox.has('healthy'), false)
+  const held = device.stores.outbox.get('broken') as {failed?: {n: number; retryAt: number; why: string}}
+  assert.deepEqual(held.failed, {n: 1, retryAt: Infinity, why: '400 Barkever sync writes only notes and notebooks.'})
+  assert.equal((device.stores.notes.get('broken') as ServerDoc).title, 'Kept')
+  assert.equal(server.rows.find((r) => r.doc._id === 'broken')?.doc.title, 'Old')
+
+  const refused = calls.length
+  const start = Date.now()
+  t.mock.method(Date, 'now', () => start + 24 * 3600_000)
+  assert.equal(await push(), undefined)
+  assert.equal(await push(), undefined)
+  assert.equal(calls.length, refused)
+
+  await editTitle('broken', 'Kept', 'Kept again')
+  assert.equal((device.stores.outbox.get('broken') as {failed?: unknown}).failed, undefined)
+  await push()
+  assert.equal(calls.length, refused + 1)
+  const [{patch}] = calls.at(-1) as {patch: {id: string; set: {title: string}; ifRevisionID: unknown}}[]
+  assert.deepEqual([patch.id, patch.set.title, patch.ifRevisionID], ['broken', 'Kept again', 7])
+})
+
+test('an empty cached revision is sent to Barkpark as staging sends it, not refused', async (t) => {
+  const {server, device} = seeded(t, {blank: ''})
+  device.stores.notes.set('blank', {...device.stores.notes.get('blank') as object, _rev: 'r0'})
+  device.stores.outbox.set('blank', {id: 'blank', v: 1, at: 0, base: {...device.stores.notes.get('blank') as object, _rev: ''}})
+  device.stores.notes.set('blank', {...device.stores.notes.get('blank') as object, title: 'Filled'})
+  await push()
+  assert.deepEqual(server.sent.map((ms) => (ms as {patch: {ifRevisionID: string; set: {title: string}}}[]).map((m) => [m.patch.ifRevisionID, m.patch.set.title])), [[['', 'Filled']]])
 })
