@@ -2,6 +2,7 @@ import '@tanstack/react-start/server-only'
 import {barkparkConfig} from './config'
 import {sessionToken, sharedToken} from './session'
 
+const SCOPED_PATH = /^\/v1\/(?:data\/(?:query|mutate|listen)|prefs)(?:\/[\w-]+(?:\.[\w-]+)*)+$/
 const config = () => barkparkConfig()
 
 export const dataset = () => config().dataset
@@ -23,6 +24,9 @@ function token(): string {
 }
 
 export function bpFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  if (!SCOPED_PATH.test(path.split('?', 1)[0])) {
+    throw new BarkparkError(400, 'Barkever only sends scoped data and preference requests.')
+  }
   const headers = new Headers(init.headers)
   headers.set('authorization', `Bearer ${token()}`)
   headers.set('x-requested-with', 'barkever')
