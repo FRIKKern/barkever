@@ -547,6 +547,88 @@ test('J06 remote before resize: clamping scrollTop keeps a reveal pending until 
   expect(await scrolls()).toEqual([true])
 })
 
+const settledScrollTop = async (page: Page) => {
+  let last = Number.NaN
+  for (let top = await noteScrollTop(page); top !== last; top = await noteScrollTop(page)) {
+    last = top
+    await afterPaint(page)
+  }
+  return last
+}
+
+async function armRevealUnderTitle(page: Page, name: string) {
+  const id = `j06-${name}-${Date.now()}`
+  const para = {id: `${id}-intro`, type: 'paragraph', content: [text('Notes for the parcel.')]}
+  const list = checklist(`${id}-check`, [item(TASK)])
+  const line = lineKey(list.id, 0, item(TASK), 0)
+  const below = filler(id)
+  await seedNote(id, REMOTE, {blocks: [para, list, ...below]})
+  await page.goto(`/?n=${id}&line=${encodeURIComponent(line)}`)
+  await atLine(page, line)
+  const scrolls = await watchLineScrolls(page, line)
+  const title = page.getByTestId('title')
+  await title.focus()
+  await expect(title).toBeInViewport()
+  const pasted = 'Copy the delivery instructions into the parcel folder. '.repeat(180) + 'End of the paste.'
+  await updateBody(id, {blocks: [{...para, content: [text(pasted)]}, list, ...below]})
+  await expect(editable(page)).toContainText('End of the paste.')
+  await expect(lineAt(page, line)).not.toBeInViewport()
+  await afterPaint(page)
+  await expect(title).toBeFocused()
+  return {line, scrolls, title}
+}
+
+test('J06 remote with the title focused: a drag on an overlay scrollbar that moves the note cancels the pending reveal', async ({page}) => {
+  const {scrolls, title} = await armRevealUnderTitle(page, 'overlay-drag')
+  const port = page.locator('.ed-scroll')
+  const {x, y, width, height} = (await port.boundingBox())!
+  await port.evaluate((el) => el.addEventListener('mousedown', (event) => event.preventDefault(), {once: true}))
+  await page.mouse.move(x + width - 4, y + height / 2)
+  expect(await page.evaluate(({x, y}) => document.elementFromPoint(x, y)?.className, {x: x + width - 4, y: y + height / 2})).toBe('ed-scroll')
+  await page.mouse.down()
+  const dragged = await port.evaluate((el) => {
+    el.scrollTop += 400
+    return el.scrollTop
+  })
+  await afterPaint(page)
+  await page.mouse.up()
+  await expect(title).toBeFocused()
+  expect(await noteScrollTop(page)).toBe(dragged)
+
+  await title.blur()
+  await afterPaint(page)
+  expect(await noteScrollTop(page)).toBe(dragged)
+  expect(await scrolls()).toEqual([])
+})
+
+test('J06 remote with the title focused: arrow keys that only move the caret leave the reveal pending', async ({page}) => {
+  const {line, scrolls, title} = await armRevealUnderTitle(page, 'title-caret')
+  const armed = await noteScrollTop(page)
+  await title.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(1, 1))
+  for (const key of ['ArrowRight', 'ArrowRight', 'ArrowLeft']) await page.keyboard.press(key)
+  await afterPaint(page)
+  expect(await noteScrollTop(page)).toBe(armed)
+
+  await title.blur()
+  await expect.poll(() => noteScrollTop(page)).toBeGreaterThan(armed)
+  await atLine(page, line)
+  expect(await scrolls()).toEqual([true])
+})
+
+test('J06 remote with the title focused: PageDown that scrolls the note cancels the pending reveal', async ({page}) => {
+  const {scrolls, title} = await armRevealUnderTitle(page, 'title-page-down')
+  const armed = await noteScrollTop(page)
+  await page.keyboard.press('PageDown')
+  await expect.poll(() => noteScrollTop(page)).toBeGreaterThan(armed)
+  const paged = await settledScrollTop(page)
+  await expect(title).toBeFocused()
+
+  await title.blur()
+  await afterPaint(page)
+  expect(await noteScrollTop(page)).toBe(paged)
+  expect(await scrolls()).toEqual([])
+})
+
 test('J06 on a phone, offline: the board stacks its columns, a line opens marked, Back says Tasks and returns; a deep link opens at its line, one to no line opens the note', async ({page, context}) => {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))

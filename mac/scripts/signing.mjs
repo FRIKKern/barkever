@@ -74,7 +74,7 @@ export function signing(env, ids, {release = false} = {}) {
   }
   return {
     config: {forceCodeSigning: true, mac: {identity: identity.hash, hardenedRuntime: true, ...entitled(ENTITLEMENTS), notarize: false, sign: SIGN_HOOK}},
-    env: {},
+    env: {CSC_FOR_PULL_REQUEST: 'false'},
     notaryArgs: notaryFrom(env),
     says: `Signing with Developer ID ${identity.name} (${identity.hash}) from ${identity.from}; notarizing the DMG.`,
   }
