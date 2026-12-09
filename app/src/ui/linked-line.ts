@@ -6,35 +6,34 @@ export const lineSelector = (spot: Spot) => `[data-bp-id="${CSS.escape(spot.bloc
 
 const EDITOR_FOCUS = 'bp-paper-canvas :focus, input:focus, textarea:focus, select:focus, [contenteditable]:focus, [role="textbox"]:focus'
 
-type Position = {offset: number; visible: boolean}
-
 export function followLinkedLine(root: HTMLElement, canvas: CanvasElement | null, line: string, currentLine: () => string | undefined, readOnlyBlocks: () => Block[]) {
   const editor = root.closest('main.editor')!
-  const scrollport = root.closest('.ed-scroll')!
+  const scrollport = root.closest<HTMLElement>('.ed-scroll')!
+  const app = root.closest<HTMLElement>('.app')!
+  const viewport = () => getComputedStyle(scrollport).overflowY === 'visible' ? app : scrollport
   const row = (blocks = canvas?.blocks ?? readOnlyBlocks()) => {
     const spot = findLine(blocks, line)
     return spot && spot !== 'gone' ? (canvas ?? root.querySelector('.blocks'))?.querySelector(lineSelector(spot)) : undefined
   }
-  const positionOf = (target: Element | null | undefined): Position | undefined => {
-    if (!target) return
+  const inView = (target: Element | null | undefined) => {
+    if (!target) return false
     const {top, bottom} = target.getBoundingClientRect()
-    const clip = getComputedStyle(scrollport).overflowY === 'visible' ? undefined : scrollport.getBoundingClientRect()
-    const visible = bottom > Math.max(0, clip?.top ?? 0) && top < Math.min(innerHeight, clip?.bottom ?? innerHeight)
-    return {offset: top - root.getBoundingClientRect().top, visible}
+    const clip = viewport().getBoundingClientRect()
+    return bottom > Math.max(0, clip.top) && top < Math.min(innerHeight, clip.bottom)
   }
   let initial = true
-  let pending: {before: Block[] | undefined; position: Position | undefined} | undefined
+  let pending: {before: Block[] | undefined; wasVisible: boolean; appliedScrollTop?: number} | undefined
   let frame = 0
   const held = () => canvas && pending && canvas.blocks === pending.before
+  const scrolledSinceApply = () => pending?.appliedScrollTop !== undefined && viewport().scrollTop !== pending.appliedScrollTop
 
   const check = () => {
     frame = 0
     if (currentLine() !== line) return
+    if (scrolledSinceApply()) pending = undefined
     if (!initial && (!pending || held())) return
     const target = row()
-    const next = positionOf(target)
-    const before = pending?.position
-    if (target && next && !next.visible && (initial || (before?.visible && before.offset !== next.offset))) {
+    if (target && (initial || pending?.wasVisible) && !inView(target)) {
       if (editor.querySelector(EDITOR_FOCUS)) return
       target.scrollIntoView({block: 'center', behavior: 'instant'})
     }
@@ -42,32 +41,35 @@ export function followLinkedLine(root: HTMLElement, canvas: CanvasElement | null
     pending = undefined
   }
   const schedule = () => {
+    if (pending && !held()) pending.appliedScrollTop ??= viewport().scrollTop
     if (!frame && (initial || pending)) frame = requestAnimationFrame(check)
   }
   const rememberWhileHeld = () => {
-    if (pending && held()) pending.position = positionOf(row())
+    if (pending && held()) pending.wasVisible = inView(row())
+  }
+  const onScroll = (event: Event) => {
+    if (!pending || event.target !== viewport()) return
+    if (scrolledSinceApply()) pending = undefined
+    else rememberWhileHeld()
   }
   const onFocusOut = () => {
     rememberWhileHeld()
     schedule()
   }
   const observer = new MutationObserver(schedule)
-  if (canvas) {
-    observer.observe(canvas, {subtree: true, childList: true, characterData: true, attributes: true})
-    document.addEventListener('scroll', rememberWhileHeld, true)
-  }
+  if (canvas) observer.observe(canvas, {subtree: true, childList: true, characterData: true, attributes: true})
+  document.addEventListener('scroll', onScroll, true)
   editor.addEventListener('focusout', onFocusOut, true)
   schedule()
   return {
     beforeRemoteUpdate(blocks?: Block[]) {
-      const position = !pending || held() ? positionOf(row(blocks)) : pending.position
-      pending = {before: canvas?.blocks, position}
+      pending = {before: canvas?.blocks, wasVisible: inView(row(blocks))}
       return schedule
     },
     stop() {
       cancelAnimationFrame(frame)
       observer.disconnect()
-      document.removeEventListener('scroll', rememberWhileHeld, true)
+      document.removeEventListener('scroll', onScroll, true)
       editor.removeEventListener('focusout', onFocusOut, true)
     },
   }
