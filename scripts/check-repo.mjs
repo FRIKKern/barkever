@@ -18,16 +18,14 @@ const blankLine = /^ *$/;
 const atxHeading = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 const setextUnderline = /^ {0,3}(?:=+|-+)[ \t]*$/;
 const thematicBreak = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/;
-const tagName = /[a-z][a-z\d-]*/.source;
-const htmlWhitespace = String.raw` \t\n\f\r`;
-const htmlSpace = `[${htmlWhitespace}]`;
-const markdownWhitespace = String.raw` \t\n\v\f\r`;
-const markdownSpace = `[${markdownWhitespace}]`;
-const attributeName = /[a-z_:][a-z\d_.:-]*/.source;
-const attributeValue = /(?:"[^"\0]*"|'[^'\0]*'|[^ \t\n\v\f\r"'=<>`\0]+)/.source;
-const inlineAttribute = new RegExp(`${markdownSpace}+${attributeName}(?:${markdownSpace}*=${markdownSpace}*${attributeValue})?`, "iy");
-const inlineTagClose = new RegExp(`${markdownSpace}*/?>`, "y");
-const inlineClosingTagEnd = new RegExp(`${markdownSpace}*>`, "y");
+const cmarkSpace = " \t\n\r";
+const cmarkScannerSpace = cmarkSpace + "\v\f";
+const htmlAsciiSpace = cmarkSpace + "\f";
+const tableSpace = " \t\v\f";
+const inlineTagPrefix = /<(\/?)([a-z][a-z\d-]*)/iy;
+const inlineAttributeName = /[a-z_:][a-z\d_.:-]*/iy;
+const inlineUnquotedEnd = cmarkScannerSpace + "\"'=<>`";
+const rawTagPrefix = /<(\/?)([a-z][^ \t\n\f\r/>]*)/iy;
 const commentBlock = { start: /^<!--/, end: /-->/ };
 const declarationBlock = { start: /^<![a-z]/i, end: />/ };
 const inlineDeclaration = /<![A-Z]+[ \t\n\v\f\r]/y;
@@ -43,7 +41,7 @@ const htmlBlocks = [
   { start: /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|section|source|title|summary|table|tbody|td|tfoot|th|thead|tr|track|ul)(?=[ \t\n\v\f\r>]|\/>|$)/i, endsAtBlank: true },
 ];
 const standaloneHtmlBlock = { endsAtBlank: true };
-const listItem = /^( {0,3})(?:([*+-])|([0-9]{1,9})([.)]))(?:([ \t]+)(\S.*)|[ \t]*$)/;
+const listItem = /^( {0,3})(?:([*+-])|([0-9]{1,9})([.)]))(?:([ \t]+)([^ \t].*)|[ \t]*$)/s;
 const footnoteDefinition = /^ {0,3}\[\^([^\] \t]+)\]:([ \t]*)/;
 
 function openingHtmlBlock(content, atBlockStart) {
@@ -51,7 +49,19 @@ function openingHtmlBlock(content, atBlockStart) {
   const block = htmlBlocks.find(({ start }) => start.test(source));
   if (block || !atBlockStart || !source.startsWith("<")) return block;
   const token = htmlTokenAt(source, 0, { inline: true, tagEnds: new Map() });
-  if (token?.name && /^[ \t\f]*$/.test(source.slice(token.end))) return standaloneHtmlBlock;
+  if (token?.name && skipSpace(source, token.end, htmlAsciiSpace) === source.length) return standaloneHtmlBlock;
+}
+
+function skipSpace(text, start, space) {
+  while (start < text.length && space.includes(text[start])) start++;
+  return start;
+}
+
+function trimSpace(text, space) {
+  const start = skipSpace(text, 0, space);
+  let end = text.length;
+  while (end > start && space.includes(text[end - 1])) end--;
+  return text.slice(start, end);
 }
 
 function expandIndent(line, column) {
@@ -119,48 +129,88 @@ function backtickClosers(text) {
   };
 }
 
-const htmlTagBoundary = `(?=[${htmlWhitespace}/>])`;
-const htmlTagPrefix = new RegExp(`<(/?)(${tagName})${htmlTagBoundary}`, "iy");
-const inlineTagPrefix = new RegExp(`<(/?)(${tagName})(?=[${markdownWhitespace}/>])`, "iy");
-const rawTagDelimiter = /[<>"']/g;
-const gfmFilteredTag = /^(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)$/i;
+const gfmFilteredTag = /<\/?(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)(?=[ \t\n\r]|\/?>)/gi;
+const gfmFilteredInline = new RegExp("^" + gfmFilteredTag.source, "i");
 
 function filterHtmlBlock(text) {
-  return text.replace(/<\/?([a-z][a-z\d-]*)(?=[ \t\n\v\f\r]|\/?>)/gi,
-    (tag, name) => gfmFilteredTag.test(name) ? "&lt;" + tag.slice(1) : tag);
+  return text.replace(gfmFilteredTag, (tag) => "&lt;" + tag.slice(1));
 }
 
-function htmlTagEnd(text, start, scan) {
+function inlineTagEnd(text, start, tagEnds) {
   const visited = [];
   let offset = start;
   let end;
-  while (!scan.tagEnds.has(offset)) {
+  while (!tagEnds.has(offset)) {
     visited.push(offset);
-    if (scan.inline) {
-      inlineTagClose.lastIndex = offset;
-      if (inlineTagClose.exec(text)) {
-        end = inlineTagClose.lastIndex;
-        break;
-      }
-      inlineAttribute.lastIndex = offset;
-      if (!inlineAttribute.exec(text)) break;
-      offset = inlineAttribute.lastIndex;
-    } else {
-      rawTagDelimiter.lastIndex = offset;
-      const delimiter = rawTagDelimiter.exec(text);
-      if (!delimiter || delimiter[0] === "<") break;
-      if (delimiter[0] === ">") {
-        end = rawTagDelimiter.lastIndex;
-        break;
-      }
-      const close = text.indexOf(delimiter[0], rawTagDelimiter.lastIndex);
+    const nameStart = skipSpace(text, offset, cmarkScannerSpace);
+    const closeStart = nameStart + Number(text[nameStart] === "/");
+    if (text[closeStart] === ">") {
+      end = closeStart + 1;
+      break;
+    }
+    if (nameStart === offset) break;
+    inlineAttributeName.lastIndex = nameStart;
+    if (!inlineAttributeName.test(text)) break;
+    offset = inlineAttributeName.lastIndex;
+    const equals = skipSpace(text, offset, cmarkScannerSpace);
+    if (text[equals] !== "=") continue;
+    const value = skipSpace(text, equals + 1, cmarkScannerSpace);
+    const quote = text[value];
+    if (quote === '"' || quote === "'") {
+      const close = text.indexOf(quote, value + 1);
       if (close === -1) break;
       offset = close + 1;
+    } else {
+      offset = value;
+      while (offset < text.length && !inlineUnquotedEnd.includes(text[offset])) offset++;
+      if (offset === value) break;
     }
   }
-  if (scan.tagEnds.has(offset)) end = scan.tagEnds.get(offset);
-  for (const position of visited) scan.tagEnds.set(position, end);
+  if (tagEnds.has(offset)) end = tagEnds.get(offset);
+  for (const position of visited) tagEnds.set(position, end);
   return end;
+}
+
+function rawHtmlTagAt(text, start) {
+  rawTagPrefix.lastIndex = start;
+  const tag = rawTagPrefix.exec(text);
+  if (!tag) return;
+  const closing = Boolean(tag[1]);
+  const name = tag[2].toLowerCase();
+  const attributes = new Map();
+  let position = rawTagPrefix.lastIndex;
+  while (position < text.length) {
+    position = skipSpace(text, position, htmlAsciiSpace);
+    const char = text[position];
+    if (char === ">") return { start, end: position + 1, closing, name, attributes };
+    if (char === "/") {
+      position++;
+      continue;
+    }
+    if (char === undefined) break;
+
+    const nameStart = position++;
+    while (position < text.length && !htmlAsciiSpace.includes(text[position]) && !"/=>".includes(text[position])) position++;
+    const attribute = text.slice(nameStart, position).toLowerCase();
+    position = skipSpace(text, position, htmlAsciiSpace);
+    let value = "";
+    if (text[position] === "=") {
+      const valueStart = skipSpace(text, position + 1, htmlAsciiSpace);
+      const quote = text[valueStart];
+      if (quote === '"' || quote === "'") {
+        const close = text.indexOf(quote, valueStart + 1);
+        if (close === -1) break;
+        value = text.slice(valueStart + 1, close);
+        position = close + 1;
+      } else {
+        position = valueStart;
+        while (position < text.length && text[position] !== ">" && !htmlAsciiSpace.includes(text[position])) position++;
+        value = text.slice(valueStart, position);
+      }
+    }
+    if ((attribute === "src" || attribute === "srcset") && !attributes.has(attribute)) attributes.set(attribute, value);
+  }
+  return { start, end: text.length, incomplete: true };
 }
 
 function htmlTokenAt(text, start, scan) {
@@ -186,32 +236,33 @@ function htmlTokenAt(text, start, scan) {
     }
     return { start, end: tailStart + close.index + close[0].length };
   }
-  const tagPrefix = scan.inline ? inlineTagPrefix : htmlTagPrefix;
-  tagPrefix.lastIndex = start;
-  const tag = tagPrefix.exec(text);
+  if (!scan.inline) return rawHtmlTagAt(text, start);
+  inlineTagPrefix.lastIndex = start;
+  const tag = inlineTagPrefix.exec(text);
   if (!tag) return;
-  const attributesStart = tagPrefix.lastIndex;
+  const attributesStart = inlineTagPrefix.lastIndex;
   const closing = Boolean(tag[1]);
   let end;
-  if (scan.inline && closing) {
-    inlineClosingTagEnd.lastIndex = attributesStart;
-    if (inlineClosingTagEnd.exec(text)) end = inlineClosingTagEnd.lastIndex;
+  if (closing) {
+    const close = skipSpace(text, attributesStart, cmarkScannerSpace);
+    if (text[close] === ">") end = close + 1;
   } else {
-    end = htmlTagEnd(text, attributesStart, scan);
+    end = inlineTagEnd(text, attributesStart, scan.tagEnds);
   }
-  if (end !== undefined) return { start, end, closing, name: tag[2].toLowerCase(), attributes: text.slice(attributesStart, end - 1) };
+  if (end !== undefined) return { start, end, name: tag[2] };
 }
 
 function afterHtmlToken(text, token) {
   if (!token.closing && token.name === "plaintext") return text.length;
   if (token.closing || !/^(?:script|style|textarea|title|iframe|xmp|noembed|noframes)$/.test(token.name)) return token.end;
-  const close = new RegExp(`</${token.name}${htmlTagBoundary}[^>]*>`, "gi");
+  const close = new RegExp(`</${token.name}(?=[ \\t\\n\\f\\r/>])`, "gi");
   close.lastIndex = token.end;
-  return close.exec(text) ? close.lastIndex : text.length;
+  const match = close.exec(text);
+  return match ? rawHtmlTagAt(text, match.index).end : text.length;
 }
 
 function* htmlTokens(text) {
-  const scan = { tagEnds: new Map() };
+  const scan = {};
   for (let start = text.indexOf("<"); start !== -1;) {
     const token = htmlTokenAt(text, start, scan);
     if (token) yield token;
@@ -280,13 +331,12 @@ function gfmUrlEnd(text, start, end) {
 function afterGfmUrl(text, start, prefix) {
   const www = prefix === "www.";
   const before = text[start - 1] ?? "";
-  if (www ? (before && !/[ \t\n\r*_~(]/.test(before)) : /[a-z]/i.test(before)) return;
+  if (www ? (before && !(cmarkSpace + "*_~(").includes(before)) : /[a-z]/i.test(before)) return;
   const domainStart = www ? start : start + prefix.length;
   if (!isGfmDomain(text, domainStart, www)) return;
-  const path = /[^ \t\n\r<]*/y;
-  path.lastIndex = domainStart;
-  path.exec(text);
-  return gfmUrlEnd(text, start, path.lastIndex);
+  let end = domainStart;
+  while (end < text.length && text[end] !== "<" && !cmarkSpace.includes(text[end])) end++;
+  return gfmUrlEnd(text, start, end);
 }
 
 function decodeMarkdownReference(match, numeric) {
@@ -297,7 +347,7 @@ function decodeMarkdownReference(match, numeric) {
 }
 
 function decodeMarkdownDestination(text) {
-  return text.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "")
+  return trimSpace(text, cmarkSpace)
     .replace(/&(?:#([0-9]{1,7}|x[0-9a-f]{1,6})|[a-z][a-z\d]*);/gi, decodeMarkdownReference)
     .replace(/\\([!-/:-@[-`{-~])/g, "$1");
 }
@@ -315,11 +365,9 @@ function footnoteReferenceLabel(text, start, textEnd, closer) {
   return normalizeReference(decoded);
 }
 
-function afterLinkSpace(text, start) {
-  const spacing = /[ \t]*(?:\n[ \t]*)?/y;
-  spacing.lastIndex = start;
-  spacing.exec(text);
-  return spacing.lastIndex;
+function afterReferenceSpace(text, start) {
+  const end = skipSpace(text, start, " \t");
+  return text[end] === "\n" ? skipSpace(text, end + 1, " \t") : end;
 }
 
 function closingDelimiter(text, start, close, forbidden) {
@@ -332,25 +380,31 @@ function closingDelimiter(text, start, close, forbidden) {
 
 function bareDestinationEnd(text, start) {
   let depth = 0;
-  let index = start;
-  for (; index < text.length; index++) {
+  for (let index = start; index < text.length; index++) {
     const char = text[index];
-    if (/[ \t\n\r\f]/.test(char)) return index === start ? undefined : index;
+    if (cmarkSpace.includes(char)) return index === start ? undefined : index;
     if (escapesMarkdown(text, index)) index++;
     else if (char === "(") {
       if (++depth > 32) return;
-    }
-    else if (char === ")") {
-      if (!depth) break;
+    } else if (char === ")") {
+      if (!depth) return index;
       depth--;
     }
   }
-  if (!depth) return index;
+}
+
+function angleDestinationEnd(text, start) {
+  for (let index = start + 1; index < text.length; index++) {
+    const char = text[index];
+    if (char === "\\") index++;
+    else if (char === ">") return index;
+    else if (char === "<" || char === "\n") return;
+  }
 }
 
 function linkDestinationAt(text, start) {
   const angle = text[start] === "<";
-  const last = angle ? closingDelimiter(text, start, ">", "<\n") : bareDestinationEnd(text, start);
+  const last = angle ? angleDestinationEnd(text, start) : bareDestinationEnd(text, start);
   if (last === undefined) return;
   return { target: text.slice(start + Number(angle), last), end: last + Number(angle) };
 }
@@ -364,22 +418,22 @@ function linkTitleEnd(text, start) {
 
 function inlineLinkDestination(text, opening) {
   if (text[opening] !== "(") return;
-  const destination = linkDestinationAt(text, afterLinkSpace(text, opening + 1));
+  const destination = linkDestinationAt(text, skipSpace(text, opening + 1, cmarkScannerSpace));
   if (!destination) return;
-  const next = afterLinkSpace(text, destination.end);
+  const next = skipSpace(text, destination.end, cmarkScannerSpace);
   if (text[next] === ")") return { target: destination.target, end: next + 1 };
   if (next === destination.end) return;
 
   const titleEnd = linkTitleEnd(text, next);
   if (titleEnd === undefined) return;
-  const close = afterLinkSpace(text, titleEnd);
+  const close = skipSpace(text, titleEnd, cmarkScannerSpace);
   if (text[close] === ")") return { target: destination.target, end: close + 1 };
 }
 
 function afterDefinitionLine(text, start) {
-  const ending = /[ \t]*(?:\n|$)/y;
-  ending.lastIndex = start;
-  if (ending.exec(text)) return ending.lastIndex;
+  const end = skipSpace(text, start, " \t");
+  if (text[end] === "\n") return end + 1;
+  if (end === text.length) return end;
 }
 
 function referenceLabelAt(text, start) {
@@ -395,23 +449,21 @@ function normalizeReference(label) {
     if (char === "ẞ") return "ss";
     return char.toUpperCase().toLowerCase();
   }).join("");
-  return folded.replace(/[ \t\n\r]+/g, " ").replace(/^ | $/g, "");
+  return trimSpace(folded, cmarkSpace).replace(/[ \t\n\r]+/g, " ");
 }
 
 function referenceDefinitionAt(text, start) {
-  const indent = / */y;
-  indent.lastIndex = start;
-  indent.exec(text);
-  if (indent.lastIndex - start > 3) return;
-  const reference = referenceLabelAt(text, indent.lastIndex);
+  const indent = skipSpace(text, start, " ");
+  if (indent - start > 3) return;
+  const reference = referenceLabelAt(text, indent);
   if (!reference || text[reference.end] !== ":") return;
   const label = normalizeReference(reference.label);
   if (!label) return;
 
-  const destinationStart = afterLinkSpace(text, reference.end + 1);
+  const destinationStart = afterReferenceSpace(text, reference.end + 1);
   const destination = linkDestinationAt(text, destinationStart);
   if (!destination || destination.end === destinationStart) return;
-  const titleStart = afterLinkSpace(text, destination.end);
+  const titleStart = afterReferenceSpace(text, destination.end);
   if (titleStart > destination.end) {
     const titleEnd = linkTitleEnd(text, titleStart);
     if (titleEnd !== undefined) {
@@ -424,9 +476,10 @@ function referenceDefinitionAt(text, start) {
 }
 
 function withoutReferenceDefinitions(text, references) {
+  const block = text + "\n";
   let start = 0;
-  for (let definition; (definition = referenceDefinitionAt(text, start));) {
-    if (!references.has(definition.label)) references.set(definition.label, definition.target);
+  for (let definition; (definition = referenceDefinitionAt(block, start));) {
+    if (!references.has(definition.label)) references.set(definition.label, decodeMarkdownDestination(definition.target));
     start = definition.end;
   }
   return text.slice(start);
@@ -499,8 +552,8 @@ function markdownTokens(text, references) {
         markNonText(opener.textEnd);
         continue;
       }
-      const link = inlineLinkDestination(text, markers.lastIndex)
-        ?? referenceDestination(text, marker.index, opener, references);
+      const inline = inlineLinkDestination(text, markers.lastIndex);
+      const link = inline ?? referenceDestination(text, marker.index, opener, references);
       if (!link) {
         const footnote = footnoteReferenceLabel(text, opener.labelStart, opener.textEnd ?? marker.index, marker.index);
         if (footnote === undefined) markNonText(opener.textEnd);
@@ -516,7 +569,7 @@ function markdownTokens(text, references) {
       markers.lastIndex = link.end;
       if (opener.image) {
         tokens.length = opener.tokenStart;
-        tokens.push({ target: decodeMarkdownDestination(link.target) });
+        tokens.push({ target: inline ? decodeMarkdownDestination(link.target) : link.target });
       } else {
         noLinkOpeners = true;
       }
@@ -529,27 +582,37 @@ function markdownTokens(text, references) {
 }
 
 function tableRow(line) {
-  const content = line.trim();
+  const content = line.slice(skipSpace(line, 0, " \t"));
   const cells = [];
   let start = 0;
   for (const marker of content.matchAll(/\\\||\|/g)) {
     if (marker[0] !== "|") continue;
     if (marker.index) cells.push(content.slice(start, marker.index));
-    start = marker.index + 1;
+    start = skipSpace(content, marker.index + 1, tableSpace);
   }
   if (start < content.length || !start) cells.push(content.slice(start));
-  return cells.map((cell) => cell.trim().replace(/\\\|/g, "|"));
+  return cells.map((cell) => trimSpace(cell.replace(/\\\|/g, "|"), cmarkSpace));
 }
 
 function tableHeader(header, delimiter) {
-  if (!header || delimiter.startsWith("    ") || !/^[ \t|:-]+$/.test(delimiter)) return;
+  if (!header || delimiter.startsWith("    ") || !/^[ \t\v\f|:-]+$/.test(delimiter)) return;
   const row = tableRow(header);
   const rules = tableRow(delimiter);
-  if (row.length && row.length === rules.length && rules.every((cell) => /^:?-+:?$/.test(cell))) return row;
+  if (row.length && row.length === rules.length && rules.every((cell) => /^:?-+:?$/.test(trimSpace(cell, tableSpace)))) return row;
+}
+
+function* markdownLines(text) {
+  let start = 0;
+  for (let index = 0; index < text.length; index++) {
+    if (text[index] !== "\r" && text[index] !== "\n") continue;
+    yield text.slice(start, index);
+    if (text[index] === "\r" && text[index + 1] === "\n") index++;
+    start = index + 1;
+  }
+  yield text.slice(start);
 }
 
 function* readmeBlocks(readme, references, footnotes) {
-  const lines = readme.replaceAll("\0", "\uFFFD").split(/\r\n?|\n/);
   const containers = [];
   let paragraph = [];
   let paragraphFootnote;
@@ -560,7 +623,7 @@ function* readmeBlocks(readme, references, footnotes) {
   let indentedCode = false;
   let tableColumns = 0;
 
-  for (const line of lines) {
+  for (const line of markdownLines(readme.replaceAll("\0", "\uFFFD"))) {
     let { content, column, continued } = continueContainers(line, containers);
     const sameContainer = continued === containers.length;
 
@@ -677,29 +740,16 @@ function* readmeBlocks(readme, references, footnotes) {
   if (paragraph.length) yield { text: withoutReferenceDefinitions(paragraph.join("\n"), references), footnote: paragraphFootnote };
 }
 
-const htmlImageAttributes = new RegExp(
-  `${htmlSpace}+([^${htmlWhitespace}=/>]+)` +
-  `(?:${htmlSpace}*=${htmlSpace}*(?:"([^"]*)"|'([^']*)'|([^${htmlWhitespace}"'<>]+)))?` +
-  `|${htmlSpace}+|[^${htmlWhitespace}]+`,
-  "gy",
-);
-const htmlImageUrl = new RegExp(`[^${htmlWhitespace}](?:.*[^${htmlWhitespace}])?`, "s");
-const srcsetSeparators = new RegExp(`[${htmlWhitespace},]*`, "y");
-const srcsetUrl = new RegExp(`[^${htmlWhitespace}]+`, "y");
-const srcsetSpace = new RegExp(htmlSpace);
 const srcsetDimension = /^0*[1-9][0-9]*[wh]$/;
 const srcsetDensity = /^-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?x$/;
 
 function* srcsetUrls(value) {
   let position = 0;
   while (position < value.length) {
-    srcsetSeparators.lastIndex = position;
-    srcsetSeparators.test(value);
-    const urlStart = srcsetSeparators.lastIndex;
+    const urlStart = skipSpace(value, position, htmlAsciiSpace + ",");
     if (urlStart === value.length) return;
-    srcsetUrl.lastIndex = urlStart;
-    srcsetUrl.test(value);
-    position = srcsetUrl.lastIndex;
+    position = urlStart;
+    while (position < value.length && !htmlAsciiSpace.includes(value[position])) position++;
 
     let urlEnd = position;
     while (value[urlEnd - 1] === ",") urlEnd--;
@@ -716,13 +766,13 @@ function* srcsetUrls(value) {
         position++;
         break;
       }
-      if (srcsetSpace.test(char)) {
-        position++;
+      if (htmlAsciiSpace.includes(char)) {
+        position = skipSpace(value, position + 1, htmlAsciiSpace);
         continue;
       }
 
       const start = position;
-      while (position < value.length && value[position] !== "," && !srcsetSpace.test(value[position])) {
+      while (position < value.length && value[position] !== "," && !htmlAsciiSpace.includes(value[position])) {
         if (value[position] === "(") {
           const close = value.indexOf(")", position + 1);
           position = close === -1 ? value.length : close + 1;
@@ -749,14 +799,9 @@ function* srcsetUrls(value) {
 
 function* htmlImageTargets(token) {
   if (token.closing || (token.name !== "img" && token.name !== "source")) return;
-  const wanted = new Set(token.name === "img" ? ["src", "srcset"] : ["srcset"]);
-  for (const [, name, doubleQuoted, singleQuoted, bare] of token.attributes.matchAll(htmlImageAttributes)) {
-    if (!name) continue;
-    const attribute = name.toLowerCase();
-    if (!wanted.delete(attribute)) continue;
-    const value = decodeHTMLAttribute(doubleQuoted ?? singleQuoted ?? bare ?? "");
-    if (attribute === "src") yield value.match(htmlImageUrl)?.[0] ?? "";
-    else yield* srcsetUrls(value);
+  for (const [attribute, raw] of token.attributes) {
+    if (attribute === "srcset") yield* srcsetUrls(decodeHTMLAttribute(raw));
+    else if (token.name === "img") yield trimSpace(decodeHTMLAttribute(raw), htmlAsciiSpace);
   }
 }
 
@@ -774,7 +819,7 @@ function* readmeImageTargets(readme) {
       else if (token.target !== undefined) output.push(token);
       else {
         const markup = text.slice(token.start, token.end);
-        output.push({ markup: gfmFilteredTag.test(token.name) ? "&lt;" + markup.slice(1) : markup });
+        output.push({ markup: gfmFilteredInline.test(markup) ? "&lt;" + markup.slice(1) : markup });
       }
     }
   }
@@ -839,7 +884,8 @@ export function problems(files, read, size, tracked = new Set(files)) {
   if (files.includes("README.md") && !oversized.has("README.md")) {
     for (const target of readmeImageTargets(read("README.md"))) {
       if (/^(?:[a-z][a-z\d+.-]*:|\/)/i.test(target)) continue;
-      const [path] = target.split(/[?#]/, 1);
+      const suffix = target.search(/[?#]/);
+      const path = suffix === -1 ? target : target.slice(0, suffix);
       if (!trackedImage(path, tracked)) fail("README.md", `image target ${JSON.stringify(path)} is not a tracked file`);
     }
   }

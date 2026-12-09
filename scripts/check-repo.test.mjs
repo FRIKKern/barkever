@@ -1120,7 +1120,8 @@ test("README scans nested footnote candidates within the test deadline", () => {
 });
 
 test("README scans padded HTML image attributes within the test deadline", () => {
-  const readme = '<img src="missing-real.svg"' + " ".repeat(200000) + ">";
+  const padding = " ".repeat(200000);
+  const readme = 'Inline <img' + padding + 'src' + padding + '=' + padding + '"missing-real.svg"' + padding + '> text.';
   checkReadmeWithinDeadline(readme, ['README.md: image target "missing-real.svg" is not a tracked file']);
 });
 
@@ -1128,6 +1129,131 @@ test("README scans a large comma run within a srcset URL within 15 seconds", () 
   const readme = '<img srcset="https://example.test/hero.webp?size=' + ",".repeat(500000)
     + '800,,, missing-real.svg 2x">';
   checkReadmeWithinDeadline(readme, ['README.md: image target "missing-real.svg" is not a tracked file']);
+});
+
+const missingImage = (path) => `README.md: image target ${JSON.stringify(path)} is not a tracked file`;
+
+const longSpace = " ".repeat(200000);
+const longLine = " ".repeat(500000);
+const distantFragment = "a" + longLine + "b.svg";
+const readmeWhitespaceTimings = {
+  "Markdown line splitting": ["\r\n".repeat(250000) + "![Image](missing.svg)", "missing.svg"],
+  "inline Markdown link separators": [`![Image](${longSpace}<missing.svg>${longSpace}"Title"${longSpace})`, "missing.svg"],
+  "Markdown destination trimming": [`![Image](<${longSpace}missing.svg?a${longLine}b${longSpace}>)`, "missing.svg"],
+  "reference destination and title separators": [
+    `![Image][ref]\n\n[ref]:${longSpace}<missing.svg>${longSpace}"Title"${longSpace}`, "missing.svg",
+  ],
+  "reference label trimming": [`![Image][${" ".repeat(450)}ref${" ".repeat(450)}]\n\n[ref]: missing.svg`, "missing.svg"],
+  "table row splitting": [`| Header |\n| --- |\n| ![Image](missing.svg) |${longLine}`, "missing.svg"],
+  "table cell trimming": [`Header\n-----|\n![Image](missing.svg)${longLine}`, "missing.svg"],
+  "HTML src trimming": [`<img src="${longSpace}missing.svg?a${longLine}b${longSpace}">`, "missing.svg"],
+  "srcset separator and descriptor scans": [
+    `<img srcset="${longSpace},${longSpace}bad.svg${longSpace}(draft,${longSpace}example.svg), missing.svg 2x">`, "missing.svg",
+  ],
+  "srcset trailing comma trimming": [
+    `<img srcset="https://example.test/image.svg${",".repeat(500000)} missing.svg 2x">`, "missing.svg",
+  ],
+  "image query and fragment splitting": [`![Image](<${distantFragment}#details>)`, distantFragment],
+};
+
+for (const [context, [readme, path]] of Object.entries(readmeWhitespaceTimings)) {
+  test(`README bounds ${context} to 15 seconds at adversarial length`, () => {
+    checkReadmeWithinDeadline(readme, [missingImage(path)]);
+  });
+}
+
+const whitespaceCases = [
+  ["SPACE", " ", true, true, true, true],
+  ["TAB", "\t", true, true, true, true],
+  ["LF", "\n", true, true, true, false],
+  ["VT", "\v", true, false, false, true],
+  ["FF", "\f", true, false, true, true],
+  ["CR", "\r", true, true, true, false],
+  ["NBSP", "\u00a0", false, false, false, false],
+  ["EM SPACE", "\u2003", false, false, false, false],
+];
+
+for (const [name, ws, scannerSpace, urlSpace, htmlSpace, tableSpace] of whitespaceCases) {
+  const lineEnd = ws === "\n" || ws === "\r";
+  const normalized = lineEnd ? "\n" : ws;
+  const path = "missing.svg";
+  const joinedPath = `a${normalized}b.svg`;
+  const atEdges = `${normalized}${path}${normalized}`;
+  const image = `![Image](${path})`;
+  const tag = `<img src="${path}">`;
+  const cases = {
+    "before an inline Markdown destination": [`![Image](${ws}<${path}>)`, [scannerSpace ? path : `${ws}<${path}>`]],
+    "after an inline angle destination": [`![Image](<${path}>${ws})`, scannerSpace ? [path] : []],
+    "before an inline title": [`![Image](<${path}>${ws}"Title")`, scannerSpace ? [path] : []],
+    "after an inline title": [`![Image](<${path}> "Title"${ws})`, scannerSpace ? [path] : []],
+    "between a link URL and an image-like title": [
+      `[Link](<page.md>${ws}"${image}")`, scannerSpace ? [] : [path],
+    ],
+    "inside a bare Markdown destination": [`![Image](${joinedPath})`, urlSpace ? [] : [joinedPath]],
+    "inside an angle Markdown destination": [`![Image](<${joinedPath}>)`, lineEnd ? [] : [joinedPath]],
+    "at the edges of an angle Markdown destination": [`![Image](<${atEdges}>)`, lineEnd ? [] : [urlSpace ? path : atEdges]],
+    "before a reference definition destination": [
+      `![Image][ref]\n\n[ref]:${ws}<${path}>`, [urlSpace ? path : `${ws}<${path}>`],
+    ],
+    "between a reference destination and title": [
+      `![Image][ref]\n\n[ref]: <${path}>${ws}"Title"`, urlSpace ? [path] : [],
+    ],
+    "after a reference definition title": [
+      `![Image][ref]\n\n[ref]: <${path}> "Title"${ws}`, urlSpace ? [path] : [],
+    ],
+    "inside a reference label": [`![Image][a${ws}b]\n\n[a b]: <${path}>`, urlSpace ? [path] : []],
+    "inside a CommonMark autolink": [`<s3://example.test/${ws}${image}>`, scannerSpace ? [path] : []],
+    "inside a bare GFM autolink": [`https://example.test/${ws}${image}`, urlSpace ? [path] : []],
+    "around a GFM table delimiter": [
+      `| Header |\n|${ws}---${ws}|\n| text | ${image} |`, tableSpace ? [] : [path],
+    ],
+    "at a type 1 HTML block boundary": [`<pre${ws}>\n${image}\n</pre>`, scannerSpace ? [] : [path]],
+    "at a type 6 HTML block boundary": [`<div${ws}>\n${image}`, scannerSpace ? [] : [path]],
+    "at a type 7 HTML end-of-line boundary": [`<span>${ws}${lineEnd ? "" : "\n"}${image}`, htmlSpace ? [] : [path]],
+    "after an inline HTML declaration name": [`Text <!NOTE${ws}${tag}>`, scannerSpace ? [] : [path]],
+    "at a GFM tag filter boundary": [`<div>\n<script${ws}type=x>\n${tag}\n</script>`, ws === "\f" ? [] : [path]],
+    "at a raw-text HTML closing boundary": [
+      `Text <script\f>literal </script${ws}> ${tag}`, ws === "\f" ? [path] : [],
+    ],
+    "after an inline HTML tag name": [`Text <img${ws}src=${path}>`, htmlSpace ? [path] : []],
+    "after a raw HTML tag name": [`<div>\n<img${ws}src=${path}>`, htmlSpace ? [path] : []],
+    "between inline HTML attributes": [`Text <img alt="x"${ws} src=${path}>`, scannerSpace ? [path] : []],
+    "before HTML attribute assignment": [`Text <img src${ws}=${path}>`, htmlSpace ? [path] : []],
+    "after HTML attribute assignment": [
+      `Text <img src=${ws}${path}>`, [htmlSpace ? path : `${ws}${path}`],
+    ],
+    "inside an unquoted HTML attribute": [`Text <img src=${joinedPath}>`, [htmlSpace ? "a" : joinedPath]],
+    "inside a quoted HTML attribute": [`Text <img src="${joinedPath}">`, [joinedPath]],
+    "at the edges of an HTML src": [`Text <img src="${atEdges}">`, [htmlSpace ? path : atEdges]],
+    "before a srcset candidate URL": [`<img srcset=",${ws}${path} 2x">`, [htmlSpace ? path : `${ws}${path}`]],
+    "inside a srcset candidate URL": [`<img srcset="${joinedPath} 2x">`, htmlSpace ? [] : [joinedPath]],
+    "after a srcset URL comma": [
+      `<img srcset="first.svg,${ws}${path} 2x">`, htmlSpace ? ["first.svg", path] : [`first.svg,${ws}${path}`],
+    ],
+    "before a srcset descriptor": [`<img srcset="${path}${ws}2x">`, [htmlSpace ? path : `${path}${ws}2x`]],
+    "between srcset descriptors": [`<img srcset="${path} 100w${ws}100h">`, htmlSpace ? [path] : []],
+    "inside parentheses in a srcset descriptor": [
+      `<img srcset="bad.svg (draft,${ws}phantom.svg), ${path} 2x">`, [path],
+    ],
+    "after a srcset descriptor": [`<img srcset="${path} 2x${ws}, next.svg">`, htmlSpace ? [path, "next.svg"] : ["next.svg"]],
+  };
+
+  test(`README treats ${name} according to each Markdown, HTML, and srcset rule`, () => {
+    for (const [context, [readme, paths]] of Object.entries(cases)) {
+      const errors = problems(["README.md"], () => readme, () => Buffer.byteLength(readme));
+      assert.deepEqual(errors.filter((error) => error.startsWith("README.md: image target")), paths.map(missingImage), context);
+    }
+  });
+}
+
+test("README accepts repeated scanner whitespace across an inline Markdown link", () => {
+  const readme = '![Image](\n\v\n<missing.svg>\n\f\n"Title"\n\v\n)';
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [missingImage("missing.svg")]);
+});
+
+test("README reads adjacent attributes after a quoted value in raw HTML", () => {
+  const readme = '<div>\n<img alt="Image"src="missing.svg"src="ignored.svg">';
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [missingImage("missing.svg")]);
 });
 
 test("README checks a missing img srcset candidate alongside a tracked src", () => {
