@@ -10,6 +10,7 @@ on:
       - mac/entitlements.ad-hoc.plist
       - mac/scripts/build.mjs
       - mac/scripts/release-gate.mjs
+      - mac/scripts/release-gate.test.mjs
       - mac/scripts/signature.mjs
       - mac/scripts/signing.mjs
   workflow_dispatch:
@@ -26,7 +27,35 @@ defaults:
     shell: bash
 
 jobs:
-  mac:
+  check:
+    if: github.event_name != 'push'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Test the gate and the entitlements
+        run: node --test --test-timeout=300000 mac/scripts/release-gate.test.mjs
+      - name: Dry run the skip path with no secrets
+        run: node mac/scripts/release-gate.mjs
+      - name: Build ad hoc
+        run: node mac/scripts/build.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: barkever-mac-ad-hoc
+          path: mac/dist/*.dmg
+          if-no-files-found: error
+
+  sign:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    environment: release
     runs-on: macos-latest
     timeout-minutes: 60
     steps:

@@ -7,15 +7,47 @@ const withFile = (name, text) => ({ ...here.files, [name]: text });
 
 test("every job in the repo holds no write power, or is pinned with every file it runs", () => {
   assert.deepEqual(keyProblems(here.files, here.pins, here.read), []);
-  assert.deepEqual(here.pins.jobs.map((p) => p.job).sort(), ["promote.yml promote", "release.yml mac", "sync-pack.yml act"]);
+  assert.deepEqual(here.pins.jobs.map((p) => p.job).sort(), ["promote.yml promote", "release.yml sign", "sync-pack.yml act"]);
 });
 
-test("release holds only the Apple signing secrets and a read-only token", () => {
+const SIGNING = ["APPLE_TEAM_ID", "MACOS_CERT_P12_BASE64", "MACOS_CERT_PASSWORD", "ASC_KEY_P8_BASE64", "ASC_KEY_ID", "ASC_ISSUER_ID", "APPLE_ID", "APPLE_APP_PASSWORD"];
+const TAG_ONLY = "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')";
+
+function signingReaders(files) {
+  return Object.entries(files).flatMap(([file, text]) => {
+    const workflow = load(text);
+    return Object.entries(workflow.jobs ?? {})
+      .filter(([, job]) => {
+        const reads = keyReasons(workflow, job).filter((why) => why.startsWith("reads secret ")).map((why) => why.slice("reads secret ".length));
+        const named = JSON.stringify({ job, env: workflow.env ?? null });
+        return reads.some((name) => name === "?" || SIGNING.includes(name)) || job?.secrets === "inherit" || SIGNING.some((name) => named.includes(name));
+      })
+      .map(([name]) => `${file} ${name}`);
+  }).sort();
+}
+
+test("only the release sign job names a signing secret, and it deploys to the release environment on v* tags alone", () => {
+  assert.deepEqual(signingReaders(here.files), ["release.yml sign"]);
   const release = load(here.files["release.yml"]);
   assert.deepEqual(release.permissions, { contents: "read" });
-  assert.deepEqual(Object.keys(release.jobs), ["mac"]);
-  const read = keyReasons(release, release.jobs.mac).map((why) => why.replace(/^reads secret /, "")).sort();
-  assert.deepEqual(read, ["APPLE_APP_PASSWORD", "APPLE_ID", "APPLE_TEAM_ID", "ASC_ISSUER_ID", "ASC_KEY_ID", "ASC_KEY_P8_BASE64", "MACOS_CERT_P12_BASE64", "MACOS_CERT_PASSWORD"]);
+  assert.deepEqual(Object.keys(release.jobs), ["check", "sign"]);
+  assert.equal(release.jobs.sign.environment, "release");
+  assert.equal(release.jobs.sign.if, TAG_ONLY);
+  assert.deepEqual(keyReasons(release, release.jobs.sign).map((why) => why.replace(/^reads secret /, "")).sort(), [...SIGNING].sort());
+  assert.equal("environment" in release.jobs.check, false);
+  assert.deepEqual(keyReasons(release, release.jobs.check), []);
+});
+
+test("a pull request job that reaches a signing secret any way is caught", () => {
+  const pr = (body) => withFile("pr.yml", `on: pull_request\npermissions:\n  contents: read\njobs:\n  leak:\n    runs-on: macos-latest\n${body}`);
+  for (const body of [
+    "    steps:\n      - env: { K: '${{ secrets.ASC_KEY_P8_BASE64 }}' }\n        run: echo\n",
+    "    steps:\n      - env: { K: \"${{ secrets['MACOS_CERT_PASSWORD'] }}\" }\n        run: echo\n",
+    "    steps:\n      - env: { K: '${{ toJSON(secrets) }}' }\n        run: echo\n",
+    "    steps:\n      - run: echo \"$APPLE_ID\"\n",
+  ]) assert.deepEqual(signingReaders(pr(body)), ["pr.yml leak", "release.yml sign"], body);
+  const inherit = withFile("pr.yml", "on: pull_request\njobs:\n  leak:\n    uses: ./.github/workflows/release.yml\n    secrets: inherit\n");
+  assert.deepEqual(signingReaders(inherit), ["pr.yml leak", "release.yml sign"]);
 });
 
 test("in sync-pack only act may write, it runs no schedule, and every checkout keeps no credentials", () => {
