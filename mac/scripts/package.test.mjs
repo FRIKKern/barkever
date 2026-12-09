@@ -308,6 +308,8 @@ function packagingCli(t, identity = '-', buildArgs = [], buildEnv = {}) {
   put(join(mac, 'package.json'), JSON.stringify({version: '1.0.0', dependencies: {fixture: '1.0.0'}}))
   put(join(mac, 'src/main.ts'), '')
   put(join(mac, 'src/ai/messages.mjs'), `export const NONE = ${JSON.stringify(NONE)}`)
+  for (const file of ['test-cli.mjs', 'model-test-network.cjs'])
+    cpSync(new URL(`../src/ai/${file}`, import.meta.url), join(mac, 'src/ai', file))
   put(join(root, 'app/dist/client/index.html'), '')
   put(join(root, 'app/dist/server/server.js'), '')
   put(join(mac, 'node_modules/electron/package.json'), '{"version":"1.0.0"}')

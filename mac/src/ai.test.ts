@@ -1,6 +1,6 @@
 import {strict as assert} from 'node:assert'
 import {spawnSync} from 'node:child_process'
-import {existsSync, mkdirSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdirSync, symlinkSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {test} from 'node:test'
 import {MAX_REQUEST, NO_IDENTITY, ask, checked, type AskNote} from './ai/ask.ts'
@@ -12,6 +12,7 @@ import {NONE, SPENT, firstAnswer} from './ai/first-answer.ts'
 import {childEnv, findTool} from './ai/provider.ts'
 import {OTHER_ORIGIN, askHandler, installed, switchHandler} from './ai/serve.ts'
 import {AI_OFF, aiSwitch} from './ai/switch.ts'
+import {fakeCliDigests} from '../test/fake-bin.mjs'
 
 const NOTES: AskNote[] = [
   {id: 'fx-note-1', title: 'Harbor redesign: wireframes', text: 'Three wireframe rounds. Round two dropped the carousel.'},
@@ -62,7 +63,10 @@ for (const cli of ['claude', 'codex'] as const) {
     const cwd = testDir('barkever-ai-')
     const secret = 'synthetic-credential'
     const names = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'CODEX_API_KEY', 'OPENROUTER_API_KEY', 'ANTHROPIC_AUTH_TOKEN']
+    const token = ['sk', 'proj', 'a'.repeat(35)].join('-')
     const flags = [
+      [token],
+      ['-c', `model_providers.custom.bearer="${token}"`],
       ['--api-key', secret],
       [`--api-key=${secret}`],
       ['--api-key='],
@@ -79,6 +83,7 @@ for (const cli of ['claude', 'codex'] as const) {
     ]
     const refusals = [
       ...names.map((name) => ({args: [], extra: {[name]: secret}, reason: `the environment carries ${name}`})),
+      {args: [], extra: {INNOCENT_NAME: token}, reason: 'the environment carries a provider credential'},
       {args: [], extra: {GEMINI_API_KEY: ''}, reason: 'the environment carries GEMINI_API_KEY'},
       ...flags.map((args) => ({args, extra: {}, reason: 'the arguments carry an API key'})),
     ]
@@ -94,6 +99,7 @@ for (const cli of ['claude', 'codex'] as const) {
       assert.equal(run.status, 1, reason)
       assert.ok(`${run.stdout}${run.stderr}`.includes(`fake ${cli}: refused, ${reason}`))
       assert.ok(!`${run.stdout}${run.stderr}`.includes(secret))
+      assert.ok(!`${run.stdout}${run.stderr}`.includes(token))
     }
     assert.deepEqual(fake.calls(), [])
     assert.deepEqual(fake.trapped(), {})
@@ -265,8 +271,7 @@ test('codex refuses a key too, and when both fail the error names each', async (
 })
 
 test('a codex that crashes without an event reports its exit and stderr', async () => {
-  const fake = fakeBin()
-  writeFileSync(join(fake.dir, 'codex'), '#!/bin/sh\necho boom >&2\nexit 3\n')
+  const fake = fakeBin({codex: 'crash'})
   await assert.rejects(ask(carousel, {providers: [codex(join(fake.dir, 'codex'))], budget: roomy(), env: env(fake)}), /codex: codex exited with 3: boom/)
 })
 
@@ -370,6 +375,48 @@ test('test launches use only the selected fake directory, even if it has no prov
   assert.deepEqual(installed(`${ambient}:${only}`, {...fakeOnly, BARKEVER_TEST_AI_BIN: join(only, 'missing')}), [])
   assert.deepEqual(installed(ambient, {BARKEVER_E2E: '1'}), [])
   assert.deepEqual(installed(ambient, {BARKEVER_TEST_AI_BIN: ''}), [])
+})
+
+test('both adapters refuse unverified executables before a child writes anything', async () => {
+  const fake = fakeBin()
+  const other = testDir('barkever-path-')
+  const marker = join(other, 'ran')
+  const script = `#!/usr/bin/env node
+require('node:fs').writeFileSync(${JSON.stringify(marker)}, '')
+`
+  for (const name of ['claude', 'codex'] as const) {
+    const bin = join(other, name)
+    writeFileSync(bin, script, {mode: 0o755})
+    const run = (file: string) => ({claude, codex}[name](file)).run({
+      system: '', prompt: 'Question: x', schema: {}, cwd: testDir('barkever-ai-'), env: env(fake), timeoutMs: 5000,
+    })
+    await assert.rejects(run(bin), /model test guard: refused an unverified model executable/)
+    const registered = join(fake.dir, name)
+    writeFileSync(registered, script)
+    await assert.rejects(run(registered), /model test guard: refused an unverified model executable/)
+  }
+  assert.equal(existsSync(marker), false)
+})
+
+test('the Mac test launch checks the fixture digest and rejects escapes from the fixture directory', () => {
+  const fake = fakeBin()
+  const fixture = join(fake.dir, 'codex')
+  const away = fakeBin()
+  const other = join(testDir('barkever-path-'), 'codex')
+  symlinkSync(join(away.dir, 'codex'), other)
+  const probe = `
+    import {verifiedCli} from ${JSON.stringify(new URL('./ai/test-cli.mjs', import.meta.url).href)}
+    verifiedCli(process.argv[1])
+  `
+  const run = (path: string, dir: string, digests = fakeCliDigests()) => spawnSync(
+    process.execPath, ['--input-type=module', '-e', probe, path],
+    {encoding: 'utf8', env: {BARKEVER_E2E: '1', BARKEVER_TEST_AI_BIN: dir, BARKEVER_TEST_AI_DIGESTS: digests}},
+  )
+  assert.equal(run(fixture, fake.dir).status, 0)
+  for (const result of [run(fixture, fake.dir, '{}'), run(other, join(other, '..'))]) {
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /model test guard: refused an unverified model executable/)
+  }
 })
 
 test('the ask handler answers its own origin, turns failures into an error, and ignores other origins', async () => {

@@ -6,7 +6,7 @@ import {constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync
 import {dirname, join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {NONE} from '../src/ai/messages.mjs'
-import {installFakeBin} from '../test/fake-bin.mjs'
+import {fakeCliDigests, installFakeBin} from '../test/fake-bin.mjs'
 import {failedRequests} from './failed-requests.mjs'
 import {adHocDmgDigest, assessApp, sha256, verifyApp, verifyDmg, verifyUnsignedDmg} from './signature.mjs'
 import {rehearsalIdentity} from './signing.mjs'
@@ -74,7 +74,7 @@ try {
       args: ['--use-mock-keychain'],
       env: {
         HOME: home, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', TMPDIR: tmp,
-        BARKPARK_URL: 'http://127.0.0.1:1', BARKEVER_USER_DATA: data, BARKEVER_TEST_AI_BIN: bin,
+        BARKPARK_URL: 'http://127.0.0.1:1', BARKEVER_USER_DATA: data, BARKEVER_TEST_AI_BIN: bin, BARKEVER_TEST_AI_DIGESTS: fakeCliDigests(),
       },
     })
     child = barkever.process()

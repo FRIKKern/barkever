@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 const {createInterface} = require('node:readline')
-const {behavior, credentialRefusal, hangs, record, refusal, reply} = require('./answer.cjs')
+const {behavior, hangs, record, refusal, reply} = require('./answer.cjs')
+const {credentialRefusal} = require('./model-test-env.cjs')
+require('./model-test-network.cjs')
 
 const args = process.argv.slice(2)
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
 const base = () => ({session_id: 's', uuid: 'u', duration_ms: 1, duration_api_ms: 1, num_turns: 1})
 const fail = (why) => out({...base(), type: 'result', subtype: 'error_during_execution', is_error: true, errors: [why], total_cost_usd: 0, usage: {}})
-const credential = credentialRefusal('claude', args)
+const credential = credentialRefusal(args)
 if (credential) {
-  fail(credential)
+  fail(`fake claude: refused, ${credential}`)
   process.exitCode = 1
   return
 }

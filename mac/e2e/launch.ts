@@ -6,7 +6,9 @@ import {fileURLToPath} from 'node:url'
 import {ACCOUNT} from '../../app/e2e/account.ts'
 import {DATASET} from '../../app/e2e/fixtures-cleanup.ts'
 import {e2eAppEnv} from '../../app/e2e/environment.ts'
+import {scrubModelEnv} from '../test/fake/model-test-env.cjs'
 import {childEnv} from '../src/ai/provider.ts'
+import {fakeCliDigests} from '../test/fake-bin.mjs'
 import {mergePath} from '../src/shell-path.ts'
 import {watched} from './failure-shot.ts'
 
@@ -18,16 +20,16 @@ export type Run = {page: Page; browser: Browser; quit(): Promise<void>}
 type LaunchEnvironment = {overrides?: Record<string, string>; fake?: {dir: string; home: string}}
 
 function appEnv(data: string, {overrides, fake}: LaunchEnvironment = {}) {
-  const env = {...process.env, ...overrides}
+  const env = scrubModelEnv({...process.env, ...overrides})
   const path = mergePath(fake?.dir, env.PATH)
   return {
-    ...childEnv(process.env, path),
-    ...overrides,
+    ...childEnv(env, path),
+    ...scrubModelEnv(overrides ?? {}),
     PATH: path,
     ...e2eAppEnv(DATASET, env),
     BARKEVER_USER_DATA: data,
     BARKEVER_TEST_AI_BIN: '',
-    ...(fake && {BARKEVER_TEST_AI_BIN: fake.dir, CLAUDE_CONFIG_DIR: join(fake.home, '.claude'), CODEX_HOME: join(fake.home, '.codex')}),
+    ...(fake && {BARKEVER_TEST_AI_BIN: fake.dir, BARKEVER_TEST_AI_DIGESTS: fakeCliDigests(), CLAUDE_CONFIG_DIR: join(fake.home, '.claude'), CODEX_HOME: join(fake.home, '.codex')}),
   }
 }
 

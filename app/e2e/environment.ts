@@ -1,5 +1,6 @@
 import {fileURLToPath} from 'node:url'
 import {loadEnv} from 'vite'
+import {allowTestBarkpark} from '../../mac/src/ai/model-test-network.cjs'
 import {E2E_PROJECT, E2E_WORKSPACE, requireTestScope, testDataset} from '../src/server/e2e-isolation.ts'
 
 export const APP = fileURLToPath(new URL('..', import.meta.url))
@@ -23,6 +24,7 @@ export function e2eOrigin(env: NodeJS.ProcessEnv = process.env): string {
   if (!origin || !['http:', 'https:'].includes(origin.protocol) || origin.href !== `${origin.origin}/`) {
     throw new Error('E2E requires BARKPARK_URL to be a Barkpark server origin (see app/.env.example)')
   }
+  allowTestBarkpark(origin.origin)
   return origin.origin
 }
 
