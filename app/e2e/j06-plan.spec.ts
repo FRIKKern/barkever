@@ -255,6 +255,11 @@ test('J06 remote: the open link follows a moved line into view, and a deleted ch
   await atLine(page, old)
   await expect(page.locator('body')).toBeVisible()
 
+  await update(body(...filler(id), checklist(block, twins)))
+  await expect(page.getByTestId('canvas')).toContainText('Filler line 40')
+  expect(search(page).line).toBe(old)
+  await atLine(page, old)
+
   await update(body(checklist(block, [item('Find the address'), ...twins])))
   await expect(page.getByTestId('canvas').locator('[data-type="taskList"] li p')).toHaveText(['Find the address', 'Print the label', 'Pack the box', 'Print the label'], {timeout: 15_000})
   expect(search(page).line).toBe(old)

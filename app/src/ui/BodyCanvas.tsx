@@ -203,13 +203,15 @@ export function BodyCanvas({note, s, handle, linker, toTitle}: Props) {
   }, [note.gen])
 
   const spot = findLine(note.blocks, s.line)
-  const mark = spot && spot !== 'gone' ? `[data-bp-id="${CSS.escape(spot.block)}"] > li:nth-child(${spot.item + 1})` : undefined
+  const marked = spot === 'gone' ? undefined : spot
+  const mark = marked && `[data-bp-id="${CSS.escape(marked.block)}"] > li:nth-child(${marked.item + 1})`
+  const markedBlockIndex = marked ? note.blocks.findIndex((block) => block.id === marked.block) : -1
   const surface = state.live ? 'bp-paper-canvas' : '.blocks'
   useEffect(() => {
     if (!mark) return
     const frame = requestAnimationFrame(() => host.current?.querySelector(`${surface} ${mark}`)?.scrollIntoView({block: 'center'}))
     return () => cancelAnimationFrame(frame)
-  }, [mark, surface])
+  }, [mark, markedBlockIndex, surface])
 
   const targets = JSON.stringify(wikilinks(note.blocks).map((t) => [t, linker.resolve(t)]))
   useEffect(() => canvas.current?.refreshWikilinks(), [targets])
