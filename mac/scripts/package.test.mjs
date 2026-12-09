@@ -52,6 +52,7 @@ test('C1 auto: the one Developer ID signs by its SHA-1, past a dev cert and a se
   const sign = pick({}, [h(1), 'Apple Development: Jane Doe (PERS222222)'], [h(2), `${jane} local`], devId(3))
   assert.deepEqual(sign.config, {forceCodeSigning: true, mac: {identity: h(3), hardenedRuntime: true, entitlements: ENTITLEMENTS, entitlementsInherit: ENTITLEMENTS, notarize: false, sign: signHook}})
   assert.deepEqual(sign.notaryArgs, ['--keychain-profile', NOTARY_PROFILE])
+  assert.deepEqual(sign.env, {})
   assert.equal(sign.says, `Signing with Developer ID ${jane} (${h(3)}) from the keychain; notarizing the DMG.`)
 })
 
@@ -100,6 +101,7 @@ test('C9 no Developer ID under -p codesigning signs ad hoc with the hardened run
     const sign = pick(env, [h(1), 'Screenscribe Dev'])
     assert.deepEqual(sign.config, {mac: {identity: '-', hardenedRuntime: true, entitlements: AD_HOC_ENTITLEMENTS, entitlementsInherit: AD_HOC_ENTITLEMENTS, notarize: false, sign: signHook}})
     assert.equal(sign.notaryArgs, undefined)
+    assert.deepEqual(sign.env, {CSC_FOR_PULL_REQUEST: 'true'})
     assert.match(sign.says, /ad hoc/)
   }
   assert.throws(() => signing({}, [], {release: true}), /Release signing requires CSC_NAME/)
@@ -380,8 +382,10 @@ function packagingCli(t, identity = '-', buildArgs = [], buildEnv = {}) {
     const identity = ${JSON.stringify(identity)}
     const keychain = process.env.MOCK_KEYCHAIN ?? ${JSON.stringify(identity === '-' ? '' : listing([identity, authority]))}
     const result = (stdout = '', stderr = '', status = 0) => ({stdout, stderr, status})
-    child.execFileSync = (cmd, args) => {
+    child.execFileSync = (cmd, args, options) => {
       if (cmd.endsWith('/electron-builder')) {
+        const env = options?.env ?? process.env
+        if (env.GITHUB_BASE_REF && env.CSC_FOR_PULL_REQUEST !== 'true') process.env.MOCK_UNSIGNED_APP = '1'
         const {directories: {output}, extraResources} = JSON.parse(readFileSync(args.at(-1), 'utf8'))
         assert.deepEqual(extraResources, [{from: 'runtime/node_modules', to: 'node_modules'}])
         const stage = args[args.indexOf('--projectDir') + 1]
@@ -430,6 +434,16 @@ function packagingCli(t, identity = '-', buildArgs = [], buildEnv = {}) {
   assert.equal(built.status, 0, built.stdout + built.stderr)
   return {image, digest: join(mac, 'node_modules/.barkever-ad-hoc-dmg-sha256'), appleChecks, build, rehearse: (args = [], env) => run('rehearse.mjs', args, env)}
 }
+
+test('a pull request run still signs the ad hoc build, but never lets electron-builder sign a Developer ID one', (t) => {
+  const {rehearse} = packagingCli(t, '-', [], {GITHUB_BASE_REF: 'staging'})
+  const adHoc = rehearse()
+  assert.equal(adHoc.status, 0, adHoc.stdout + adHoc.stderr)
+  const {build} = packagingCli(t, h(3), ['--release'], {CSC_NAME: h(3)})
+  const release = build(['--release'], {CSC_NAME: h(3), GITHUB_BASE_REF: 'staging'})
+  assert.equal(release.status, 1, release.stdout + release.stderr)
+  assert.match(release.stderr, /app is not signed at all/)
+})
 
 test('bare build and rehearsal use the only Developer ID in Keychain and ignore an adjacent record', (t) => {
   const {image, rehearse} = packagingCli(t, h(3))

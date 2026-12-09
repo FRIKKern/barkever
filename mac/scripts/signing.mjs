@@ -68,11 +68,13 @@ export function signing(env, ids, {release = false} = {}) {
   if (!identity) {
     return {
       config: {mac: {identity: '-', hardenedRuntime: true, ...entitled(AD_HOC_ENTITLEMENTS), notarize: false, sign: SIGN_HOOK}},
+      env: {CSC_FOR_PULL_REQUEST: 'true'},
       says: 'Signing ad hoc: no Developer ID Application identity in the keychain and no CSC_NAME.',
     }
   }
   return {
     config: {forceCodeSigning: true, mac: {identity: identity.hash, hardenedRuntime: true, ...entitled(ENTITLEMENTS), notarize: false, sign: SIGN_HOOK}},
+    env: {},
     notaryArgs: notaryFrom(env),
     says: `Signing with Developer ID ${identity.name} (${identity.hash}) from ${identity.from}; notarizing the DMG.`,
   }

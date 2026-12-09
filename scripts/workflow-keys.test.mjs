@@ -71,6 +71,7 @@ test("verify runs main's own check without secrets, and sign builds exactly the 
   assert.equal(verify.outputs.sha, `\${{ steps.${check.id}.outputs.sha }}`);
   assert.match(sign.steps[0].uses, /^actions\/checkout@/);
   assert.deepEqual(sign.steps[0].with, { ref: "${{ needs.verify.outputs.sha }}", "persist-credentials": false });
+  assert.equal(sign.steps.some((step) => step.with && "cache" in step.with), false);
   const gate = sign.steps.find((step) => step.id === "gate");
   assert.deepEqual(gate.env, Object.fromEntries(SIGNING.map((name) => [`HAS_${name}`, `\${{ secrets.${name} != '' }}`])));
   assert.equal(gate.run, "node mac/scripts/release-gate.mjs");

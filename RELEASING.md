@@ -39,7 +39,7 @@ The `release` environment deploys only from `main`, and admins cannot bypass tha
 
 First the `verify` job runs `main`'s copy of `mac/scripts/release-source.mjs`, with no environment and a read-only token. It checks three things:
 
-- The tag exists, and its commit is an ancestor of `origin/main`. Only the promote bot moves `main`, and only after CI is green on `staging`.
+- The tag is `vX.Y.Z` or a prerelease like `v1.2.3-rc.1`, it exists, and its commit is an ancestor of `origin/main`. Only the promote bot moves `main`, and only after CI is green on `staging`.
 - The latest completed run of `.github/workflows/ci.yml`, from a `push` to `staging` or `main` for that exact SHA, has every required check from `main`'s ruleset as a job that concluded `success`. Commit statuses and check runs from other workflows never count. A commit that landed inside a multi-commit push never had its own CI run, so it is refused.
 - `main` has a ruleset that names required checks. Without one, the job refuses.
 
@@ -75,6 +75,8 @@ Signing needs the first three. Notarising needs all three `ASC_*`, or else both 
 
 ## How the job handles secrets
 
+- **No dependency cache:** `sign` installs from the lockfile with no pnpm cache, so nothing a pull request run cached can reach the signing job.
+
 - **The gate** gets `HAS_<NAME>` booleans only. Each value goes only to the step that uses it.
 - **The `.p12` password** reaches LibreSSL only through `-passin env:`. The job re-wraps the identity under a random throwaway password, which is the only one `security import -P` sees.
 - **Apple's tools have no env or stdin option:** the keychain passwords on argv are throwaway values too, and masked. The Apple ID fallback still hands `APPLE_APP_PASSWORD` to `notarytool --password` on argv. Prefer the API key, which puts no secret on argv.
@@ -91,7 +93,7 @@ In a dispatched release, the gate prints one `::notice::` that names every missi
 1. Bump `version` in `mac/package.json`, then land it.
 2. Wait until that commit is on `main` and its `ci.yml` push run is green.
 3. Tag that commit `vX.Y.Z` and push the tag: `git tag vX.Y.Z <sha> && git push origin vX.Y.Z`. The push starts nothing.
-4. Run the Release workflow on `main` with the tag: `gh workflow run release.yml --ref main -f tag=vX.Y.Z -R FRIKKern/barkever`, or use Actions › release › Run workflow.
+4. Run the Release workflow on `main` with the tag (a prerelease such as `v1.2.3-rc.1` works too): `gh workflow run release.yml --ref main -f tag=vX.Y.Z -R FRIKKern/barkever`, or use Actions › release › Run workflow.
 5. Download the `barkever-mac-vX.Y.Z-developer-id` artifact from the run.
 6. `gh release create vX.Y.Z --draft Barkever-X.Y.Z-arm64.dmg Barkever-X.Y.Z-arm64.zip update-arm64.json`, check it, then publish it.
 
