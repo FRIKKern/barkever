@@ -1,7 +1,7 @@
 import {PortableDoc, type PortableDocProps} from '@portable-doc/react'
 import {useRouter} from '@tanstack/react-router'
-import type {MouseEvent} from 'react'
-import {linkWords, type Block, type Inline, type Title} from '../lib/model'
+import {Component, type MouseEvent} from 'react'
+import {linkWords, type Block, type Inline, type Note, type Title} from '../lib/model'
 import type {Search} from '../lib/scope'
 import {noteDocumentProps} from './note-document'
 
@@ -9,6 +9,25 @@ const entities: Record<string, string> = {'&': '&amp;', '<': '&lt;', '>': '&gt;'
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (character) => entities[character])
 
 type Props = {blocks: Block[]; s: Search; title: Title; blockAttributes?: PortableDocProps['blockAttributes']}
+
+type ReplicaProps = Props & {version: Pick<Note, 'gen' | 'rev'>; beforeRemoteUpdate?: (blocks: Block[]) => (() => void) | undefined}
+
+export class ReplicaNoteDocument extends Component<ReplicaProps, never, (() => void) | null> {
+  getSnapshotBeforeUpdate(previous: ReplicaProps) {
+    const {version, beforeRemoteUpdate} = this.props
+    if (previous.version.gen === version.gen || previous.version.rev === version.rev) return null
+    return beforeRemoteUpdate?.(previous.blocks) ?? null
+  }
+
+  componentDidUpdate(_previous: ReplicaProps, _state: never, afterRemoteUpdate: (() => void) | null) {
+    afterRemoteUpdate?.()
+  }
+
+  render() {
+    const {blocks, s, title, blockAttributes} = this.props
+    return <NoteDocument blocks={blocks} s={s} title={title} blockAttributes={blockAttributes} />
+  }
+}
 
 export function NoteDocument({blocks, s, title, blockAttributes}: Props) {
   const router = useRouter()

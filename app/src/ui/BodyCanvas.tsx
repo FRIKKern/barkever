@@ -10,7 +10,8 @@ import {ANSWERED, answersHeard} from '../lib/online'
 import {markDirty, markSaved, recorded, savePoint} from '../lib/saver'
 import {editBody} from '../replica/local'
 import type {Search} from '../lib/scope'
-import {NoteDocument} from './NoteDocument'
+import {followLinkedLine, lineSelector} from './linked-line'
+import {ReplicaNoteDocument} from './NoteDocument'
 
 export type BodyHandle = {focus: () => void; blocks: () => Block[]; show: (blocks: Block[]) => void; selected: () => string[]}
 type Props = {note: Note; s: Search; handle: Ref<BodyHandle>; linker: Linker; toTitle: () => void}
@@ -26,6 +27,8 @@ export function BodyCanvas({note, s, handle, linker, toTitle}: Props) {
   latest.current = note
   const line = useRef(s.line)
   line.current = s.line
+  const beforeRemoteUpdate = useRef<ReturnType<typeof followLinkedLine>['beforeRemoteUpdate']>(undefined)
+  const applied = useRef({gen: note.gen, rev: note.rev})
   const links = useRef(linker)
   links.current = linker
   const heldBox = useRef<HTMLTextAreaElement>(null)
@@ -66,7 +69,10 @@ export function BodyCanvas({note, s, handle, linker, toTitle}: Props) {
       const el = e.currentTarget as CanvasElement
       const {seq} = (e as CustomEvent<CanvasOps>).detail
       const requestId = `local-${seq}`
-      if (line.current) navigate({to: '/', search: (prev: Search) => ({...prev, line: undefined}), replace: true})
+      if (line.current) {
+        line.current = undefined
+        navigate({to: '/', search: (prev: Search) => ({...prev, line: undefined}), replace: true})
+      }
       const base = structuredClone(el.blocks)
       const upTo = savePoint(id, 'body')
       el.identifyOpsRequest(seq, requestId)
@@ -198,18 +204,28 @@ export function BodyCanvas({note, s, handle, linker, toTitle}: Props) {
   }, [id])
 
   useEffect(() => {
-    if (!note.gen || !canvas.current) return
-    canvas.current.applyServerBlocks(note.blocks)
-  }, [note.gen])
+    if (!s.line || !host.current) return
+    const tracker = followLinkedLine(host.current, state.live ? canvas.current : null, s.line, () => line.current, () => latest.current.blocks)
+    beforeRemoteUpdate.current = tracker.beforeRemoteUpdate
+    return () => {
+      beforeRemoteUpdate.current = undefined
+      tracker.stop()
+    }
+  }, [s.line, state.live])
+
+  useEffect(() => {
+    const previous = applied.current
+    applied.current = {gen: note.gen, rev: note.rev}
+    if (previous.gen === note.gen) return
+    const el = canvas.current
+    if (!note.gen || !el) return
+    const afterRemoteUpdate = previous.rev !== note.rev ? beforeRemoteUpdate.current?.() : undefined
+    el.applyServerBlocks(note.blocks)
+    afterRemoteUpdate?.()
+  }, [note.gen, note.rev])
 
   const spot = findLine(note.blocks, s.line)
-  const mark = spot && spot !== 'gone' ? `[data-bp-id="${CSS.escape(spot.block)}"] > li:nth-child(${spot.item + 1})` : undefined
-  const surface = state.live ? 'bp-paper-canvas' : '.blocks'
-  useEffect(() => {
-    if (!mark) return
-    const frame = requestAnimationFrame(() => host.current?.querySelector(`${surface} ${mark}`)?.scrollIntoView({block: 'center'}))
-    return () => cancelAnimationFrame(frame)
-  }, [mark, surface])
+  const mark = spot && spot !== 'gone' ? lineSelector(spot) : undefined
 
   const targets = JSON.stringify(wikilinks(note.blocks).map((t) => [t, linker.resolve(t)]))
   useEffect(() => canvas.current?.refreshWikilinks(), [targets])
@@ -237,7 +253,7 @@ export function BodyCanvas({note, s, handle, linker, toTitle}: Props) {
           }}
         />
       )}
-      <NoteDocument blocks={note.blocks} s={s} title={linker.title} />
+      <ReplicaNoteDocument blocks={note.blocks} s={s} title={linker.title} version={note} beforeRemoteUpdate={state.live ? undefined : (blocks) => beforeRemoteUpdate.current?.(blocks)} />
     </div>
   )
 }

@@ -34,6 +34,7 @@ const item = (value: string) => ({content: [text(value)], checked: false})
 const filler = (id: string): Block[] => Array.from({length: FILLER}, (_, i) => ({id: `${id}-p${i + 1}`, type: 'paragraph', content: [text(`Filler line ${i + 1}`)]}))
 const checklist = (id: string, items: Item[]): Block => ({id, type: 'list', task: true, items})
 const write = async (mutations: unknown[]) => expect((await barkpark(`/v1/data/mutate/${DATASET}`, {method: 'POST', body: JSON.stringify({mutations})})).ok).toBe(true)
+const updateBody = (id: string, body: {blocks: Block[]}) => write([{patch: {id, type: 'note', set: {body}}}])
 
 async function seedNote(id: string, title: string, body: {blocks: Block[]}) {
   created.push(id)
@@ -65,6 +66,24 @@ async function atLine(page: Page, line: string | Spot, live = true) {
   await expect(lineAt(page, line, live)).toHaveCount(1)
   await expect(lineAt(page, line, live)).toBeInViewport()
   await expect(lineAt(page, line, live)).toHaveCSS('background-color', await markColour(page))
+}
+
+type LineScrolls = Window & {lineScrolls?: boolean[]}
+
+async function watchLineScrolls(page: Page, line: string) {
+  await page.evaluate(({block, item}) => {
+    const watched = Object.assign(window, {lineScrolls: [] as boolean[]})
+    const scroll = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function (options) {
+      if (this.parentElement?.getAttribute('data-bp-id') === block && this.parentElement.children.item(item) === this) {
+        const {top, bottom} = this.getBoundingClientRect()
+        const viewport = this.closest('.ed-scroll')!.getBoundingClientRect()
+        watched.lineScrolls.push(top >= viewport.bottom || bottom <= viewport.top)
+      }
+      scroll.call(this, options)
+    }
+  }, spotOf(line))
+  return () => page.evaluate(() => (window as LineScrolls).lineScrolls)
 }
 
 type Stored = {_id: string; body?: {blocks: {type: string; task?: boolean; items?: {checked?: boolean; content?: {value?: string}[]}[]}[]}}
@@ -243,7 +262,7 @@ test('J06 remote: the open link follows a moved line into view, and a deleted ch
   const pack = {content: [{type: 'strong', children: [text('Pack')]}, text(' the box')], checked: false}
   const body = (...blocks: Block[]) => ({blocks: [{id: `${id}-p0`, type: 'paragraph', content: [text('Ship it Friday.')]}, ...blocks]})
   const twins = [item('Print the label'), pack, item('Print the label')]
-  const update = (next: ReturnType<typeof body>) => write([{patch: {id, type: 'note', set: {body: next}}}])
+  const update = (next: ReturnType<typeof body>) => updateBody(id, next)
   await seedNote(id, REMOTE, body(checklist(block, twins)))
 
   await page.goto('/?view=tasks')
@@ -254,6 +273,13 @@ test('J06 remote: the open link follows a moved line into view, and a deleted ch
   await twin.click()
   await atLine(page, old)
   await expect(page.locator('body')).toBeVisible()
+
+  const scrolls = await watchLineScrolls(page, old)
+  await update(body(...filler(id), checklist(block, twins)))
+  await expect(page.getByTestId('canvas')).toContainText('Filler line 40')
+  expect(search(page).line).toBe(old)
+  await atLine(page, old)
+  expect(await scrolls()).toEqual([true])
 
   await update(body(checklist(block, [item('Find the address'), ...twins])))
   await expect(page.getByTestId('canvas').locator('[data-type="taskList"] li p')).toHaveText(['Find the address', 'Print the label', 'Pack the box', 'Print the label'], {timeout: 15_000})
@@ -289,6 +315,236 @@ test('J06 remote: the open link follows a moved line into view, and a deleted ch
   await expect(page.getByTestId('line-gone')).toHaveText('That line has moved or been deleted.')
   await expect(page.getByTestId('body').locator('style')).toHaveCount(0)
   expect(errors).toEqual([])
+})
+
+test('J06 remote paste: a paragraph grows above the linked row without moving its block index', async ({page}) => {
+  const id = `j06-paste-${Date.now()}`
+  const paragraph = {id: `${id}-intro`, type: 'paragraph', content: [text('Notes for the parcel.')]}
+  const list = checklist(`${id}-check`, [item(TASK)])
+  const line = lineKey(list.id, 0, item(TASK), 0)
+  await seedNote(id, REMOTE, {blocks: [paragraph, list]})
+  await page.goto(`/?n=${id}&line=${encodeURIComponent(line)}`)
+  await atLine(page, line)
+  const scrolls = await watchLineScrolls(page, line)
+
+  const pasted = 'Add the delivery details from the dispatch sheet. '.repeat(180) + 'End of the paste.'
+  await updateBody(id, {blocks: [{...paragraph, content: [text(pasted)]}, list]})
+  await expect(editable(page)).toContainText('End of the paste.')
+  await atLine(page, line)
+  expect(await scrolls()).toEqual([true])
+})
+
+const afterPaint = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+const readFartherDown = (page: Page) => page.locator('.ed-scroll').evaluate((port) => port.scrollTo({top: port.scrollHeight, behavior: 'instant'}))
+const noteScrollTop = (page: Page) => page.locator('.ed-scroll').evaluate((port) => port.scrollTop)
+const showLastPixels = (row: Locator) => row.evaluate((el) => {
+  const port = el.closest<HTMLElement>('.ed-scroll')!
+  port.style.overflowAnchor = 'none'
+  port.scrollTop += el.getBoundingClientRect().bottom - port.getBoundingClientRect().top - 8
+})
+
+test('J06 remote while editing: blur leaves the view where the user scrolled during a held edit', async ({page}) => {
+  const id = `j06-held-${Date.now()}`
+  const list = checklist(`${id}-check`, [item(TASK)])
+  const elsewhere = checklist(`${id}-other`, [item(SUB)])
+  const line = lineKey(list.id, 0, item(TASK), 0)
+  const blocks = [list, elsewhere, ...filler(id)]
+  await seedNote(id, REMOTE, {blocks})
+  await page.goto(`/?n=${id}&line=${encodeURIComponent(line)}`)
+  await atLine(page, line)
+  const caretRow = editable(page).getByText(SUB, {exact: true})
+  await caretRow.click()
+  await expect.poll(() => lineAtCaret(page)).toBe(SUB)
+  await expect(caretRow).toBeInViewport()
+  await expect(lineAt(page, line)).toBeInViewport()
+  const scrolls = await watchLineScrolls(page, line)
+
+  const above = {id: `${id}-prelude`, type: 'paragraph', content: [text('The parcel arrived early.')]}
+  await updateBody(id, {blocks: [above, ...blocks]})
+  await expect(page.getByTestId('body').locator('.blocks')).toContainText('The parcel arrived early.')
+  await afterPaint(page)
+  await expect(editable(page)).not.toContainText('The parcel arrived early.')
+  await expect(caretRow).toBeInViewport()
+  expect(await scrolls()).toEqual([])
+  expect(await lineAtCaret(page)).toBe(SUB)
+
+  await readFartherDown(page)
+  await expect(lineAt(page, line)).not.toBeInViewport()
+  expect(await lineAtCaret(page)).toBe(SUB)
+  await editable(page).blur()
+  await expect(editable(page)).toContainText('The parcel arrived early.')
+  await afterPaint(page)
+  expect(await scrolls()).toEqual([])
+  await expect(lineAt(page, line)).not.toBeInViewport()
+  await expect(editable(page).getByText('Filler line 35', {exact: true})).toBeInViewport()
+  expect(search(page).line).toBe(line)
+})
+
+test('J06 remote while reading: a taller paragraph leaves the view below the linked row', async ({page}) => {
+  const id = `j06-reading-${Date.now()}`
+  const paragraph = {id: `${id}-intro`, type: 'paragraph', content: [text('Notes for the parcel.')]}
+  const list = checklist(`${id}-check`, [item(TASK)])
+  const line = lineKey(list.id, 0, item(TASK), 0)
+  const below = filler(id)
+  await seedNote(id, REMOTE, {blocks: [paragraph, list, ...below]})
+  await page.goto(`/?n=${id}&line=${encodeURIComponent(line)}`)
+  await atLine(page, line)
+  await readFartherDown(page)
+  await expect(lineAt(page, line)).not.toBeInViewport()
+  const reading = editable(page).getByText('Filler line 35', {exact: true})
+  await expect(reading).toBeInViewport()
+  const scrolls = await watchLineScrolls(page, line)
+
+  const expanded = 'Keep the receipt in the parcel folder. '.repeat(20) + 'End of the new paragraph.'
+  await updateBody(id, {blocks: [{...paragraph, content: [text(expanded)]}, list, ...below]})
+  await expect(editable(page)).toContainText('End of the new paragraph.')
+  await afterPaint(page)
+  expect(await scrolls()).toEqual([])
+  await expect(lineAt(page, line)).not.toBeInViewport()
+  await expect(reading).toBeInViewport()
+  expect(search(page).line).toBe(line)
+})
+
+test('J06 remote with the title focused: a later edit leaves the reader at their new scroll position', async ({page}) => {
+  const id = `j06-title-scroll-${Date.now()}`
+  const para = {id: `${id}-intro`, type: 'paragraph', content: [text('Notes for the parcel.')]}
+  const list = checklist(`${id}-check`, [item(TASK)])
+  const line = lineKey(list.id, 0, item(TASK), 0)
+  const below = filler(id)
+  const body = (first: Block) => ({blocks: [first, list, ...below]})
+  await seedNote(id, REMOTE, body(para))
+  await page.goto(`/?n=${id}&line=${encodeURIComponent(line)}`)
+  await atLine(page, line)
+  const scrolls = await watchLineScrolls(page, line)
+  const title = page.getByTestId('title')
+  await title.focus()
+
+  const pasted = 'Copy the delivery instructions into the parcel folder. '.repeat(180)
+  await updateBody(id, body({...para, content: [text(pasted + 'End of the first update.')]}))
+  await expect(editable(page)).toContainText('End of the first update.')
+  await expect(lineAt(page, line)).not.toBeInViewport()
+  await afterPaint(page)
+  expect(await scrolls()).toEqual([])
+
+  await page.locator('.ed-scroll').hover()
+  await page.mouse.wheel(0, 10_000)
+  await expect(editable(page).getByText('Filler line 35', {exact: true})).toBeInViewport()
+  await expect(title).toBeFocused()
+  await updateBody(id, body({...para, content: [text(pasted + 'More details about the delivery. '.repeat(12) + 'End of the second update.')]}))
+  await expect(editable(page)).toContainText('End of the second update.')
+  await expect(lineAt(page, line)).not.toBeInViewport()
+  await afterPaint(page)
+  const beforeBlur = await noteScrollTop(page)
+  await title.blur()
+  await afterPaint(page)
+  expect(await noteScrollTop(page)).toBe(beforeBlur)
+  expect(await scrolls()).toEqual([])
+  await expect(editable(page).getByText('Filler line 35', {exact: true})).toBeInViewport()
+})
+
+test('J06 remote before blur: a second edit keeps the reveal from the first edit', async ({page}) => {
+  const id = `j06-title-repeat-${Date.now()}`
+  const para = {id: `${id}-intro`, type: 'paragraph', content: [text('Notes for the parcel.')]}
+  const list = checklist(`${id}-check`, [item(TASK)])
+  const line = lineKey(list.id, 0, item(TASK), 0)
+  const below = filler(id)
+  await seedNote(id, REMOTE, {blocks: [para, list, ...below]})
+  await page.goto(`/?n=${id}&line=${encodeURIComponent(line)}`)
+  await atLine(page, line)
+  const scrolls = await watchLineScrolls(page, line)
+  const title = page.getByTestId('title')
+  await title.focus()
+  const before = await noteScrollTop(page)
+
+  const pasted = 'Copy the delivery instructions into the parcel folder. '.repeat(180)
+  await updateBody(id, {blocks: [{...para, content: [text(pasted)]}, list, ...below]})
+  await expect(lineAt(page, line)).not.toBeInViewport()
+  await afterPaint(page)
+  expect(await noteScrollTop(page)).toBe(before)
+
+  const second = {id: `${id}-second`, type: 'paragraph', content: [text('The courier updated the address.')]}
+  await updateBody(id, {blocks: [{...para, content: [text(pasted)]}, second, list, ...below]})
+  await expect(editable(page)).toContainText('The courier updated the address.')
+  await afterPaint(page)
+  await expect(title).toBeFocused()
+  expect(await noteScrollTop(page)).toBe(before)
+  expect(await scrolls()).toEqual([])
+
+  await title.blur()
+  await expect.poll(() => noteScrollTop(page)).toBeGreaterThan(before)
+  await atLine(page, line)
+  expect(await scrolls()).toEqual([true])
+})
+
+test('J06 remote shrink: a partly visible linked row is revealed when its nested items disappear', async ({page}) => {
+  const id = `j06-shrink-${Date.now()}`
+  const children = [checklist(`${id}-sub`, Array.from({length: 10}, (_, i) => item(`Packing step ${i + 1}`)))]
+  const block = `${id}-check`
+  const line = lineKey(block, 0, item(TASK), 0)
+  const below = filler(id)
+  await seedNote(id, REMOTE, {blocks: [checklist(block, [{...item(TASK), children}]), ...below]})
+  await page.goto(`/?n=${id}&line=${encodeURIComponent(line)}`)
+  await atLine(page, line)
+  const row = lineAt(page, line)
+  await showLastPixels(row)
+  const edges = await row.evaluate((el) => {
+    const clip = el.closest('.ed-scroll')!.getBoundingClientRect()
+    const rect = el.getBoundingClientRect()
+    return {top: rect.top - clip.top, bottom: rect.bottom - clip.top}
+  })
+  expect(edges.top).toBeLessThan(0)
+  expect(edges.bottom).toBeGreaterThan(0)
+  expect(edges.bottom).toBeLessThan(10)
+  const offset = () => row.evaluate((el) => el.getBoundingClientRect().top - el.closest('.doc-body')!.getBoundingClientRect().top)
+  const beforeOffset = await offset()
+  const beforeScroll = await noteScrollTop(page)
+  const scrolls = await watchLineScrolls(page, line)
+
+  await updateBody(id, {blocks: [checklist(block, [item(TASK)]), ...below]})
+  await expect(editable(page)).not.toContainText('Packing step 10')
+  expect(await offset()).toBeCloseTo(beforeOffset, 0)
+  await expect.poll(() => noteScrollTop(page)).toBeLessThan(beforeScroll)
+  await atLine(page, line)
+  expect(await scrolls()).toEqual([true])
+})
+
+test('J06 remote before resize: clamping scrollTop keeps a reveal pending until blur', async ({page}) => {
+  const width = 1440
+  const height = 600
+  await page.setViewportSize({width, height})
+  const id = `j06-resize-${Date.now()}`
+  const children = [checklist(`${id}-sub`, Array.from({length: 10}, (_, i) => item(`Packing step ${i + 1}`)))]
+  const block = `${id}-check`
+  const line = lineKey(block, 0, item(TASK), 0)
+  const below = filler(id)
+  await seedNote(id, REMOTE, {blocks: [checklist(block, [{...item(TASK), children}]), ...below]})
+  await page.goto(`/?n=${id}&line=${encodeURIComponent(line)}`)
+  await atLine(page, line)
+  const row = lineAt(page, line)
+  const title = page.getByTestId('title')
+  await title.evaluate(el => el.focus({preventScroll: true}))
+  await showLastPixels(row)
+  await expect(row).toBeInViewport()
+  const scrolls = await watchLineScrolls(page, line)
+
+  await updateBody(id, {blocks: [checklist(block, [item(TASK)]), ...below]})
+  await expect(editable(page)).not.toContainText('Packing step 10')
+  await expect(row).not.toBeInViewport()
+  await afterPaint(page)
+  expect(await scrolls()).toEqual([])
+  const beforeResize = await noteScrollTop(page)
+  const remaining = await page.locator('.ed-scroll').evaluate(port => port.scrollHeight - port.clientHeight - port.scrollTop)
+  await page.setViewportSize({width, height: height + Math.ceil(remaining) + 80})
+  await expect.poll(() => noteScrollTop(page)).toBeLessThan(beforeResize)
+  await afterPaint(page)
+  await expect(row).not.toBeInViewport()
+  await expect(title).toBeFocused()
+  const clamped = await noteScrollTop(page)
+
+  await title.blur()
+  await expect.poll(() => noteScrollTop(page)).toBeLessThan(clamped)
+  await atLine(page, line)
+  expect(await scrolls()).toEqual([true])
 })
 
 test('J06 on a phone, offline: the board stacks its columns, a line opens marked, Back says Tasks and returns; a deep link opens at its line, one to no line opens the note', async ({page, context}) => {

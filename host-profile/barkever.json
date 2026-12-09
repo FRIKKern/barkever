@@ -7,6 +7,7 @@
     "app/src/lib/canvas-focus.ts",
     "app/src/lib/canvas-load.ts",
     "app/src/ui/BodyCanvas.tsx",
+    "app/src/ui/linked-line.ts",
     "app/src/styles/editor.css"
   ],
   "uses": {
