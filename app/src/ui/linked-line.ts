@@ -1,7 +1,7 @@
 // An applied edit arms a reveal when the row was visible before it and is fully offscreen after it.
 // A later edit never disarms it, and neither does a scroll the user did not make: a resize clamp, scroll anchoring, a programmatic scroll or the reveal itself.
 // Only a user gesture disarms it: a wheel or trackpad scroll, a one-finger touch drag, a scroll key outside a text field, a press on a classic scrollbar,
-// a pointer press on the scroll container that moves its scrollTop before release (overlay scrollbars), or a key in a text field that moves scrollTop within KEY_SCROLL_MS (PageDown, fn+↓).
+// a pointer press on the scroll container that moves its scrollTop before release (overlay scrollbars), or a page or Home/End key in a text field that moves scrollTop its way within KEY_SCROLL_MS (PageDown, fn+↓).
 // The reveal runs when editing focus leaves, or at once when nothing is focused, and only scrolls if the row is still fully offscreen.
 import {findLine, type Spot} from '../lib/board'
 import type {CanvasElement} from '../lib/canvas-load'
@@ -13,6 +13,7 @@ const EDITOR_FOCUS = 'bp-paper-canvas :focus, input:focus, textarea:focus, selec
 const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '])
 const TEXT_FIELD = 'input, textarea, select, [role="textbox"]'
 const KEY_SCROLL_MS = 100
+const PAGE_KEYS: Record<string, 1 | -1> = {PageDown: 1, End: 1, PageUp: -1, Home: -1}
 
 function onScrollbar(port: HTMLElement, x: number, y: number) {
   const rect = port.getBoundingClientRect()
@@ -45,7 +46,7 @@ export function followLinkedLine(root: HTMLElement, canvas: CanvasElement | null
   let pendingReveal = false
   let frame = 0
   let pressTop: number | undefined
-  let keyScroll: {top: number; until: number} | undefined
+  let keyScroll: {top: number; until: number; way: 1 | -1} | undefined
   const held = () => canvas && edit && canvas.blocks === edit.before
 
   // An edit is judged at the first canvas mutation after canvas.blocks changes, not a frame later: correct only while the canvas renders the new blocks in the same task that swaps canvas.blocks.
@@ -77,7 +78,7 @@ export function followLinkedLine(root: HTMLElement, canvas: CanvasElement | null
   const onScroll = (event: Event) => {
     const port = viewport()
     if (event.target !== port) return
-    const byKey = keyScroll && event.timeStamp <= keyScroll.until && port.scrollTop !== keyScroll.top
+    const byKey = keyScroll && event.timeStamp <= keyScroll.until && Math.sign(port.scrollTop - keyScroll.top) === keyScroll.way
     if (byKey || (pressTop !== undefined && port.scrollTop !== pressTop)) cancelReveal()
     if (edit) rememberWhileHeld()
   }
@@ -106,7 +107,8 @@ export function followLinkedLine(root: HTMLElement, canvas: CanvasElement | null
     const target = event.target
     if (!(target instanceof HTMLElement)) return
     if (target.isContentEditable || target.closest(TEXT_FIELD)) {
-      if (event.key !== ' ') keyScroll = {top: viewport().scrollTop, until: event.timeStamp + KEY_SCROLL_MS}
+      const way = PAGE_KEYS[event.key]
+      if (way) keyScroll = {top: viewport().scrollTop, until: event.timeStamp + KEY_SCROLL_MS, way}
       return
     }
     if (event.key === ' ' && target.closest('button, summary, [role="button"], [role="checkbox"]')) return
