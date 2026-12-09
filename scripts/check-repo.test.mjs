@@ -1124,6 +1124,12 @@ test("README scans padded HTML image attributes within the test deadline", () =>
   checkReadmeWithinDeadline(readme, ['README.md: image target "missing-real.svg" is not a tracked file']);
 });
 
+test("README scans a large comma run within a srcset URL within 15 seconds", () => {
+  const readme = '<img srcset="https://example.test/hero.webp?size=' + ",".repeat(500000)
+    + '800,,, missing-real.svg 2x">';
+  checkReadmeWithinDeadline(readme, ['README.md: image target "missing-real.svg" is not a tracked file']);
+});
+
 test("README checks a missing img srcset candidate alongside a tracked src", () => {
   assert.deepEqual(checked((d) => d.write("README.md",
     '<img src="docs/img/hero-light.webp" srcset="docs/img/missing.webp 2x">\n',
@@ -1163,6 +1169,40 @@ test("README uses HTML ASCII whitespace at image tag and attribute boundaries", 
   ].join("\n");
   assert.deepEqual(checked((d) => d.write("README.md", readme)), [
     'README.md: image target "missing-after-form-feed.svg" is not a tracked file',
+  ]);
+});
+
+test("README checks inline images accepted by cmark-gfm with vertical tab and multiline whitespace", () => {
+  const readme = [
+    'Inline <img alt="x"\v src=missing-vertical-tab.svg> text.',
+    "Inline <img\n\f\nsrc=missing-multiline.svg> text.",
+  ].join("\n\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-vertical-tab.svg" is not a tracked file',
+    'README.md: image target "missing-multiline.svg" is not a tracked file',
+  ]);
+});
+
+test("README ignores literal Markdown in HTML blocks opened with cmark-gfm whitespace", () => {
+  const readme = [
+    "<div\fclass=x>",
+    "![Literal](missing-in-div.svg)",
+    "",
+    "<span>\f",
+    "![Literal](missing-after-span.svg)",
+    "",
+    "<span>\v",
+    "![Rendered](missing-real.svg)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-real.svg" is not a tracked file',
+  ]);
+});
+
+test("README skips an invalid parenthesized srcset descriptor and checks the next candidate", () => {
+  const readme = '<img srcset="invalid-candidate.svg (draft, phantom.svg), missing-real.svg 2x">';
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-real.svg" is not a tracked file',
   ]);
 });
 

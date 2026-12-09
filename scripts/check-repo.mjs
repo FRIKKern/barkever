@@ -21,15 +21,13 @@ const thematicBreak = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,
 const tagName = /[a-z][a-z\d-]*/.source;
 const htmlWhitespace = String.raw` \t\n\f\r`;
 const htmlSpace = `[${htmlWhitespace}]`;
-const tagSpace = /[ \t\f]*(?:[\r\n][ \t\f]*)?/.source;
-const attributeSpace = /(?:[ \t\f]+(?:[\r\n][ \t\f]*)?|[\r\n][ \t\f]*)/.source;
+const markdownWhitespace = String.raw` \t\n\v\f\r`;
+const markdownSpace = `[${markdownWhitespace}]`;
 const attributeName = /[a-z_:][a-z\d_.:-]*/.source;
-const attributeValue = /(?:"[^"]*"|'[^']*'|[^ \t\n\f\r"'=<>`]+)/.source;
-const attribute = `${attributeName}(?:${tagSpace}=${tagSpace}${attributeValue})?`;
-const inlineHtmlTag = new RegExp(`<(?:/(${tagName})${tagSpace}|(${tagName})((?:${attributeSpace}${attribute})*)${tagSpace}/?)>`, "iy");
-const inlineAttribute = new RegExp(`${attributeSpace}${attribute}`, "iy");
-const inlineTagClose = new RegExp(`${tagSpace}/?>`, "y");
-const inlineClosingTagEnd = new RegExp(`${tagSpace}>`, "y");
+const attributeValue = /(?:"[^"\0]*"|'[^'\0]*'|[^ \t\n\v\f\r"'=<>`\0]+)/.source;
+const inlineAttribute = new RegExp(`${markdownSpace}+${attributeName}(?:${markdownSpace}*=${markdownSpace}*${attributeValue})?`, "iy");
+const inlineTagClose = new RegExp(`${markdownSpace}*/?>`, "y");
+const inlineClosingTagEnd = new RegExp(`${markdownSpace}*>`, "y");
 const commentBlock = { start: /^<!--/, end: /-->/ };
 const declarationBlock = { start: /^<![a-z]/i, end: />/ };
 const inlineDeclaration = /<![A-Z]+[ \t\n\v\f\r]/y;
@@ -40,17 +38,20 @@ const htmlMarkup = [
   { start: /^<!\[CDATA\[/, end: /\]\]>/ },
 ];
 const htmlBlocks = [
-  { start: /^<(?:pre|script|style|textarea)(?=[ \t>]|$)/i, end: /<\/(?:pre|script|style|textarea)>/i },
+  { start: /^<(?:pre|script|style|textarea)(?=[ \t\n\v\f\r>]|$)/i, end: /<\/(?:pre|script|style|textarea)>/i },
   ...htmlMarkup,
-  { start: /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|section|source|title|summary|table|tbody|td|tfoot|th|thead|tr|track|ul)(?=[ \t>]|\/>|$)/i, endsAtBlank: true },
-  { start: new RegExp(`^${inlineHtmlTag.source}[ \\t]*$`, "i"), endsAtBlank: true, requiresBlockStart: true },
+  { start: /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|section|source|title|summary|table|tbody|td|tfoot|th|thead|tr|track|ul)(?=[ \t\n\v\f\r>]|\/>|$)/i, endsAtBlank: true },
 ];
+const standaloneHtmlBlock = { endsAtBlank: true };
 const listItem = /^( {0,3})(?:([*+-])|([0-9]{1,9})([.)]))(?:([ \t]+)(\S.*)|[ \t]*$)/;
 const footnoteDefinition = /^ {0,3}\[\^([^\] \t]+)\]:([ \t]*)/;
 
 function openingHtmlBlock(content, atBlockStart) {
   const source = content.replace(/^ {0,3}/, "");
-  return htmlBlocks.find((block) => (!block.requiresBlockStart || atBlockStart) && block.start.test(source));
+  const block = htmlBlocks.find(({ start }) => start.test(source));
+  if (block || !atBlockStart || !source.startsWith("<")) return block;
+  const token = htmlTokenAt(source, 0, { inline: true, tagEnds: new Map() });
+  if (token?.name && /^[ \t\f]*$/.test(source.slice(token.end))) return standaloneHtmlBlock;
 }
 
 function expandIndent(line, column) {
@@ -120,6 +121,7 @@ function backtickClosers(text) {
 
 const htmlTagBoundary = `(?=[${htmlWhitespace}/>])`;
 const htmlTagPrefix = new RegExp(`<(/?)(${tagName})${htmlTagBoundary}`, "iy");
+const inlineTagPrefix = new RegExp(`<(/?)(${tagName})(?=[${markdownWhitespace}/>])`, "iy");
 const rawTagDelimiter = /[<>"']/g;
 const gfmFilteredTag = /^(?:title|textarea|style|xmp|iframe|noembed|noframes|script|plaintext)$/i;
 
@@ -184,10 +186,11 @@ function htmlTokenAt(text, start, scan) {
     }
     return { start, end: tailStart + close.index + close[0].length };
   }
-  htmlTagPrefix.lastIndex = start;
-  const tag = htmlTagPrefix.exec(text);
+  const tagPrefix = scan.inline ? inlineTagPrefix : htmlTagPrefix;
+  tagPrefix.lastIndex = start;
+  const tag = tagPrefix.exec(text);
   if (!tag) return;
-  const attributesStart = htmlTagPrefix.lastIndex;
+  const attributesStart = tagPrefix.lastIndex;
   const closing = Boolean(tag[1]);
   let end;
   if (scan.inline && closing) {
@@ -681,7 +684,68 @@ const htmlImageAttributes = new RegExp(
   "gy",
 );
 const htmlImageUrl = new RegExp(`[^${htmlWhitespace}](?:.*[^${htmlWhitespace}])?`, "s");
-const htmlImageSrcset = new RegExp(`([^${htmlWhitespace},][^${htmlWhitespace}]*)(?:(?<=,)|[^,]*)`, "g");
+const srcsetSeparators = new RegExp(`[${htmlWhitespace},]*`, "y");
+const srcsetUrl = new RegExp(`[^${htmlWhitespace}]+`, "y");
+const srcsetSpace = new RegExp(htmlSpace);
+const srcsetDimension = /^0*[1-9][0-9]*[wh]$/;
+const srcsetDensity = /^-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?x$/;
+
+function* srcsetUrls(value) {
+  let position = 0;
+  while (position < value.length) {
+    srcsetSeparators.lastIndex = position;
+    srcsetSeparators.test(value);
+    const urlStart = srcsetSeparators.lastIndex;
+    if (urlStart === value.length) return;
+    srcsetUrl.lastIndex = urlStart;
+    srcsetUrl.test(value);
+    position = srcsetUrl.lastIndex;
+
+    let urlEnd = position;
+    while (value[urlEnd - 1] === ",") urlEnd--;
+    if (urlEnd < position) {
+      yield value.slice(urlStart, urlEnd);
+      continue;
+    }
+
+    const types = new Set();
+    let valid = true;
+    while (position < value.length) {
+      const char = value[position];
+      if (char === ",") {
+        position++;
+        break;
+      }
+      if (srcsetSpace.test(char)) {
+        position++;
+        continue;
+      }
+
+      const start = position;
+      while (position < value.length && value[position] !== "," && !srcsetSpace.test(value[position])) {
+        if (value[position] === "(") {
+          const close = value.indexOf(")", position + 1);
+          position = close === -1 ? value.length : close + 1;
+        } else {
+          position++;
+        }
+      }
+      const descriptor = value.slice(start, position);
+      const type = descriptor.at(-1);
+      if (types.has(type) || !(srcsetDimension.test(descriptor) || srcsetDensity.test(descriptor))) {
+        valid = false;
+      } else if (type === "x") {
+        const density = Number(descriptor.slice(0, -1));
+        if (!Number.isFinite(density) || density < 0) valid = false;
+      }
+      types.add(type);
+    }
+
+    if (types.has("x") && types.size > 1) valid = false;
+    if (types.has("h") && !types.has("w")) valid = false;
+    if (valid) yield value.slice(urlStart, urlEnd);
+  }
+}
 
 function* htmlImageTargets(token) {
   if (token.closing || (token.name !== "img" && token.name !== "source")) return;
@@ -692,9 +756,7 @@ function* htmlImageTargets(token) {
     if (!wanted.delete(attribute)) continue;
     const value = decodeHTMLAttribute(doubleQuoted ?? singleQuoted ?? bare ?? "");
     if (attribute === "src") yield value.match(htmlImageUrl)?.[0] ?? "";
-    else {
-      for (const [, url] of value.matchAll(htmlImageSrcset)) yield url.replace(/,+$/, "");
-    }
+    else yield* srcsetUrls(value);
   }
 }
 
