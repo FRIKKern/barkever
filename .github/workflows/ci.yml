@@ -123,6 +123,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Install Electron for native update tests
+        run: pnpm --filter @barkever/mac exec install-electron
       - run: pnpm --filter @barkever/mac test
       - name: test proof
         run: node scripts/test-proof.mjs
