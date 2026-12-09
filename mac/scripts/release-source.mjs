@@ -1,60 +1,64 @@
 #!/usr/bin/env node
 import {execFileSync, spawnSync} from 'node:child_process'
-import {readFileSync} from 'node:fs'
+import {appendFileSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 
-export function requiredChecks(rules, ciWorkflow) {
+export const TAG = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$/
+const CI = '.github/workflows/ci.yml'
+const CI_BRANCHES = ['staging', 'main']
+
+export function requiredChecks(rules) {
   const contexts = rules.filter((rule) => rule.type === 'required_status_checks').flatMap((rule) => rule.parameters?.required_status_checks ?? []).map((check) => check.context)
-  if (contexts.length) return [...new Set(contexts)]
-  return Object.entries(ciWorkflow?.jobs ?? {}).filter(([, job]) => !('if' in job)).map(([name, job]) => job.name ?? name)
+  return [...new Set(contexts)]
 }
 
-export function latestResults(checkRuns, statuses) {
-  const results = {}
-  for (const {context, state} of statuses) results[context] ??= state
-  for (const run of [...checkRuns].sort((a, b) => a.id - b.id)) results[run.name] = run.status === 'completed' ? run.conclusion : run.status
-  return results
+export function ciRun(runs, {repo, sha}) {
+  const qualifying = runs.filter((run) => run.path === CI && run.event === 'push' && CI_BRANCHES.includes(run.head_branch) && run.head_sha === sha && run.repo === repo && run.status === 'completed')
+  return qualifying.sort((a, b) => a.id - b.id).at(-1) ?? null
 }
 
-export function releaseRefusal({sha, onMain, required, results}) {
-  if (!onMain) return `tag commit ${sha} is not on main`
-  if (!required.length) return `main has no required checks to prove ${sha} green`
-  const red = required.find((name) => results[name] !== 'success')
-  return red ? `required check ${red} not green on ${sha} (${results[red] ?? 'missing'})` : null
+export function verifyRelease({tag, repo, git, api}) {
+  if (!TAG.test(tag ?? '')) return {refusal: `tag input ${JSON.stringify(tag ?? '')} is not vX.Y.Z`}
+  const sha = git.commitOf(tag)
+  if (!/^[0-9a-f]{40}$/.test(sha ?? '')) return {refusal: `tag ${tag} does not exist`}
+  if (!git.onMain(sha)) return {refusal: `tag ${tag} points to ${sha}, which is not on main`}
+  const required = requiredChecks(api(`repos/${repo}/rules/branches/main`, '.[]'))
+  if (!required.length) return {refusal: `main's ruleset names no required checks, so ${sha} cannot be shown green`}
+  const runs = api(`repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${sha}&event=push&per_page=100`, '.workflow_runs[] | {id, path, event, head_branch, head_sha, status, conclusion, repo: .head_repository.full_name}')
+  const run = ciRun(runs, {repo, sha})
+  if (!run) return {refusal: `no completed ${CI} push run on ${CI_BRANCHES.join(' or ')} for ${sha}; a commit landed inside a batch never had its own ci run`}
+  const jobs = api(`repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, '.jobs[] | {name, status, conclusion}')
+  const red = required.find((name) => !jobs.some((job) => job.name === name && job.status === 'completed' && job.conclusion === 'success'))
+  if (red) return {refusal: `required check ${red} not green in ${CI} run ${run.id} on ${sha}`}
+  return {sha, run, required}
 }
 
-const git = (args) => execFileSync('git', args, {encoding: 'utf8'}).trim()
-const api = (path, jq) => execFileSync('gh', ['api', '--paginate', path, '--jq', jq], {encoding: 'utf8'}).split('\n').filter(Boolean).map((line) => JSON.parse(line))
-
-function onMain(sha) {
-  const result = spawnSync('git', ['merge-base', '--is-ancestor', sha, 'refs/remotes/origin/main'])
-  if (result.status === 0 || result.status === 1) return result.status === 0
-  throw new Error('git could not compare the tag commit with origin/main')
+const localGit = {
+  commitOf(tag) {
+    const result = spawnSync('git', ['rev-parse', '--verify', '--quiet', `refs/tags/${tag}^{commit}`], {encoding: 'utf8'})
+    return result.status === 0 ? result.stdout.trim() : null
+  },
+  onMain(sha) {
+    const result = spawnSync('git', ['merge-base', '--is-ancestor', sha, 'refs/remotes/origin/main'])
+    if (result.status === 0 || result.status === 1) return result.status === 0
+    throw new Error('git could not compare the tag commit with origin/main')
+  },
 }
 
-async function ciWorkflow() {
-  const {load} = await import('js-yaml')
-  return load(readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8'))
-}
+const ghApi = (path, jq) => execFileSync('gh', ['api', '--paginate', path, '--jq', jq], {encoding: 'utf8'}).split('\n').filter(Boolean).map((line) => JSON.parse(line))
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const tag = process.env.TAG
+  let verdict
   try {
-    const repo = process.env.GITHUB_REPOSITORY
-    const sha = git(['rev-parse', '--verify', `${process.env.GITHUB_SHA}^{commit}`])
-    const rules = api(`repos/${repo}/rules/branches/main`, '.[]')
-    const required = requiredChecks(rules, rules.length ? null : await ciWorkflow())
-    const results = latestResults(
-      api(`repos/${repo}/commits/${sha}/check-runs?per_page=100`, '.check_runs[] | {id, name, status, conclusion}'),
-      api(`repos/${repo}/commits/${sha}/statuses?per_page=100`, '.[] | {context, state}'),
-    )
-    const refusal = releaseRefusal({sha, onMain: onMain(sha), required, results})
-    if (refusal) {
-      console.log(`::error title=Release refused::${refusal}. Nothing was signed.`)
-      process.exit(1)
-    }
-    console.log(`${sha} is on main and green on ${required.join(', ')}.`)
+    verdict = verifyRelease({tag, repo: process.env.GITHUB_REPOSITORY, git: localGit, api: ghApi})
   } catch (error) {
-    console.log(`::error title=Release refused::could not prove the tag commit is on main and green (${error.message.split('\n')[0]}). Nothing was signed.`)
+    verdict = {refusal: `could not prove the tag commit is on main and green (${error.message.split('\n')[0]})`}
+  }
+  if (verdict.refusal) {
+    console.log(`::error title=Release refused::${verdict.refusal}. Nothing was signed.`)
     process.exit(1)
   }
+  console.log(`${tag} is ${verdict.sha}: on main, and ${CI} run ${verdict.run.id} is green on ${verdict.required.join(', ')}.`)
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `sha=${verdict.sha}\n`)
 }

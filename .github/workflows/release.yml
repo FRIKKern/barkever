@@ -1,8 +1,6 @@
 name: release
 
 on:
-  push:
-    tags: ["v*"]
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -16,6 +14,11 @@ on:
       - mac/scripts/signature.mjs
       - mac/scripts/signing.mjs
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag on main, like v1.2.3"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -30,7 +33,7 @@ defaults:
 
 jobs:
   unsigned:
-    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+    if: github.event_name == 'pull_request'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -55,31 +58,48 @@ jobs:
           path: mac/dist/*.dmg
           if-no-files-found: error
 
+  verify:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+      - name: Refuse unless the tag's commit is on main and its ci.yml push run is green
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: node mac/scripts/release-source.mjs
+
   sign:
-    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    needs: verify
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     environment: release
     permissions:
       contents: read
-      checks: read
-      statuses: read
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
+          ref: ${{ needs.verify.outputs.sha }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22
           cache: pnpm
-
-      - name: Refuse unless the tag commit is on main and green
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node mac/scripts/release-source.mjs
-
       - run: pnpm install --frozen-lockfile
 
       - name: Check which signing secrets exist
@@ -219,7 +239,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: barkever-mac-${{ steps.gate.outputs.sign == 'true' && 'developer-id' || 'ad-hoc' }}
+          name: barkever-mac-${{ inputs.tag }}-${{ steps.gate.outputs.sign == 'true' && 'developer-id' || 'ad-hoc' }}
           path: |
             mac/dist/*.dmg
             mac/dist/*.zip

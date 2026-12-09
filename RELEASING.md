@@ -1,15 +1,20 @@
 # Releasing Barkever for Mac
 
 ```
-pull request / dispatch off a tag ─► job unsigned: no environment, no secrets ─► tests ─► skip-path dry run ─► ad hoc DMG
+pull request ─► job unsigned: no environment, no secrets ─► tests ─► skip-path dry run ─► ad hoc DMG
 
-tag vX.Y.Z (push, or dispatch on the tag) ─► job sign (environment: release, only v* tags may deploy) ─► macos-latest
-                │
-                ├─ release-source.mjs, before any secret: tag commit on main? every required check green on it?
-                │     no ──► ::error:: "tag commit is not on main" / "required check X not green on <sha>" ─► nothing signed
+Release workflow, dispatched on main with tag=vX.Y.Z
+   │
+   ├─ job verify (no environment, no secrets, main's own release-source.mjs)
+   │     tag exists? its commit an ancestor of origin/main?
+   │     the latest completed ci.yml push run on staging or main for that exact SHA green on every required check?
+   │     no ──► ::error:: "not on main" / "no ci.yml push run" / "required check X not green" ─► nothing signed
+   │     yes ─► output sha
+   ▼
+job sign (needs verify, environment: release, which deploys only from main) ─► checkout the verified SHA, not the tag
                 │
                 ├─ release-gate.mjs gets HAS_<NAME>=true/false only: are the secrets there?
-                │     no ──► ::notice:: "stays ad-hoc signed, missing: …" ─► build ad hoc ─► artifact barkever-mac-ad-hoc  (green)
+                │     no ──► ::notice:: "stays ad-hoc signed, missing: …" ─► build ad hoc ─► artifact barkever-mac-vX.Y.Z-ad-hoc  (green)
                 │     yes
                 ▼
    Developer ID G2 intermediate ◄─ apple.com, SHA-256 pinned, mismatch fails
@@ -24,19 +29,36 @@ tag vX.Y.Z (push, or dispatch on the tag) ─► job sign (environment: release,
    verify: codesign -dv · stapler validate app + DMG · spctl -a -vv app · spctl -a -vv -t install DMG   (any rejection fails the job)
    rehearse.mjs --release: mount, copy, launch the notarised app
                 │
-   artifact barkever-mac-developer-id ─► owner attaches it to a GitHub release
+   artifact barkever-mac-vX.Y.Z-developer-id ─► owner attaches it to a GitHub release
    always: restore the search list, delete the keychain, then delete the decoded files and the folder, even if a step before failed
 ```
 
-## A tag signs only reviewed, merged, green code
+## Only reviewed, merged, green code is signed
 
-`v*` tags are the only refs the `release` environment accepts, but anyone who can push could tag any commit. So before any secret enters the job, `mac/scripts/release-source.mjs` checks two things with the job's read-only token. It checks that the tag's commit is on `main`, which only the promote bot moves after CI is green on `staging`. Then it checks that every required check in `main`'s ruleset concluded `success` on that exact commit. If `main` had no ruleset, every unconditional `ci.yml` job would count. Either failure stops the job with an `::error::` that names the reason, and nothing is signed.
+The `release` environment deploys only from `main`, and admins cannot bypass that. So only a run of `main`'s own `release.yml` can reach the secrets, and a tag cannot bring its own workflow or its own check. Signing starts only from a manual dispatch of the Release workflow on `main`, with the tag as input. Tag pushes run nothing.
 
-The environment has no required reviewer. Every agent acts as the owner's GitHub account, so approving your own deployment would isolate nothing. Optional future hardening: a separate bot GitHub identity for agents would give true isolation. That needs a new account, which is the owner's call, and it is not planned.
+First the `verify` job runs `main`'s copy of `mac/scripts/release-source.mjs`, with no environment and a read-only token. It checks three things:
+
+- The tag exists, and its commit is an ancestor of `origin/main`. Only the promote bot moves `main`, and only after CI is green on `staging`.
+- The latest completed run of `.github/workflows/ci.yml`, from a `push` to `staging` or `main` for that exact SHA, has every required check from `main`'s ruleset as a job that concluded `success`. Commit statuses and check runs from other workflows never count. A commit that landed inside a multi-commit push never had its own CI run, so it is refused.
+- `main` has a ruleset that names required checks. Without one, the job refuses.
+
+Any failure stops the run with an `::error::` that names the reason. Otherwise `verify` outputs the SHA, and `sign` checks out that SHA rather than the tag name, so moving the tag afterwards changes nothing.
+
+The environment has no required reviewer. Every agent acts as the owner's GitHub account, so approving your own deployment would isolate nothing. Optional future hardening:
+
+- A separate bot GitHub identity for agents would give true isolation. That needs a new account, which is the owner's call, and it is not planned.
+- A tag ruleset on `v*` that blocks updating and deleting tags. Since agents act as the owner, this only stops accidents.
 
 ## Secrets
 
-Every secret is an **environment secret of `release`**, never a repository secret. Set it in the UI under Settings › Environments › `release` › Environment secrets, or with `gh secret set <NAME> --env release -R FRIKKern/barkever`. That command reads stdin or prompts, so the value never lands in shell history. **Never** run `gh secret set -R …` without `--env release`: that makes a repository secret, which every workflow can read. The `release` environment lets only `v*` tags deploy, and only the `sign` job names it, so no pull request run, from this repo or a fork, can reach the secrets. `scripts/workflow-keys.test.mjs` fails in four cases: another job names a signing secret, the sign job loses its environment or its tag condition, the gate gets more than booleans, or a secret is touched before the tag check.
+Every secret is an **environment secret of `release`**, never a repository secret. Set it in the UI under Settings › Environments › `release` › Environment secrets, or with `gh secret set <NAME> --env release -R FRIKKern/barkever`. That command reads stdin or prompts, so the value never lands in shell history. **Never** run `gh secret set -R …` without `--env release`: that makes a repository secret, which every workflow can read. The `release` environment deploys only from `main`, and only the `sign` job names it, so no pull request or tag run, from this repo or a fork, can reach the secrets. `scripts/workflow-keys.test.mjs` fails in any of these cases:
+
+- another job names a signing secret;
+- a tag push can start the release workflow;
+- `sign` stops requiring a dispatch on `main`, `environment: release` and `needs: verify`;
+- `sign` checks out anything but `verify`'s SHA;
+- the gate gets more than booleans.
 
 | Secret | What it is | Where the owner gets it | How to set it |
 |---|---|---|---|
@@ -62,14 +84,16 @@ Signing needs the first three. Notarising needs all three `ASC_*`, or else both 
 
 ## While secrets are missing
 
-On a tag, the gate prints one `::notice::` that names every missing secret and says the build stays ad-hoc signed. Then the job builds ad hoc, uploads the DMG and stays green. Pull requests and dispatches off a tag always take this path: the `unsigned` job runs the gate with no secrets at all. Partial or blank secrets count as missing. An ad hoc build has no ZIP and no `update-<arch>.json`, and it never auto-updates.
+In a dispatched release, the gate prints one `::notice::` that names every missing secret and says the build stays ad-hoc signed. Then the job builds ad hoc, uploads the DMG and stays green. Pull requests always take this path: the `unsigned` job runs the gate with no secrets at all. Partial or blank secrets count as missing. An ad hoc build has no ZIP and no `update-<arch>.json`, and it never auto-updates.
 
 ## Release steps
 
 1. Bump `version` in `mac/package.json`, then land it.
-2. Once `main` holds the release commit and its checks are green, the owner tags that commit `vX.Y.Z` and pushes the tag. A tag push, or a dispatch on the tag, signs. A dispatch on any other ref runs only the secret-free `unsigned` job.
-3. Download the `barkever-mac-developer-id` artifact from the run.
-4. `gh release create vX.Y.Z --draft Barkever-X.Y.Z-arm64.dmg Barkever-X.Y.Z-arm64.zip update-arm64.json`, check it, then publish it.
+2. Wait until that commit is on `main` and its `ci.yml` push run is green.
+3. Tag that commit `vX.Y.Z` and push the tag: `git tag vX.Y.Z <sha> && git push origin vX.Y.Z`. The push starts nothing.
+4. Run the Release workflow on `main` with the tag: `gh workflow run release.yml --ref main -f tag=vX.Y.Z -R FRIKKern/barkever`, or use Actions › release › Run workflow.
+5. Download the `barkever-mac-vX.Y.Z-developer-id` artifact from the run.
+6. `gh release create vX.Y.Z --draft Barkever-X.Y.Z-arm64.dmg Barkever-X.Y.Z-arm64.zip update-arm64.json`, check it, then publish it.
 
 ## Updates: Squirrel.Mac, not Sparkle
 
