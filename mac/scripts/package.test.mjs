@@ -19,6 +19,8 @@ const listing = (...rows) => `${rows.map(([hash, name], i) => `  ${i + 1}) ${has
 const pick = (env, ...rows) => signing(env, developerIds(listing(...rows)))
 const devId = (n, name = jane) => [h(n), `Developer ID Application: ${name}`]
 const signHook = fileURLToPath(new URL('./signing.mjs', import.meta.url))
+const builderUtil = createRequire(createRequire(import.meta.url).resolve('electron-builder/package.json')).resolve('builder-util')
+const {isEnvTrue} = createRequire(import.meta.url)(builderUtil)
 
 test('rehearsal starts without Node type stripping and reaches the missing DMG check', () => {
   const flags = process.allowedNodeEnvironmentFlags.has('--no-experimental-strip-types') ? ['--no-experimental-strip-types'] : []
@@ -52,7 +54,7 @@ test('C1 auto: the one Developer ID signs by its SHA-1, past a dev cert and a se
   const sign = pick({}, [h(1), 'Apple Development: Jane Doe (PERS222222)'], [h(2), `${jane} local`], devId(3))
   assert.deepEqual(sign.config, {forceCodeSigning: true, mac: {identity: h(3), hardenedRuntime: true, entitlements: ENTITLEMENTS, entitlementsInherit: ENTITLEMENTS, notarize: false, sign: signHook}})
   assert.deepEqual(sign.notaryArgs, ['--keychain-profile', NOTARY_PROFILE])
-  assert.deepEqual(sign.env, {})
+  assert.deepEqual(sign.env, {CSC_FOR_PULL_REQUEST: 'false'})
   assert.equal(sign.says, `Signing with Developer ID ${jane} (${h(3)}) from the keychain; notarizing the DMG.`)
 })
 
@@ -376,16 +378,17 @@ function packagingCli(t, identity = '-', buildArgs = [], buildEnv = {}) {
     import assert from 'node:assert/strict'
     import child from 'node:child_process'
     import {appendFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs'
-    import {syncBuiltinESMExports} from 'node:module'
+    import {createRequire, syncBuiltinESMExports} from 'node:module'
     import {join} from 'node:path'
     Object.defineProperty(process, 'platform', {value: 'darwin'})
     const identity = ${JSON.stringify(identity)}
     const keychain = process.env.MOCK_KEYCHAIN ?? ${JSON.stringify(identity === '-' ? '' : listing([identity, authority]))}
     const result = (stdout = '', stderr = '', status = 0) => ({stdout, stderr, status})
+    const {isEnvTrue} = createRequire(import.meta.url)(${JSON.stringify(builderUtil)})
     child.execFileSync = (cmd, args, options) => {
       if (cmd.endsWith('/electron-builder')) {
         const env = options?.env ?? process.env
-        if (env.GITHUB_BASE_REF && env.CSC_FOR_PULL_REQUEST !== 'true') process.env.MOCK_UNSIGNED_APP = '1'
+        if (env.GITHUB_BASE_REF && !isEnvTrue(env.CSC_FOR_PULL_REQUEST)) process.env.MOCK_UNSIGNED_APP = '1'
         const {directories: {output}, extraResources} = JSON.parse(readFileSync(args.at(-1), 'utf8'))
         assert.deepEqual(extraResources, [{from: 'runtime/node_modules', to: 'node_modules'}])
         const stage = args[args.indexOf('--projectDir') + 1]
@@ -441,6 +444,19 @@ test('a pull request run still signs the ad hoc build, but never lets electron-b
   assert.equal(adHoc.status, 0, adHoc.stdout + adHoc.stderr)
   const {build} = packagingCli(t, h(3), ['--release'], {CSC_NAME: h(3)})
   const release = build(['--release'], {CSC_NAME: h(3), GITHUB_BASE_REF: 'staging'})
+  assert.equal(release.status, 1, release.stdout + release.stderr)
+  assert.match(release.stderr, /app is not signed at all/)
+})
+
+test('electron-builder reads the Developer ID env as no pull request signing, and the ad hoc env as yes', () => {
+  assert.equal(isEnvTrue(pick({}, devId(3)).env.CSC_FOR_PULL_REQUEST), false)
+  assert.equal(isEnvTrue(pick({}).env.CSC_FOR_PULL_REQUEST), true)
+  assert.equal(isEnvTrue(''), true)
+})
+
+test('a pull request run refuses to sign a Developer ID build even when the caller set CSC_FOR_PULL_REQUEST=true', (t) => {
+  const {build} = packagingCli(t, h(3), ['--release'], {CSC_NAME: h(3)})
+  const release = build(['--release'], {CSC_NAME: h(3), GITHUB_BASE_REF: 'staging', CSC_FOR_PULL_REQUEST: 'true'})
   assert.equal(release.status, 1, release.stdout + release.stderr)
   assert.match(release.stderr, /app is not signed at all/)
 })
