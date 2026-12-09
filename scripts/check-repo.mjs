@@ -13,6 +13,7 @@ const appRequire = createRequire(new URL("../app/package.json", import.meta.url)
 const { decodeHTMLAttribute, decodeHTMLStrict } = createRequire(appRequire.resolve("happy-dom"))("entities");
 
 const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/s;
+const maxFenceLength = 255;
 const blankLine = /^ *$/;
 const atxHeading = /^ {0,3}#{1,6}(?:[ \t]|$)/;
 const setextUnderline = /^ {0,3}(?:=+|-+)[ \t]*$/;
@@ -40,7 +41,7 @@ const htmlBlocks = [
   { start: /^<(?:pre|script|style|textarea)(?=[ \t>]|$)/i, end: /<\/(?:pre|script|style|textarea)>/i },
   ...htmlMarkup,
   { start: /^<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|section|source|title|summary|table|tbody|td|tfoot|th|thead|tr|track|ul)(?=[ \t>]|\/>|$)/i, endsAtBlank: true },
-  { start: new RegExp(`^(?!<(?:pre|script|style|textarea)(?![a-z\\d-]))${inlineHtmlTag.source}[ \\t]*$`, "i"), endsAtBlank: true, requiresBlockStart: true },
+  { start: new RegExp(`^${inlineHtmlTag.source}[ \\t]*$`, "i"), endsAtBlank: true, requiresBlockStart: true },
 ];
 const listItem = /^( {0,3})(?:([*+-])|([0-9]{1,9})([.)]))(?:([ \t]+)(\S.*)|[ \t]*$)/;
 const footnoteDefinition = /^ {0,3}\[\^([^\] \t]+)\]:([ \t]*)/;
@@ -88,7 +89,7 @@ function continueContainers(line, containers) {
 
 function openingFence(content) {
   const [, marker, info] = content.match(fenceLine) ?? [];
-  if (marker && (marker[0] === "~" || !info.includes("`"))) return marker;
+  if (marker && (marker[0] === "~" || !info.includes("`"))) return marker.slice(0, maxFenceLength);
   return "";
 }
 
@@ -295,11 +296,17 @@ function decodeMarkdownDestination(text) {
     .replace(/\\([!-/:-@[-`{-~])/g, "$1");
 }
 
-function footnoteReferenceLabel(text) {
-  if (!/^[\^\\&]/.test(text)) return;
-  const decoded = text.replace(/\\([!-/:-@[-`{-~])|&(?:#([0-9]{1,7}|x[0-9a-f]{1,6})|[a-z][a-z\d]*);/gi,
+const footnoteCaret = /(?:\^|\\\^|&(?:#([0-9]{1,7}|x[0-9a-f]{1,6})|[a-z][a-z\d]{0,31});)/iy;
+
+function footnoteReferenceLabel(text, start, textEnd, closer) {
+  footnoteCaret.lastIndex = start;
+  const caret = footnoteCaret.exec(text);
+  if (!caret || footnoteCaret.lastIndex > textEnd || footnoteCaret.lastIndex === closer) return;
+  if (caret[0][0] === "&" && decodeMarkdownReference(caret[0], caret[1]) !== "^") return;
+  const label = text.slice(footnoteCaret.lastIndex, textEnd);
+  const decoded = label.replace(/\\([!-/:-@[-`{-~])|&(?:#([0-9]{1,7}|x[0-9a-f]{1,6})|[a-z][a-z\d]*);/gi,
     (match, escaped, numeric) => escaped ?? decodeMarkdownReference(match, numeric));
-  if (decoded.startsWith("^") && decoded.length > 1) return normalizeReference(decoded.slice(1));
+  return normalizeReference(decoded);
 }
 
 function afterLinkSpace(text, start) {
@@ -322,7 +329,7 @@ function bareDestinationEnd(text, start) {
   let index = start;
   for (; index < text.length; index++) {
     const char = text[index];
-    if (/[\x00-\x20\x7f]/.test(char)) break;
+    if (/[ \t\n\r\f]/.test(char)) return index === start ? undefined : index;
     if (escapesMarkdown(text, index)) index++;
     else if (char === "(") {
       if (++depth > 32) return;
@@ -432,62 +439,80 @@ function referenceDestination(text, closer, opener, references) {
 }
 
 function markdownTokens(text, references) {
-  const markers = /\\[!-/:-@[-`{-~]|`+|(?:https?|ftp):\/\/|www\.|!?\[|[<\]]/gi;
+  const markers = /\\[!-/:-@[-`{-~\n]|`+|(?:https?|ftp):\/\/|www\.|!?\[|[<\]\n]/gi;
   const closingBackticks = backtickClosers(text);
   const html = { inline: true, tagEnds: new Map(), missingMarkup: new Set() };
   const brackets = [];
-  const activeLinks = [];
+  let noLinkOpeners = false;
   const notes = [];
   const tokens = [];
+  const markNonText = (offset) => {
+    const opener = brackets.at(-1);
+    if (opener) opener.textEnd ??= offset;
+  };
+
   for (let marker; (marker = markers.exec(text));) {
     if (marker[0][0] === "`") {
       const end = closingBackticks(marker[0].length, markers.lastIndex);
-      if (end !== undefined) markers.lastIndex = end;
+      if (end !== undefined) {
+        markNonText(marker.index);
+        markers.lastIndex = end;
+      }
+    } else if (marker[0].endsWith("\n")) {
+      markNonText(marker.index);
     } else if (marker[0] === "<") {
       const autolinkEnd = afterAutolink(text, marker.index);
       if (autolinkEnd !== undefined) {
+        markNonText(marker.index);
         markers.lastIndex = autolinkEnd;
         continue;
       }
       const token = htmlTokenAt(text, marker.index, html);
       if (!token || token.incomplete) continue;
+      markNonText(marker.index);
       tokens.push(token);
       markers.lastIndex = token.end;
     } else if (marker[0] === "[" || marker[0] === "![") {
       const enclosing = brackets.at(-1);
       if (enclosing) enclosing.bracketAfter = true;
-      const opener = {
-        image: marker[0] === "![" && text[markers.lastIndex] !== "^",
-        active: true,
+      const image = marker[0] === "![" && text[markers.lastIndex] !== "^";
+      brackets.push({
+        image,
+        start: markers.lastIndex - (image ? 2 : 1),
         bracketAfter: false,
         labelStart: markers.lastIndex,
+        textEnd: undefined,
         tokenStart: tokens.length,
         noteStart: notes.length,
-      };
-      brackets.push(opener);
-      if (!opener.image) activeLinks.push(opener);
+      });
+      if (!image) noLinkOpeners = false;
     } else if (marker[0] === "]") {
       const opener = brackets.pop();
-      if (!opener?.active) continue;
-      if (!opener.image) activeLinks.pop();
+      if (!opener) continue;
+      if (noLinkOpeners && !opener.image) {
+        markNonText(opener.textEnd);
+        continue;
+      }
       const link = inlineLinkDestination(text, markers.lastIndex)
         ?? referenceDestination(text, marker.index, opener, references);
       if (!link) {
-        const footnote = footnoteReferenceLabel(text.slice(opener.labelStart, marker.index));
-        if (footnote) {
+        const footnote = footnoteReferenceLabel(text, opener.labelStart, opener.textEnd ?? marker.index, marker.index);
+        if (footnote === undefined) markNonText(opener.textEnd);
+        else {
+          markNonText(opener.start);
           tokens.length = opener.tokenStart;
           notes.length = opener.noteStart;
-          notes.push({ footnote });
+          if (footnote) notes.push({ footnote });
         }
         continue;
       }
+      markNonText(opener.start);
       markers.lastIndex = link.end;
       if (opener.image) {
         tokens.length = opener.tokenStart;
         tokens.push({ target: decodeMarkdownDestination(link.target) });
       } else {
-        for (const active of activeLinks) active.active = false;
-        activeLinks.length = 0;
+        noLinkOpeners = true;
       }
     } else if (!brackets.length && (marker[0] === "www." || /^(?:https?|ftp):\/\/$/i.test(marker[0]))) {
       const end = afterGfmUrl(text, marker.index, marker[0]);
@@ -648,9 +673,10 @@ function* readmeBlocks(readme, references, footnotes) {
 
 function* htmlImageTargets(token) {
   if (token.closing || (token.name !== "img" && token.name !== "source")) return;
-  const attributes = /\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g;
+  const attributes = /\s+([^\s=/>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?|\s+|\S+/gy;
   const wanted = new Set(token.name === "img" ? ["src", "srcset"] : ["srcset"]);
   for (const [, name, doubleQuoted, singleQuoted, bare] of token.attributes.matchAll(attributes)) {
+    if (!name) continue;
     const attribute = name.toLowerCase();
     if (!wanted.delete(attribute)) continue;
     const value = decodeHTMLAttribute(doubleQuoted ?? singleQuoted ?? bare ?? "");

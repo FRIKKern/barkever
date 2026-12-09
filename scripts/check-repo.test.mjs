@@ -538,15 +538,24 @@ test("README recognizes a fence after CDATA containing an unfinished HTML attrib
   ]);
 });
 
-test("README recognizes a fence immediately after a self-closing pre tag", () => {
+test("README treats a self-closing pre tag as a type 7 HTML block until a blank line", () => {
   const readme = [
     "<pre/>",
-    "~~~md",
     "![Example](missing-example.svg)",
+    '<img src="missing-pre-html.svg">',
+    "",
+    "![Real](missing-after-pre.svg)",
+    "",
+    "<pre/>",
+    "",
+    "~~~md",
+    "![Fenced](missing-fenced.svg)",
     "~~~",
-    "![Real](missing-after-fence.svg)",
+    "![After](missing-after-fence.svg)",
   ].join("\n");
   assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-pre-html.svg" is not a tracked file',
+    'README.md: image target "missing-after-pre.svg" is not a tracked file',
     'README.md: image target "missing-after-fence.svg" is not a tracked file',
   ]);
 });
@@ -889,6 +898,17 @@ test("README does not consume a destination or title for an inactive nested link
   ]);
 });
 
+test("README resets the link opener guard for a literal link bracket and keeps it for an image bracket", () => {
+  const readme = [
+    '[outer [inner](u) [literal]](link "![Example](missing-example.svg)")',
+    "",
+    '[outer [inner](u) ![literal]](link "![Real](missing-real.svg)")',
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-real.svg" is not a tracked file',
+  ]);
+});
+
 test("README checks reference image targets and ignores images in a resolved description", () => {
   const readme = [
     "![Logo ![Example](missing-example.svg)][hero]",
@@ -948,6 +968,19 @@ test("README trims ASCII padding inside angle destinations before decoding refer
   }), []);
 });
 
+test("README ends bare destinations at whitespace even with unmatched opening parentheses", () => {
+  const readme = [
+    "![Logo](assets/a(b.svg ))",
+    "![Reference][unbalanced]",
+    "",
+    '[unbalanced]: assets/r(b.svg "Title"',
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "assets/a(b.svg" is not a tracked file',
+    'README.md: image target "assets/r(b.svg" is not a tracked file',
+  ]);
+});
+
 test("README checks referenced GFM footnotes, including indented continuation blocks", () => {
   const readme = [
     "See the note.[^NOTE] The same note again.[^note]",
@@ -976,6 +1009,25 @@ test("README checks referenced GFM footnotes, including indented continuation bl
     'README.md: image target "missing-continuation.svg" is not a tracked file',
     'README.md: image target "missing-unused.svg" is not a tracked file',
     'README.md: image target "missing-unused-continuation.svg" is not a tracked file',
+  ]);
+});
+
+test("README resolves a footnote from the text before its first non-text inline", () => {
+  const readme = [
+    'See [^note<em>x</em>] and [^note<img src="missing-in-label.svg">].',
+    "Also [&#94;code`x`] and [^line",
+    "end].",
+    "",
+    "[^note]: ![Note](missing-note.svg)",
+    "",
+    "[^code]: ![Code](missing-code.svg)",
+    "",
+    "[^line]: ![Line](missing-line.svg)",
+  ].join("\n");
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "missing-note.svg" is not a tracked file',
+    'README.md: image target "missing-code.svg" is not a tracked file',
+    'README.md: image target "missing-line.svg" is not a tracked file',
   ]);
 });
 
@@ -1017,26 +1069,59 @@ test("README follows the cmark-gfm limit of 80 backticks in inline code", () => 
   ]);
 });
 
+test("README caps both block fence lengths at 255", () => {
+  for (const char of ["`", "~"]) {
+    const readme = [
+      char.repeat(256) + "md",
+      char.repeat(254),
+      "![Example](missing-example.svg)",
+      char.repeat(255),
+      "![Real](missing-real.svg)",
+    ].join("\n");
+    assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+      'README.md: image target "missing-real.svg" is not a tracked file',
+    ]);
+  }
+});
+
 test("README rejects an oversized file before scanning Markdown", () => {
   assert.deepEqual(checked((d) => d.write("README.md", "![Example](missing-example.svg)", 1024 * 1024 + 1)), [
     "README.md: over 1 MB",
   ]);
 });
 
-test("README scans a paragraph full of unclosed inline markup within the test deadline", () => {
+function checkReadmeWithinDeadline(readme, expected) {
   const script = `
     import assert from "node:assert/strict";
+    import { readFileSync } from "node:fs";
     import { problems } from "./scripts/check-repo.mjs";
-    const openers = ["<!--", "<?", "<!A ", "<![CDATA["];
-    const readme = openers.map((opener, index) =>
-      "Literal " + opener.repeat(50000) + " ![Real](missing-" + index + ".svg)").join("\\n\\n");
+    const { readme, expected } = JSON.parse(readFileSync(0, "utf8"));
     const files = ["README.md", "AGENTS.md", "JOURNEYS.md", "QUALITY.md", ".gitleaks.toml"];
     const errors = problems(files, (file) => file === "README.md" ? readme : "",
       (file) => file === "README.md" ? Buffer.byteLength(readme) : 0);
-    assert.deepEqual(errors.filter((error) => error.startsWith("README.md: image target")),
-      openers.map((_, index) => 'README.md: image target "missing-' + index + '.svg" is not a tracked file'));
+    assert.deepEqual(errors.filter((error) => error.startsWith("README.md: image target")), expected);
   `;
-  execFileSync(process.execPath, ["--input-type=module", "-e", script], { cwd: root, timeout: 15000 });
+  execFileSync(process.execPath, ["--input-type=module", "-e", script], {
+    cwd: root, input: JSON.stringify({ readme, expected }), timeout: 15000,
+  });
+}
+
+test("README scans a paragraph full of unclosed inline markup within the test deadline", () => {
+  const openers = ["<!--", "<?", "<!A ", "<![CDATA["];
+  const readme = openers.map((opener, index) =>
+    "Literal " + opener.repeat(50000) + " ![Real](missing-" + index + ".svg)").join("\n\n");
+  checkReadmeWithinDeadline(readme, openers.map((_, index) =>
+    `README.md: image target "missing-${index}.svg" is not a tracked file`));
+});
+
+test("README scans nested footnote candidates within the test deadline", () => {
+  const readme = "[^".repeat(50000) + "missing" + "]".repeat(50000) + " ![Real](missing-real.svg)";
+  checkReadmeWithinDeadline(readme, ['README.md: image target "missing-real.svg" is not a tracked file']);
+});
+
+test("README scans padded HTML image attributes within the test deadline", () => {
+  const readme = '<img src="missing-real.svg"' + " ".repeat(200000) + ">";
+  checkReadmeWithinDeadline(readme, ['README.md: image target "missing-real.svg" is not a tracked file']);
 });
 
 test("README checks a missing img srcset candidate alongside a tracked src", () => {
