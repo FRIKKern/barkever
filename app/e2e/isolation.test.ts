@@ -131,8 +131,19 @@ test('J10 requires a header-only production refusal before seeding the test proj
   assert.deepEqual(new Set(calls.map((call) => call.authorization)), new Set(['Bearer fixture-credential']))
 })
 
-test('J10 refuses to seed after a production success, redirect, missing route, invalid token or server error', async (t) => {
-  for (const status of [200, 302, 404, 401, 503]) {
+test('J10 seeds after a production refusal as 403 or as 404, which is how Barkpark answers a non-member', async (t) => {
+  for (const status of [403, 404]) {
+    await t.test(String(status), async (child) => {
+      const calls = await fakeBarkpark(child, status)
+      await setupJ10()
+      assert.equal(calls.length, 4)
+      assert.equal(requestPath(calls[0]!), productionPath)
+    })
+  }
+})
+
+test('J10 refuses to seed after a production success, redirect, invalid token or server error', async (t) => {
+  for (const status of [200, 204, 301, 302, 400, 401, 500, 503]) {
     await t.test(String(status), async (child) => {
       const calls = await fakeBarkpark(child, status)
       await assert.rejects(setupJ10(), new RegExp(`received ${status}`))

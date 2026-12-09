@@ -24,11 +24,13 @@ npm run prepush   # guard, tests, e2e + a secret scan; no longer part of a land
 | Path | Credential | Scope |
 |---|---|---|
 | Browser sign-in | `BARKEVER_E2E_EMAIL` and `BARKEVER_E2E_PASSWORD` | Synthetic account seated only in `barkever-test` |
-| Seed, probes and cleanup | `BARKEVER_E2E_BARKPARK_TOKEN` | `barkever-test/default` with schema, fixture and dataset management access |
+| Seed, probes and cleanup | `BARKEVER_E2E_BARKPARK_TOKEN` | A synthetic user's token, admin of `barkever-test` only: seeding writes schemas, cleanup deletes datasets |
 
 Set `BARKPARK_URL` and the three E2E variables in `app/.env.local` or the runner environment. The suites select `barkever-test/default` and a synthetic dataset. Leave `BARKPARK_WORKSPACE`, `BARKPARK_PROJECT` and `BARKPARK_DATASET` unset in the shell to let the suites choose them. For dev, set `BARKPARK_DATASET` in `app/.env.local` to choose a dataset in `barkever/default`.
 
-Barkpark must return HTTP 403 to a header-only query on `barkever/production` for both credentials. The harness checks the fixture token before seeding. Barkever checks the session token from the real sign-in form before setting a cookie.
+Barkpark must return HTTP 403 or 404 to a header-only query on `barkever/production` for both credentials; guerrilla answers a non-member with 404. Anything else stops the run. The harness checks the fixture token before seeding. Barkever checks the session token from the real sign-in form before setting a cookie.
+
+In CI the three values are secrets of the GitHub Environment `e2e`, never repository secrets. That environment deploys from `main` only, so the `e2e` job runs on a push to `main`, the nightly schedule and a dispatch on `main`; pull requests show it skipped. Each run checks both credentials first, uses its own `e2e-<stamp>-<run id><attempt>` dataset and deletes it afterwards, even when it fails. See [decision 0050](docs/decisions/0050-ci-e2e-runs-from-main-in-its-environment.md).
 
 ## Land it
 

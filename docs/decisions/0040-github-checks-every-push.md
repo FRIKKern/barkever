@@ -1,6 +1,6 @@
 # 0040 GitHub checks every push; land.mjs still lands
 
-Accepted 2026-11-10 on the lead's brief; the owner has not signed it. Task: task-4802d3c237aa7964. Replaces "No CI" in AGENTS.md and the "no CI" half of 0037's Refresh. "No bot" stays.
+Accepted 2026-11-10 on the lead's brief; the owner has not signed it. Superseded in part: [0050](0050-ci-e2e-runs-from-main-in-its-environment.md). Task: task-4802d3c237aa7964. Replaces "No CI" in AGENTS.md and the "no CI" half of 0037's Refresh. "No bot" stays.
 
 ```
 push to main, any pull request ─► .github/workflows/ci.yml      reads only, never pushes
