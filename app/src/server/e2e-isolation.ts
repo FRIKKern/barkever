@@ -57,5 +57,5 @@ export function testDataFetch(origin: string, path: string, init: RequestInit, t
 }
 
 export function listTestDatasets(origin: string, token: string): Promise<Response> {
-  return fetch(`${origin}/api/workspaces/${E2E_WORKSPACE}/projects/${E2E_PROJECT}/datasets`, {headers: headers(token), redirect: 'error'})
+  return fetch(`${origin}/api/workspaces/${E2E_WORKSPACE}/projects/${E2E_PROJECT}/datasets`, {headers: headers(token), redirect: 'error', signal: AbortSignal.timeout(10_000)})
 }

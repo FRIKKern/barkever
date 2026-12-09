@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref_name, github.sha) }}
+  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 defaults:
@@ -155,7 +155,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 60
     concurrency:
       group: e2e-main
       cancel-in-progress: false
@@ -165,14 +165,19 @@ jobs:
       BARKPARK_PROJECT: default
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 2
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        timeout-minutes: 2
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        timeout-minutes: 2
         with:
           node-version: 22
       - run: pnpm install --frozen-lockfile
+        timeout-minutes: 8
       - name: Require the e2e environment's three secrets
+        timeout-minutes: 1
         env:
           HAS_BARKEVER_E2E_EMAIL: ${{ secrets.BARKEVER_E2E_EMAIL != '' }}
           HAS_BARKEVER_E2E_PASSWORD: ${{ secrets.BARKEVER_E2E_PASSWORD != '' }}
@@ -184,8 +189,10 @@ jobs:
             exit 1
           fi
       - name: Name this run's dataset
+        timeout-minutes: 1
         run: echo "E2E_DATASET=e2e-$(date -u +%Y%m%d%H%M%S)-$GITHUB_RUN_ID$(printf %02d "$GITHUB_RUN_ATTEMPT")" | tee -a "$GITHUB_ENV"
       - name: Refuse unless Barkpark refuses both credentials barkever/production
+        timeout-minutes: 2
         working-directory: app
         env:
           BARKEVER_E2E_EMAIL: ${{ secrets.BARKEVER_E2E_EMAIL }}

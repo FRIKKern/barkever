@@ -18,9 +18,9 @@ const madeAt = (name: string) => {
 
 export const stale = (all: string[], now: number) => all.filter((n) => throwaway(n) && now - madeAt(n) > OLDER_THAN_MS).sort()
 
-export type Clock = {now(): number; pause(ms: number): Promise<unknown>}
+export type Clock = {now(): number; pause(ms: number): Promise<unknown>; deadline(ms: number): AbortSignal}
 
-const wall: Clock = {now: Date.now, pause: (ms) => new Promise((done) => setTimeout(done, ms))}
+const wall: Clock = {now: Date.now, pause: (ms) => new Promise((done) => setTimeout(done, ms)), deadline: (ms) => AbortSignal.timeout(ms)}
 
 type Answer = {documents?: number; dataset_id?: string; error?: {code?: string; details?: {reason?: string}}}
 
@@ -32,6 +32,11 @@ function parsed(body: string): Answer | undefined {
   }
 }
 
+const failure = (e: unknown, cap: number) => {
+  const err = e as {name?: string; message?: string; cause?: {code?: string}}
+  return err?.name === 'TimeoutError' ? `Barkpark did not answer within ${cap / 1000} s` : `the DELETE failed: ${err?.cause?.code ?? err?.message ?? String(e)}`
+}
+
 const busyFor = (res: Response, answer: Answer) => {
   const seconds = Number(res.headers.get('retry-after'))
   return res.status === 503 && answer.error?.details?.reason === 'dataset_delete_busy' && seconds > 0 ? seconds * 1000 : 0
@@ -41,11 +46,18 @@ export async function drop(dataset: string, send: Send, every = 2_000, cap = 10 
   if (!throwaway(dataset)) throw new Error(`only throwaway run datasets get deleted, not "${dataset}"`)
   const until = clock.now() + cap
   let run: string | undefined
+  const kept = (why: string) => ({gone: false, said: `kept ${dataset}: ${why}`})
   for (;;) {
-    const res = await send(`/v1/datasets/${dataset}${run ? `?dataset_id=${encodeURIComponent(run)}` : ''}`, {method: 'DELETE'})
-    const body = await res.text()
+    let res: Response
+    let body: string
+    try {
+      const signal = clock.deadline(Math.max(1, until - clock.now()))
+      res = await send(`/v1/datasets/${dataset}${run ? `?dataset_id=${encodeURIComponent(run)}` : ''}`, {method: 'DELETE', signal})
+      body = await res.text()
+    } catch (e) {
+      return kept(failure(e, cap))
+    }
     const answer = parsed(body)
-    const kept = (why: string) => ({gone: false, said: `kept ${dataset}: ${why}`})
     if (!answer) return kept(`Barkpark ${res.status} answered with something that is not JSON: ${body.slice(0, 400)}`)
     if (res.status === 404) return {gone: true, said: `${dataset} was already gone`}
     if (res.status === 200) return {gone: true, said: `dropped ${dataset} (${answer.documents} documents)`}
@@ -70,13 +82,14 @@ export async function dropEach(datasets: string[], one: (dataset: string) => Pro
 export const RUN_DROP_CAP_MS = 4 * 60_000
 
 export async function dropEvery(datasets: string[], one: (dataset: string) => Promise<Dropped>, say: (line: string) => void): Promise<boolean> {
-  let gone = true
+  const left: string[] = []
   for (const dataset of datasets) {
-    const {gone: dropped, said} = await one(dataset)
+    const {gone, said} = await one(dataset).catch((e: unknown) => ({gone: false, said: `kept ${dataset}: ${(e as Error)?.message ?? String(e)}`}))
     say(said)
-    gone &&= dropped
+    if (!gone) left.push(dataset)
   }
-  return gone
+  if (left.length) say(`not deleted: ${left.join(', ')}`)
+  return !left.length
 }
 
 export async function sweep(listed: Response, now: number, yes: boolean, one: (dataset: string) => Promise<Dropped>, say: (line: string) => void): Promise<boolean> {
