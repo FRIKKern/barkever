@@ -293,6 +293,22 @@ test('release signs the actual DMG, submits it, staples it and verifies it by th
   }
 })
 
+test('a rejected submission names its id and prints the notary log, whatever notarytool exits with', (t) => {
+  const args = pick({}, devId(3)).notaryArgs
+  const id = '2efe2717-52ef-43a5-96dc-0797e4ca1041'
+  const submit = ['xcrun', 'notarytool', 'submit', dmg, '--wait', '--output-format', 'json', ...args]
+  const log = ['xcrun', 'notarytool', 'log', id, ...args]
+  const printed = []
+  t.mock.method(console, 'error', (line) => printed.push(line))
+  for (const [exit, logReply] of [[0, {stdout: '{"issues":[{"message":"The binary is not signed."}]}'}], [1, {status: 1}]]) {
+    printed.length = 0
+    const {calls, run} = mockApple([['codesign', '--sign', h(3), '--timestamp', dmg], submit, log], {1: {status: exit, stdout: JSON.stringify({id, status: 'Invalid'})}, 2: logReply})
+    assert.throws(() => notarizeDmg(dmg, h(3), args, run), {message: `notarytool did not accept the DMG: submission ${id} is Invalid`})
+    assert.equal(calls.length, 3)
+    assert.match(printed.join('\n'), exit ? new RegExp(`could not fetch the log for submission ${id}`) : /The binary is not signed/)
+  }
+})
+
 function packagingCli(t, identity = '-', buildArgs = [], buildEnv = {}) {
   const root = mkdtempSync(join(tmpdir(), 'barkever-package-'))
   t.after(() => rmSync(root, {recursive: true, force: true}))

@@ -11,7 +11,8 @@ test("every job in the repo holds no write power, or is pinned with every file i
 });
 
 const SIGNING = ["APPLE_TEAM_ID", "MACOS_CERT_P12_BASE64", "MACOS_CERT_PASSWORD", "ASC_KEY_P8_BASE64", "ASC_KEY_ID", "ASC_ISSUER_ID", "APPLE_ID", "APPLE_APP_PASSWORD"];
-const TAG_ONLY = "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')";
+const TAG_ONLY = "startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')";
+const VERIFY = "node mac/scripts/release-source.mjs";
 
 function signingReaders(files) {
   return Object.entries(files).flatMap(([file, text]) => {
@@ -30,12 +31,28 @@ test("only the release sign job names a signing secret, and it deploys to the re
   assert.deepEqual(signingReaders(here.files), ["release.yml sign"]);
   const release = load(here.files["release.yml"]);
   assert.deepEqual(release.permissions, { contents: "read" });
-  assert.deepEqual(Object.keys(release.jobs), ["check", "sign"]);
-  assert.equal(release.jobs.sign.environment, "release");
-  assert.equal(release.jobs.sign.if, TAG_ONLY);
-  assert.deepEqual(keyReasons(release, release.jobs.sign).map((why) => why.replace(/^reads secret /, "")).sort(), [...SIGNING].sort());
-  assert.equal("environment" in release.jobs.check, false);
-  assert.deepEqual(keyReasons(release, release.jobs.check), []);
+  assert.deepEqual(Object.keys(release.jobs), ["unsigned", "sign"]);
+  const { sign, unsigned } = release.jobs;
+  assert.equal(sign.environment, "release");
+  assert.equal(sign.if, TAG_ONLY);
+  assert.deepEqual(sign.permissions, { contents: "read", checks: "read", statuses: "read" });
+  assert.deepEqual(keyReasons(release, sign).map((why) => why.replace(/^reads secret /, "")).sort(), [...SIGNING].sort());
+  assert.equal(unsigned.if, "${{ !startsWith(github.ref, 'refs/tags/v') }}");
+  assert.equal("environment" in unsigned, false);
+  assert.deepEqual(keyReasons(release, unsigned), []);
+});
+
+test("the sign job proves the tag commit is on main and green before any secret, and the gate sees presence only", () => {
+  const { sign } = load(here.files["release.yml"]).jobs;
+  const touches = (step) => /\bsecrets\b/.test(JSON.stringify(step));
+  const verify = sign.steps.findIndex((step) => step.run === VERIFY);
+  assert.ok(verify > 0, "the tag verification step is missing");
+  assert.ok(verify < sign.steps.findIndex(touches), "a step touches secrets before the tag verification");
+  assert.equal(sign.steps.slice(0, verify).some((step) => step.run), false);
+  assert.equal(sign.steps[0].with["fetch-depth"], 0);
+  const gate = sign.steps.find((step) => step.id === "gate");
+  assert.deepEqual(gate.env, Object.fromEntries(SIGNING.map((name) => [`HAS_${name}`, `\${{ secrets.${name} != '' }}`])));
+  assert.equal(gate.run, "node mac/scripts/release-gate.mjs");
 });
 
 test("a pull request job that reaches a signing secret any way is caught", () => {

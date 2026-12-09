@@ -92,15 +92,30 @@ function signWithElectronBuilder(options) {
   return fromBuilder('app-builder-lib/out/codeSign/macCodeSign.js').sign(options)
 }
 
+const SUBMISSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function printNotaryLog(id, notaryArgs, run) {
+  try {
+    console.error(run('xcrun', ['notarytool', 'log', id, ...notaryArgs], {sensitive: true}).stdout)
+  } catch {
+    console.error(`notarytool could not fetch the log for submission ${id}`)
+  }
+}
+
 export function notarizeDmg(dmg, hash, notaryArgs, run = runApple) {
   run('codesign', ['--sign', hash, '--timestamp', dmg])
-  const {stdout} = run('xcrun', ['notarytool', 'submit', dmg, '--wait', '--output-format', 'json', ...notaryArgs], {sensitive: true})
-  let status
+  const submitted = run('xcrun', ['notarytool', 'submit', dmg, '--wait', '--output-format', 'json', ...notaryArgs], {sensitive: true, anyExit: true})
+  let response
   try {
-    status = JSON.parse(stdout)?.status
-  } catch {
-    throw new Error('notarytool returned an invalid response')
+    response = JSON.parse(submitted.stdout)
+  } catch {}
+  const {id, status} = response ?? {}
+  if (typeof id === 'string' && SUBMISSION.test(id) && typeof status === 'string' && status !== 'Accepted') {
+    printNotaryLog(id, notaryArgs, run)
+    throw new Error(`notarytool did not accept the DMG: submission ${id} is ${status}`)
   }
+  if (submitted.status !== 0) throw new Error('xcrun notarytool failed')
+  if (response === undefined) throw new Error('notarytool returned an invalid response')
   if (status !== 'Accepted') throw new Error('notarytool did not accept the DMG')
   run('xcrun', ['stapler', 'staple', dmg])
   verifyDmg(dmg, hash, run)

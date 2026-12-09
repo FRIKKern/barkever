@@ -7,7 +7,7 @@ export const API_KEY = ['ASC_KEY_P8_BASE64', 'ASC_KEY_ID', 'ASC_ISSUER_ID']
 export const APPLE_ID = ['APPLE_ID', 'APPLE_APP_PASSWORD']
 
 export function releaseGate(env) {
-  const missing = (names) => names.filter((name) => !env[name]?.trim())
+  const missing = (names) => names.filter((name) => env[`HAS_${name}`] !== 'true')
   const notary = !missing(API_KEY).length ? 'api-key' : !missing(APPLE_ID).length ? 'apple-id' : ''
   const lacking = missing(CERTIFICATE)
   if (!lacking.length && notary) return {sign: true, notary, says: `Signing with Developer ID and notarising with the ${notary === 'api-key' ? 'App Store Connect API key' : 'Apple ID app-specific password'}.`}

@@ -11,6 +11,8 @@ on:
       - mac/scripts/build.mjs
       - mac/scripts/release-gate.mjs
       - mac/scripts/release-gate.test.mjs
+      - mac/scripts/release-source.mjs
+      - mac/scripts/release-source.test.mjs
       - mac/scripts/signature.mjs
       - mac/scripts/signing.mjs
   workflow_dispatch:
@@ -27,8 +29,8 @@ defaults:
     shell: bash
 
 jobs:
-  check:
-    if: github.event_name != 'push'
+  unsigned:
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -41,8 +43,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Test the gate and the entitlements
-        run: node --test --test-timeout=300000 mac/scripts/release-gate.test.mjs
+      - name: Test the gate, the tag check and the cleanup
+        run: node --test --test-timeout=300000 mac/scripts/release-gate.test.mjs mac/scripts/release-source.test.mjs
       - name: Dry run the skip path with no secrets
         run: node mac/scripts/release-gate.mjs
       - name: Build ad hoc
@@ -54,32 +56,43 @@ jobs:
           if-no-files-found: error
 
   sign:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     environment: release
+    permissions:
+      contents: read
+      checks: read
+      statuses: read
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22
           cache: pnpm
+
+      - name: Refuse unless the tag commit is on main and green
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node mac/scripts/release-source.mjs
+
       - run: pnpm install --frozen-lockfile
 
       - name: Check which signing secrets exist
         id: gate
         env:
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
-          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
-          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          HAS_APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID != '' }}
+          HAS_MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 != '' }}
+          HAS_MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD != '' }}
+          HAS_ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 != '' }}
+          HAS_ASC_KEY_ID: ${{ secrets.ASC_KEY_ID != '' }}
+          HAS_ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID != '' }}
+          HAS_APPLE_ID: ${{ secrets.APPLE_ID != '' }}
+          HAS_APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD != '' }}
         run: node mac/scripts/release-gate.mjs
 
       - name: Build ad hoc
@@ -92,25 +105,46 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          DEVELOPER_ID_G2_URL: https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          DEVELOPER_ID_G2_SHA256: f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a
         run: |
           set -euo pipefail
+          set +x
           umask 077
           dir="$RUNNER_TEMP/barkever-signing"
           keychain="$dir/signing.keychain-db"
           mkdir -p "$dir"
           chmod 700 "$dir"
-          password="$(openssl rand -hex 32)"
+          g2="$dir/DeveloperIDG2CA.cer"
+          if ! curl -fsSL --retry 3 --max-time 30 -o "$g2" "$DEVELOPER_ID_G2_URL"; then
+            echo "::error::could not download the Developer ID G2 intermediate from $DEVELOPER_ID_G2_URL"
+            exit 1
+          fi
+          if [[ "$(shasum -a 256 "$g2" | awk '{print $1}')" != "$DEVELOPER_ID_G2_SHA256" ]]; then
+            echo "::error::the Developer ID G2 intermediate does not match its pinned SHA-256; nothing was signed"
+            exit 1
+          fi
+          password="$(/usr/bin/openssl rand -hex 32)"
           echo "::add-mask::$password"
+          IMPORT_PASSWORD="$(/usr/bin/openssl rand -hex 32)"
+          echo "::add-mask::$IMPORT_PASSWORD"
+          export IMPORT_PASSWORD
           printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$dir/developer-id.p12"
           chmod 600 "$dir/developer-id.p12"
+          if ! /usr/bin/openssl pkcs12 -in "$dir/developer-id.p12" -passin env:MACOS_CERT_PASSWORD -nodes -out "$dir/identity.pem" 2> /dev/null; then
+            echo "::error::MACOS_CERT_PASSWORD does not open MACOS_CERT_P12_BASE64"
+            exit 1
+          fi
+          /usr/bin/openssl pkcs12 -export -in "$dir/identity.pem" -out "$dir/import.p12" -passout env:IMPORT_PASSWORD
+          rm -f "$dir/identity.pem" "$dir/developer-id.p12"
           security list-keychains -d user | xargs > "$dir/keychains"
           security create-keychain -p "$password" "$keychain"
           security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
-          security import "$dir/developer-id.p12" -k "$keychain" -f pkcs12 -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security > /dev/null
-          rm -f "$dir/developer-id.p12"
-          if curl -fsSL --max-time 30 -o "$dir/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer; then
-            security import "$dir/DeveloperIDG2CA.cer" -k "$keychain" > /dev/null || true
+          security import "$dir/import.p12" -k "$keychain" -f pkcs12 -P "$IMPORT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security > /dev/null
+          rm -f "$dir/import.p12"
+          if ! security find-certificate -a -Z "$keychain" | grep -qi "SHA-256 hash: $DEVELOPER_ID_G2_SHA256"; then
+            security import "$g2" -k "$keychain" > /dev/null
           fi
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
           xargs security list-keychains -d user -s "$keychain" < "$dir/keychains"
@@ -153,6 +187,7 @@ jobs:
           NOTARY_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           set -euo pipefail
+          set +x
           if [[ "$NOTARY" == api-key ]]; then
             export APPLE_API_KEY="$RUNNER_TEMP/barkever-signing/notary.p8" APPLE_API_KEY_ID="$ASC_KEY_ID" APPLE_API_ISSUER="$ASC_ISSUER_ID"
           else
@@ -194,7 +229,10 @@ jobs:
       - name: Remove the temporary keychain and decoded keys
         if: always()
         run: |
+          set +e
           dir="$RUNNER_TEMP/barkever-signing"
           if [[ -f "$dir/keychains" ]]; then xargs security list-keychains -d user -s < "$dir/keychains"; fi
           if [[ -f "$dir/signing.keychain-db" ]]; then security delete-keychain "$dir/signing.keychain-db"; fi
+          rm -f "$dir/developer-id.p12" "$dir/identity.pem" "$dir/import.p12" "$dir/notary.p8"
           rm -rf "$dir"
+          [[ ! -e "$dir" ]]
