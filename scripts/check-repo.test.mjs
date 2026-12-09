@@ -108,6 +108,46 @@ test("README accepts tracked image paths with suffixes and external URLs", () =>
   }), []);
 });
 
+test("README accepts tracked root-relative Markdown and picture images", () => {
+  const readme = `
+<picture>
+  <source srcset="/docs/img/hero-dark.webp 1x, /docs/img/hero-dark.webp?size=1200 2x">
+  <img src="/docs/img/hero-light.webp" srcset="/docs/img/hero-light.webp 2x">
+</picture>
+
+![Roadmap](/docs/img/roadmap.svg#preview)
+`;
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), []);
+});
+
+test("README reports a missing root-relative Markdown image", () => {
+  assert.deepEqual(checked((d) => d.write("README.md", "![Missing](/docs/img/missing.svg?size=1200#preview)")), [
+    'README.md: image target "/docs/img/missing.svg" is not a tracked file',
+  ]);
+});
+
+test("README reports missing root-relative picture and srcset images", () => {
+  const readme = `
+<picture>
+  <source srcset="/docs/img/hero-dark.webp 1x, /docs/img/missing-dark.webp 2x">
+  <img src="/docs/img/missing-light.webp" srcset="/docs/img/missing-wide.webp 2x">
+</picture>
+`;
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), [
+    'README.md: image target "/docs/img/missing-dark.webp" is not a tracked file',
+    'README.md: image target "/docs/img/missing-light.webp" is not a tracked file',
+    'README.md: image target "/docs/img/missing-wide.webp" is not a tracked file',
+  ]);
+});
+
+test("README accepts protocol-relative image URLs", () => {
+  const readme = `<img srcset="//host/x.png 2x">
+
+![External](//host/x.png)
+`;
+  assert.deepEqual(checked((d) => d.write("README.md", readme)), []);
+});
+
 test("README ignores images inside inline code spans", () => {
   const readme = [
     "![Hero](docs/img/hero-light.webp)",

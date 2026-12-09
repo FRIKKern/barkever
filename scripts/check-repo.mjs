@@ -1,16 +1,14 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
 import { extname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
+import { decodeHTMLAttribute, decodeHTMLStrict } from "entities";
 import { packNameCheck } from "./pack.mjs";
 import { secretPatterns } from "./secrets.mjs";
 
 export const IMG = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif"]);
 const words = (s) => s.replace(/```[\s\S]*?```/g, "").split(/\s+/).filter(Boolean).length;
-const appRequire = createRequire(new URL("../app/package.json", import.meta.url));
-const { decodeHTMLAttribute, decodeHTMLStrict } = createRequire(appRequire.resolve("happy-dom"))("entities");
 
 const fenceLine = /^ {0,3}(`{3,}|~{3,})(.*)$/s;
 const maxFenceLength = 255;
@@ -854,7 +852,8 @@ function* readmeImageTargets(readme) {
 }
 
 function trackedImage(target, tracked) {
-  try { return tracked.has(posix.normalize(decodeURIComponent(target))); }
+  const path = target.startsWith("/") ? target.slice(1) : target;
+  try { return tracked.has(posix.normalize(decodeURIComponent(path))); }
   catch { return false; }
 }
 
@@ -883,7 +882,7 @@ export function problems(files, read, size, tracked = new Set(files)) {
 
   if (files.includes("README.md") && !oversized.has("README.md")) {
     for (const target of readmeImageTargets(read("README.md"))) {
-      if (/^(?:[a-z][a-z\d+.-]*:|\/)/i.test(target)) continue;
+      if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(target)) continue;
       const suffix = target.search(/[?#]/);
       const path = suffix === -1 ? target : target.slice(0, suffix);
       if (!trackedImage(path, tracked)) fail("README.md", `image target ${JSON.stringify(path)} is not a tracked file`);
