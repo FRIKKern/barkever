@@ -5,6 +5,7 @@ import {join} from 'node:path'
 import {validTokens, type Budget} from './budget.ts'
 import {NONE} from './messages.mjs'
 import type {Call, Provider, Reply} from './provider.ts'
+import {verifiedCli} from './test-cli.mjs'
 
 type Answered<T> = Omit<Reply, 'data'> & {data: T; provider: string}
 
@@ -38,7 +39,7 @@ type CliExit = {code: number | null; signal: NodeJS.Signals | null; stderr: stri
 
 export function startCli(bin: string, args: string[], cwd: string | undefined, env: NodeJS.ProcessEnv, signal: AbortSignal) {
   signal.throwIfAborted()
-  const child = spawn(bin, args, {cwd, env, detached: true})
+  const child = spawn(verifiedCli(bin), args, {cwd, env, detached: true})
   let hardKill: NodeJS.Timeout | undefined
   let stderr = ''
   let spawnError: Error | undefined

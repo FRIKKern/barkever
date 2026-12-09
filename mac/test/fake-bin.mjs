@@ -1,14 +1,19 @@
 import {chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {cliDigest} from '../src/ai/test-cli.mjs'
 
 const FAKES = fileURLToPath(new URL('./fake', import.meta.url))
+const CLIS = ['claude', 'codex']
+export const fakeCliDigests = () => JSON.stringify(Object.fromEntries(CLIS.map((name) => [name, cliDigest(join(FAKES, name))])))
+
 export const PARENT_WATCH = join(FAKES, 'parent-watch.cjs')
 
 export function installFakeBin(dir, behavior) {
   mkdirSync(dir, {recursive: true})
   for (const file of readdirSync(FAKES)) copyFileSync(join(FAKES, file), join(dir, file))
-  for (const cli of ['claude', 'codex']) chmodSync(join(dir, cli), 0o755)
+  copyFileSync(new URL('../src/ai/model-test-network.cjs', import.meta.url), join(dir, 'model-test-network.cjs'))
+  for (const cli of CLIS) chmodSync(join(dir, cli), 0o755)
   const behave = (next) => writeFileSync(join(dir, 'behavior.json'), JSON.stringify(next))
   behave(behavior)
   const read = (file) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8').trim().split('\n') : [])

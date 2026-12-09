@@ -277,3 +277,50 @@ test('a runner killed with SIGKILL leaves nothing in its process group', LIMIT, 
   assert.equal(alive(-runner), false, `the group of ${runner} still runs ${GROUP_GONE_MS} ms after its runner died`)
   assert.deepEqual(rest.filter(alive), [])
 })
+
+test('own-tmp removes provider credentials and configuration before spawning its command', () => {
+  const token = ['sk', 'ant', 's'.repeat(35)].join('-')
+  const supplied = {
+    ANTHROPIC_API_KEY: 'synthetic-key',
+    ANTHROPIC_BASE_URL: 'https://endpoint.invalid',
+    OPENAI_ORG_ID: 'synthetic-org',
+    GEMINI_API_KEY: '',
+    AWS_SESSION_TOKEN: 'synthetic-session',
+    INNOCENT_NAME: token,
+  }
+  const kept = {BARKPARK_TOKEN: 'synthetic-barkpark-login', USER: 'fixture-user'}
+  const input = Object.keys({...supplied, ...kept})
+  const script = `console.log(JSON.stringify(Object.fromEntries(JSON.parse(process.argv[1]).map((key) => [key, process.env[key]]))))`
+  const result = spawnSync('node', [OWN, 'node', '-e', script, JSON.stringify(input)], {
+    env: {...process.env, ...supplied, ...kept},
+    encoding: 'utf8',
+  })
+  assert.equal(result.status, 0)
+  assert.equal(result.stdout.trim() === JSON.stringify(kept), true, 'child must see only the permitted fixture variables')
+})
+
+test('a test that tries a provider connection fails before DNS even if it catches the refusal', () => {
+  const file = join(temp, 'model-egress.test.cjs')
+  writeFileSync(file, `
+const {test} = require('node:test')
+const https = require('node:https')
+test('attempts model egress', () => {
+  try {
+    const req = https.get('https://api.openai.com/v1/models', {lookup(host, options, callback) {
+      console.log('DNS reached')
+      queueMicrotask(() => callback(new Error('fixture stops before DNS')))
+    }})
+    req.on('error', () => {})
+  } catch {}
+})
+`)
+  const run = spawnSync('node', [OWN, 'node', '--test', file], {
+    env: {...process.env, NODE_TEST_CONTEXT: undefined, NODE_OPTIONS: undefined},
+    encoding: 'utf8',
+    timeout: 5000,
+  })
+  assert.ifError(run.error)
+  assert.equal(run.status, 1, run.stdout + run.stderr)
+  assert.match(run.stdout + run.stderr, /model test guard: refused a connection/)
+  assert.doesNotMatch(run.stdout + run.stderr, /DNS reached/)
+})

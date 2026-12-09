@@ -4,6 +4,7 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync}
 import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
 import {test, type TestContext} from 'node:test'
+import {fileURLToPath} from 'node:url'
 import {setTimeout as delay} from 'node:timers/promises'
 import {budget} from './ai/budget.ts'
 import {claude} from './ai/claude.ts'
@@ -11,6 +12,7 @@ import {codex, GRACE_MS} from './ai/codex.ts'
 import {firstAnswer, SPENT} from './ai/first-answer.ts'
 import type {Call, Provider} from './ai/provider.ts'
 import {aiSwitch} from './ai/switch.ts'
+import {allowUnitTestCli} from './ai/test-cli.mjs'
 
 const request = {system: '', prompt: 'Synthetic prompt', schema: {}, timeoutMs: 5000}
 
@@ -20,12 +22,22 @@ function temp(t: TestContext) {
   return dir
 }
 
-function fake(t: TestContext, cli: 'claude' | 'codex', script: string) {
+const credentialGuard = fileURLToPath(new URL('../test/fake/model-test-env.cjs', import.meta.url))
+const networkGuard = fileURLToPath(new URL('./ai/model-test-network.cjs', import.meta.url))
+
+function fake(t: TestContext, cli: 'claude' | 'codex', script: string, interpreter = '/usr/bin/env node') {
   const dir = temp(t)
   const cwd = join(dir, 'cwd')
   mkdirSync(cwd)
   const bin = join(dir, cli)
-  writeFileSync(bin, `#!/usr/bin/env node
+  writeFileSync(bin, `#!${interpreter}
+const {credentialRefusal} = require(${JSON.stringify(credentialGuard)})
+require(${JSON.stringify(networkGuard)})
+const credential = credentialRefusal(process.argv.slice(2))
+if (credential) {
+  console.error('fake ${cli}: refused, ' + credential)
+  process.exit(1)
+}
 const fs = require('node:fs')
 const dir = __dirname
 const write = (name, data) => fs.writeFileSync(dir + '/' + name, String(data))
@@ -37,6 +49,7 @@ const split = (stream, text) => {
 }
 ${script}
 `, {mode: 0o700})
+  allowUnitTestCli(bin)
   const call: Call = {...request, cwd, env: {HOME: dir, PATH: dirname(process.execPath)}}
   return {dir, bin, call, provider: {claude, codex}[cli](bin)}
 }
@@ -214,10 +227,10 @@ test('Codex times out when a child closes both streams and keeps running', async
 })
 
 test('Codex reports a spawn failure with no timeout left behind', async (t) => {
-  const cli = fake(t, 'codex', '')
+  const cli = fake(t, 'codex', '', '/nonexistent/barkever-test-interpreter')
   const scheduled = t.mock.method(globalThis, 'setTimeout')
   const cleared = t.mock.method(globalThis, 'clearTimeout')
-  await assert.rejects(codex(join(cli.dir, 'absent')).run(cli.call), {code: 'ENOENT'})
+  await assert.rejects(cli.provider.run(cli.call), {code: 'ENOENT'})
   const deadline = scheduled.mock.calls.find(({arguments: [, ms]}) => ms === cli.call.timeoutMs)
   assert.ok(deadline)
   assert.ok(cleared.mock.calls.some(({arguments: [timer]}) => timer === deadline.result))

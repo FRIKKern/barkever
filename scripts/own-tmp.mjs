@@ -2,6 +2,8 @@ import {spawn} from 'node:child_process'
 import {appendFileSync, mkdirSync, mkdtempSync, rmSync} from 'node:fs'
 import {constants, tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {scrubModelEnv} from '../mac/test/fake/model-test-env.cjs'
 import {REPORTER, reportDir} from './test-report.mjs'
 
 const GRACE_MS = 2000
@@ -31,6 +33,7 @@ if (!cmd || (asked && !(deadline <= 2147483647))) {
   console.error('usage: node scripts/own-tmp.mjs [--deadline=<1 to 2147483647 ms>] <command> [args...]')
   process.exit(2)
 }
+const env = scrubModelEnv(process.env)
 const dir = reportDir()
 const reports = Boolean(dir) && cmd === 'node' && args.includes('--test') && !process.env.BARKEVER_TEST_REPORTING
 const run = reports
@@ -38,10 +41,14 @@ const run = reports
   : args
 if (reports) {
   mkdirSync(dir, {recursive: true})
-  appendFileSync(join(dir, `${process.pid}.run.jsonl`), `${JSON.stringify({kind: 'run', argv: [cmd, ...run], nodeOptions: process.env.NODE_OPTIONS ?? '', cwd: process.cwd()})}\n`)
+  appendFileSync(join(dir, `${process.pid}.run.jsonl`), `${JSON.stringify({kind: 'run', argv: [cmd, ...run], nodeOptions: env.NODE_OPTIONS ?? '', cwd: process.cwd()})}\n`)
+}
+if ((cmd === 'node' && args.includes('--test')) || cmd === 'playwright') {
+  const guard = fileURLToPath(new URL('../mac/src/ai/model-test-network.cjs', import.meta.url))
+  env.NODE_OPTIONS = [`--require=${JSON.stringify(guard)}`, env.NODE_OPTIONS].filter(Boolean).join(' ')
 }
 const root = mkdtempSync(join(tmpdir(), 'barkever-run-'))
-child = spawn(cmd, run, {stdio: 'inherit', detached: true, env: {...process.env, TMPDIR: `${root}/`, ...(reports ? {BARKEVER_TEST_REPORTING: '1'} : {})}})
+child = spawn(cmd, run, {stdio: 'inherit', detached: true, env: {...env, TMPDIR: `${root}/`, ...(reports ? {BARKEVER_TEST_REPORTING: '1'} : {})}})
 const done = (code) => {
   group('SIGKILL')
   rmSync(root, {recursive: true, force: true, maxRetries: 5})

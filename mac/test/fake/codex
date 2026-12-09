@@ -1,18 +1,25 @@
 #!/usr/bin/env node
 const {readdirSync, readFileSync, writeFileSync} = require('node:fs')
 const {join, relative} = require('node:path')
-const {behavior, credentialRefusal, hangs, record, refusal, reply} = require('./answer.cjs')
+const {behavior, hangs, record, refusal, reply} = require('./answer.cjs')
+const {credentialRefusal} = require('./model-test-env.cjs')
+require('./model-test-network.cjs')
 
 const args = process.argv.slice(2)
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
 const fail = (why) => out({type: 'turn.failed', error: {message: why}})
-const credential = credentialRefusal('codex', args)
+const credential = credentialRefusal(args)
 if (credential) {
-  fail(credential)
+  fail(`fake codex: refused, ${credential}`)
   process.exitCode = 1
   return
 }
 
+if (behavior('codex') === 'crash') {
+  console.error('boom')
+  process.exitCode = 3
+  return
+}
 const hang = hangs('codex')
 const joined = args.join(' ')
 const OFF = ['shell_tool', 'unified_exec', 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'multi_agent', 'hooks', 'view_image', 'skill_search', 'tool_suggest', 'goals', 'sleep_tool']

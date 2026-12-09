@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os'
 import {dirname, join} from 'node:path'
 import {after} from 'node:test'
 import {installFakeBin, PARENT_WATCH, type FakeBehavior} from '../../test/fake-bin.mjs'
+import {allowUnitTestCli} from './test-cli.mjs'
 
 const DOORS = [
   '.claude/settings.json',
@@ -68,5 +69,7 @@ export {PARENT_WATCH} from '../../test/fake-bin.mjs'
 if (UNIT) createRequire(import.meta.url)(PARENT_WATCH)
 
 export function fakeBin(behavior: FakeBehavior = {}, {dir = testDir('barkever-fake-bin-', reap), home = ownerHome()} = {}) {
-  return {dir, home, ...installFakeBin(dir, behavior)}
+  const installed = installFakeBin(dir, behavior)
+  if (UNIT) for (const cli of ['claude', 'codex']) allowUnitTestCli(join(dir, cli))
+  return {dir, home, ...installed}
 }

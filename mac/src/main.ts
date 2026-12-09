@@ -44,6 +44,8 @@ function open(origin: string) {
 }
 
 async function start() {
+  if (process.env.BARKEVER_E2E === '1' || process.env.BARKEVER_TEST_AI_BIN !== undefined)
+    (await import('./ai/model-test-network.cjs')).allowTestBarkpark(process.env.BARKPARK_URL ?? '')
   await app.whenReady()
   const data = app.getPath('userData')
   const path = knownPath()
