@@ -147,7 +147,7 @@ async function exchange(session: string): Promise<Approved | Stopped> {
     if (!fleet.ok || !box || !text(box.id)) return failed(`${email} has no access to ${host} through Barkpark Cloud. Use email and password instead.`)
     const team = text((box.team as {id?: unknown} | null | undefined)?.id)
     const minted = await call(`${cloud}/v1/barkparks/${encodeURIComponent(text(box.id))}/app-token`, {method: 'POST', bearer: session, json: {workspace}, headers: team ? {'x-barkpark-team': team} : {}})
-    if (!minted.ok || !usableToken(minted.body.token)) return failed(mintRefusal(minted, host, noAccess))
+    if (!minted.ok || !usableToken(minted.body.token)) return failed(mintRefusal(minted, host, workspace, noAccess))
     const token = minted.body.token
     const open = await reachable(token).catch(async (cause: unknown) => {
       await revoke(token)
@@ -165,8 +165,9 @@ async function exchange(session: string): Promise<Approved | Stopped> {
   }
 }
 
-function mintRefusal(res: Reply, host: string, noAccess: string): string {
+function mintRefusal(res: Reply, host: string, workspace: string, noAccess: string): string {
   const code = text(res.body.error)
+  if (code === 'invalid_workspace') return `This app’s Barkpark workspace setting (“${workspace}”) isn’t valid. Use email and password, and tell whoever set up Barkever.`
   if (res.status === 429) return 'Too many sign-ins just now. Wait a minute, then try again.'
   if (code === 'suspended') return `${host} is suspended, so Barkpark Cloud can’t sign you in to it.`
   if (code === 'not_live') return `${host} isn’t running yet. Try again later, or use email and password.`

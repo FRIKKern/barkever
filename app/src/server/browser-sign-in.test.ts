@@ -183,12 +183,22 @@ test('a token that cannot open the Barkever workspace is revoked and reported', 
   assert.equal(paths(calls).at(-1), 'DELETE cloud:/v1/auth/logout')
 })
 
-test('a Cloud that cannot mint for this instance says to use email and password', async (t) => {
-  world(t, {poll: [approved()], mint: () => Response.json({error: 'app_token_unsupported'}, {status: 409})})
-  const s = await started()
-  const step = await after(t, 5, s.flow)
-  assert.match((step as {message: string}).message, /use email and password/i)
-})
+const mintRefusals: [string, number, string][] = [
+  ['workspace_forbidden', 403, 'You don’t have access to the Barkever workspace on box.invalid. Use email and password instead.'],
+  ['invalid_workspace', 422, 'This app’s Barkpark workspace setting (“barkever”) isn’t valid. Use email and password, and tell whoever set up Barkever.'],
+  ['app_token_unsupported', 409, 'Barkpark Cloud can’t sign this app in to box.invalid yet. Use email and password instead.'],
+]
+for (const [code, status, message] of mintRefusals) {
+  test(`Cloud refusing the app token with ${status} ${code} explains it and keeps nothing`, async (t) => {
+    const calls = world(t, {poll: [approved()], mint: () => Response.json({error: code}, {status})})
+    const s = await started()
+    const step = await after(t, 5, s.flow)
+    assert.deepEqual(step, {state: 'stopped', why: 'failed', message})
+    assert.deepEqual(kept, [])
+    assert.ok(!paths(calls).some((p) => p.startsWith('HEAD box:')))
+    assert.equal(paths(calls).at(-1), 'DELETE cloud:/v1/auth/logout')
+  })
+}
 
 test('a Cloud that refuses the Barkever workspace says so and offers email and password', async (t) => {
   const calls = world(t, {poll: [approved()], mint: () => Response.json({error: 'not_found'}, {status: 404})})
