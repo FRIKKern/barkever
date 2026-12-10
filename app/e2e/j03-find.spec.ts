@@ -106,7 +106,33 @@ test('J03: a numeric query in a search URL survives opening a result and Back', 
   await expect(rows(page).filter({hasText: 'Weekly sync, week 42'}).locator('.row-title mark')).toHaveText('42')
 })
 
+const QUIET_MS = 500
+const SETTLE_LIMIT_MS = 30_000
+
+const settled = (page: Page) =>
+  page.evaluate(
+    ({quietMs, limitMs}) =>
+      new Promise<number[]>((done, fail) => {
+        const long: number[] = []
+        let quiet = 0
+        const end = () => (watch.disconnect(), clearTimeout(quiet), clearTimeout(limit))
+        const calm = () => {
+          clearTimeout(quiet)
+          quiet = window.setTimeout(() => (end(), done(long)), quietMs)
+        }
+        const watch = new PerformanceObserver((list) => {
+          for (const e of list.getEntries()) long.push(Math.round(e.duration))
+          calm()
+        })
+        const limit = window.setTimeout(() => (end(), fail(new Error(`the page never went ${quietMs} ms without a long task in ${limitMs} ms: ${long.join(', ')} ms`))), limitMs)
+        watch.observe({type: 'longtask'})
+        calm()
+      }),
+    {quietMs: QUIET_MS, limitMs: SETTLE_LIMIT_MS},
+  )
+
 async function timed(page: Page, queries: string[], what: string) {
+  const before = await settled(page)
   await firstResults(page, 'warm')
   const ms: Record<string, number> = {}
   for (const q of queries) {
@@ -115,7 +141,7 @@ async function timed(page: Page, queries: string[], what: string) {
   }
   const sorted = Object.values(ms).sort((a, b) => a - b)
   const at = (p: number) => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]
-  const line = `search first results at ${FIND_NOTES} notes, ${what}: p50 ${at(0.5)} ms, p95 ${at(0.95)} ms, max ${sorted.at(-1)} ms (${queries.length} queries) · ${Object.entries(ms).map(([q, t]) => `${q} ${t}`).join(' · ')}`
+  const line = `search first results at ${FIND_NOTES} notes, ${what}: p50 ${at(0.5)} ms, p95 ${at(0.95)} ms, max ${sorted.at(-1)} ms (${queries.length} queries) · ${Object.entries(ms).map(([q, t]) => `${q} ${t}`).join(' · ')} · timed after ${QUIET_MS} ms with no long task; long tasks before that: ${before.join(', ') || 'none'} ms`
   console.log(line)
   test.info().annotations.push({type: 'J03 timing', description: line})
   return at(0.95)
@@ -130,6 +156,7 @@ test(`J03 speed with a note open: the list stays a window, the open note stays p
   await synced(page)
   await page.goto(`${ORIGIN}/?n=fx-note-03`)
   await expect(page.getByTestId('title')).toHaveValue('Harbor redesign: content plan')
+  await expect(page.getByTestId('canvas').locator('[contenteditable="true"]').first()).toBeAttached({timeout: 30_000})
   expect(await timed(page, OPEN_QUERIES, 'note open')).toBeLessThan(BUDGET_MS)
   await firstResults(page, 'a')
   const open = page.locator('[data-testid="note-row"][data-note-id="fx-note-03"]')
