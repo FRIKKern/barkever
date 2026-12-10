@@ -1,0 +1,102 @@
+name: j10
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: j10
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+
+jobs:
+  j10:
+    if: github.repository == 'FRIKKern/barkever' && github.ref == 'refs/heads/main'
+    environment: e2e
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    env:
+      BARKPARK_URL: https://guerrilla.barkpark.cloud
+      BARKPARK_WORKSPACE: barkever-test
+      BARKPARK_PROJECT: default
+      J10_MINUTES: "60"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 2
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        timeout-minutes: 2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        timeout-minutes: 2
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+        timeout-minutes: 8
+      - name: Require the e2e environment's three secrets
+        timeout-minutes: 1
+        env:
+          HAS_BARKEVER_E2E_EMAIL: ${{ secrets.BARKEVER_E2E_EMAIL != '' }}
+          HAS_BARKEVER_E2E_PASSWORD: ${{ secrets.BARKEVER_E2E_PASSWORD != '' }}
+          HAS_BARKEVER_E2E_BARKPARK_TOKEN: ${{ secrets.BARKEVER_E2E_BARKPARK_TOKEN != '' }}
+        run: |
+          missing=$(env | sed -n 's/^HAS_\(.*\)=false$/\1/p' | sort | xargs)
+          if [[ -n "$missing" ]]; then
+            echo "::error::j10 did not run: the e2e environment lacks $missing, so no dataset was made" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Name this run's dataset
+        timeout-minutes: 1
+        run: echo "J10_DATASET=j10-$(date -u +%Y%m%d%H%M%S)-$GITHUB_RUN_ID$(printf %02d "$GITHUB_RUN_ATTEMPT")" | tee -a "$GITHUB_ENV"
+      - name: Refuse unless Barkpark refuses both credentials barkever/production
+        timeout-minutes: 2
+        working-directory: app
+        env:
+          BARKEVER_E2E_EMAIL: ${{ secrets.BARKEVER_E2E_EMAIL }}
+          BARKEVER_E2E_PASSWORD: ${{ secrets.BARKEVER_E2E_PASSWORD }}
+          BARKEVER_E2E_BARKPARK_TOKEN: ${{ secrets.BARKEVER_E2E_BARKPARK_TOKEN }}
+        run: node --require ../mac/src/ai/model-test-network.cjs --experimental-strip-types --no-warnings e2e/production-guard.ts
+      - name: j10
+        id: j10
+        timeout-minutes: 75
+        env:
+          BARKEVER_E2E_EMAIL: ${{ secrets.BARKEVER_E2E_EMAIL }}
+          BARKEVER_E2E_PASSWORD: ${{ secrets.BARKEVER_E2E_PASSWORD }}
+          BARKEVER_E2E_BARKPARK_TOKEN: ${{ secrets.BARKEVER_E2E_BARKPARK_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/j10"
+          pnpm j10 2>&1 | tee "$RUNNER_TEMP/j10/run.log"
+      - name: Write the J10 report
+        if: always() && env.J10_DATASET != ''
+        timeout-minutes: 1
+        env:
+          OUTCOME: ${{ steps.j10.outcome }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/report"
+          {
+            echo "j10 $OUTCOME on $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT, dataset $J10_DATASET, J10_MINUTES $J10_MINUTES"
+            grep -E '^J10 |^ +[0-9]+ (passed|failed|flaky|skipped|interrupted|did not run)|^ +Error: ' "$RUNNER_TEMP/j10/run.log" || true
+          } | tee "$RUNNER_TEMP/report/j10-report.txt" "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && env.J10_DATASET != ''
+        timeout-minutes: 2
+        with:
+          name: ${{ env.J10_DATASET }}
+          path: ${{ runner.temp }}/report
+          retention-days: 30
+      - name: Delete this run's dataset
+        if: always() && env.J10_DATASET != ''
+        timeout-minutes: 10
+        working-directory: app
+        env:
+          BARKEVER_E2E_BARKPARK_TOKEN: ${{ secrets.BARKEVER_E2E_BARKPARK_TOKEN }}
+        run: node --require ../mac/src/ai/model-test-network.cjs --experimental-strip-types --no-warnings e2e/j10/drop-run.ts

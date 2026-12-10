@@ -148,7 +148,7 @@ const e2eReaders = (files) =>
 const fromMain = (github) => Function("github", `return ${GATE.slice(3, -2).replaceAll("==", "===")}`)(github);
 
 test("only ci's e2e job names an e2e credential, and it reaches them through the e2e environment", () => {
-  assert.deepEqual(e2eReaders(here.files), ["ci.yml e2e"]);
+  assert.deepEqual(e2eReaders(here.files), ["ci.yml e2e", "j10.yml j10"]);
   const ci = load(here.files["ci.yml"]);
   const { "e2e-gate": gate, e2e } = ci.jobs;
   assert.equal(e2e.environment, "e2e");
@@ -208,12 +208,52 @@ test("e2e fails on a missing secret, names a unique dataset, refuses unless prod
   assert.ok([...steps.slice(0, has), steps[name]].every((step) => !JSON.stringify(step).includes("secrets")));
 });
 
+test("j10 runs only from a dispatch on main in this repo, through the e2e environment, reads nothing else, and deletes its dataset whatever happened", () => {
+  const text = here.files["j10.yml"];
+  const workflow = load(text);
+  const { j10 } = workflow.jobs;
+  assert.deepEqual(Object.keys(workflow.jobs), ["j10"]);
+  assert.deepEqual(workflow.on, { workflow_dispatch: null });
+  assert.deepEqual(workflow.permissions, {});
+  assert.deepEqual(j10.permissions, { contents: "read" });
+  assert.equal(j10.environment, "e2e");
+  assert.equal(j10.if, GATE.slice(4, -3));
+  assert.deepEqual(keyReasons(workflow, j10), []);
+  assert.doesNotMatch(text, /inputs\.|event_name|ref_name|cache:|secrets: inherit/);
+  assert.deepEqual(j10.env, { BARKPARK_URL: "https://guerrilla.barkpark.cloud", BARKPARK_WORKSPACE: "barkever-test", BARKPARK_PROJECT: "default", J10_MINUTES: "60" });
+  const { steps } = j10;
+  const at = (run) => steps.findIndex((step) => step.run === run);
+  const has = steps.findIndex((step) => step.env && Object.keys(step.env).every((k) => k.startsWith("HAS_")));
+  const name = at('echo "J10_DATASET=j10-$(date -u +%Y%m%d%H%M%S)-$GITHUB_RUN_ID$(printf %02d "$GITHUB_RUN_ATTEMPT")" | tee -a "$GITHUB_ENV"');
+  const guard = at("node --require ../mac/src/ai/model-test-network.cjs --experimental-strip-types --no-warnings e2e/production-guard.ts");
+  const suite = steps.findIndex((step) => step.id === "j10");
+  const upload = steps.findIndex((step) => step.uses?.startsWith("actions/upload-artifact@"));
+  const drop = at("node --require ../mac/src/ai/model-test-network.cjs --experimental-strip-types --no-warnings e2e/j10/drop-run.ts");
+  assert.ok(has >= 0 && has < name && name < guard && guard < suite && suite < upload && upload < drop, JSON.stringify({ has, name, guard, suite, upload, drop }));
+  assert.deepEqual(steps[has].env, Object.fromEntries(E2E.map((n) => [`HAS_${n}`, `\${{ secrets.${n} != '' }}`])));
+  assert.match(steps[has].run, /exit 1/);
+  assert.match(steps[suite].run, /^mkdir -p "\$RUNNER_TEMP\/j10"\npnpm j10 2>&1 \| tee "\$RUNNER_TEMP\/j10\/run\.log"\n$/);
+  assert.equal(steps[upload].with.path, "${{ runner.temp }}/report");
+  assert.equal(drop, steps.length - 1);
+  const minutes = steps.map((step) => step["timeout-minutes"]);
+  assert.ok(minutes.every((m) => Number.isInteger(m) && m > 0), JSON.stringify(minutes));
+  assert.ok(minutes[suite] >= 75 && minutes[drop] === 10, JSON.stringify(minutes));
+  assert.ok(minutes.reduce((a, b) => a + b) <= j10["timeout-minutes"], `${minutes.join(" + ")} > the job's timeout`);
+  const secrets = (names) => Object.fromEntries(names.map((n) => [n, `\${{ secrets.${n} }}`]));
+  assert.deepEqual(steps[guard].env, secrets(E2E));
+  assert.deepEqual(steps[suite].env, secrets(E2E));
+  assert.equal("if" in steps[guard] || "if" in steps[suite], false);
+  for (const after of steps.slice(suite + 1)) assert.equal(after.if, "always() && env.J10_DATASET != ''");
+  assert.deepEqual(steps[drop].env, secrets(["BARKEVER_E2E_BARKPARK_TOKEN"]));
+  assert.ok(steps.filter((_, i) => ![has, guard, suite, drop].includes(i)).every((step) => !JSON.stringify(step).includes("secrets")));
+});
+
 test("a pull request job that reaches an e2e credential any way is caught", () => {
   const pr = (body) => withFile("pr.yml", `on: pull_request\npermissions:\n  contents: read\njobs:\n  leak:\n    runs-on: ubuntu-latest\n${body}`);
   for (const body of [
     "    steps:\n      - env: { K: '${{ secrets.BARKEVER_E2E_PASSWORD }}' }\n        run: echo\n",
     "    steps:\n      - env: { K: \"${{ secrets['BARKEVER_E2E_BARKPARK_TOKEN'] }}\" }\n        run: echo\n",
     "    steps:\n      - env: { K: '${{ toJSON(secrets) }}' }\n        run: echo\n",
-  ]) assert.deepEqual(e2eReaders(pr(body)), ["ci.yml e2e", "pr.yml leak"], body);
-  assert.deepEqual(e2eReaders(withFile("pr.yml", "on: pull_request\njobs:\n  leak:\n    uses: ./.github/workflows/ci.yml\n    secrets: inherit\n")), ["ci.yml e2e", "pr.yml leak"]);
+  ]) assert.deepEqual(e2eReaders(pr(body)), ["ci.yml e2e", "j10.yml j10", "pr.yml leak"], body);
+  assert.deepEqual(e2eReaders(withFile("pr.yml", "on: pull_request\njobs:\n  leak:\n    uses: ./.github/workflows/ci.yml\n    secrets: inherit\n")), ["ci.yml e2e", "j10.yml j10", "pr.yml leak"]);
 });
