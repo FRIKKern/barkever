@@ -1,13 +1,23 @@
 import {expect, test, type BrowserContext, type Page} from '@playwright/test'
 import {ACCOUNT, sessionToken} from './account'
 import {fixtureToken} from './backend.ts'
-import {prefIds as ids} from './fixtures-cleanup'
+import {barkpark, DATASET, prefIds as ids} from './fixtures-cleanup'
 import {capture, servedFiles, serverSecrets} from './leaks'
 import {exactLeaks, leaks, masked} from './needles'
 
 const FAKE_TOKEN = `bpcanary_${'Z'.repeat(43)}`
 
 const session = async (context: BrowserContext) => (await context.cookies()).find((c) => c.name === 'bk_session')
+
+async function seenByBoth(writer: string, reader: string) {
+  const key = `/v1/prefs/${DATASET}/barkever.e2e-identity`
+  const mark = {v: 1, ids: [`${Date.now()}-${Math.random()}`]}
+  const put = await barkpark(key, {method: 'PUT', body: JSON.stringify({value: mark})}, writer)
+  expect(put.status).toBe(200)
+  const got = await barkpark(key, {}, reader)
+  expect(got.status).toBe(200)
+  return JSON.stringify(((await got.json()) as {value: unknown}).value) === JSON.stringify(mark)
+}
 
 async function signIn(page: Page, password: string) {
   await page.getByLabel('Email').fill(ACCOUNT.email)
@@ -88,6 +98,7 @@ test.describe('signed out', () => {
 test('P3f: prefs read and write as the signed-in user, not as the fixture token', async ({page, context}) => {
   const token = sessionToken((await session(context))!.value)!
   const fixture = fixtureToken()
+  expect(await seenByBoth(fixture, token), 'BARKEVER_E2E_BARKPARK_TOKEN must belong to another Barkpark user than BARKEVER_E2E_EMAIL, or the fixture prefs are the signed-in prefs').toBe(false)
   const fixturePrefs = () => Promise.all([ids(fixture, 'shortcuts'), ids(fixture, 'recents')])
   const fixtureBefore = await fixturePrefs()
 

@@ -24,7 +24,7 @@ npm run prepush   # guard, tests, e2e + a secret scan; no longer part of a land
 | Path | Credential | Scope |
 |---|---|---|
 | Browser sign-in | `BARKEVER_E2E_EMAIL` and `BARKEVER_E2E_PASSWORD` | Synthetic account seated only in `barkever-test` |
-| Seed, probes and cleanup | `BARKEVER_E2E_BARKPARK_TOKEN` | A synthetic user's token, admin of `barkever-test` only: seeding writes schemas, cleanup deletes datasets |
+| Seed, probes and cleanup | `BARKEVER_E2E_BARKPARK_TOKEN` | A second synthetic user's token, never the `BARKEVER_E2E_EMAIL` account's, admin of `barkever-test` only: seeding writes schemas, cleanup deletes datasets. Prefs are per user, so P3f needs two users |
 
 Set `BARKPARK_URL` and the three E2E variables in `app/.env.local` or the runner environment. The suites select `barkever-test/default` and a synthetic dataset. Leave `BARKPARK_WORKSPACE`, `BARKPARK_PROJECT` and `BARKPARK_DATASET` unset in the shell to let the suites choose them. For dev, set `BARKPARK_DATASET` in `app/.env.local` to choose a dataset in `barkever/default`.
 
