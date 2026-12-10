@@ -16,6 +16,7 @@ import {AiBar, AiBody, AiEditButton, AiPrompt} from './AiEdit'
 import {useAi} from './local-prefs'
 import {useAiEdit} from './use-ai-edit'
 import {BodyCanvas, type BodyHandle} from './BodyCanvas'
+import {UnreadableBody} from './UnreadableNote'
 import {ConflictView} from './ConflictView'
 import type {BackStep} from './history'
 import {Icon} from './icons'
@@ -77,7 +78,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
   }
 
   const label = LABEL[status]
-  const canEdit = !!bridge() && aiOn
+  const canEdit = !!bridge() && aiOn && !note.unreadable
   const ready = !edit.run && !prompting && editable(note.blocks, picked).length > 0
   const run = (instruction: string) => {
     setPrompting(false)
@@ -158,7 +159,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
           <ConflictView note={note} w={w} s={s} onKeep={() => (lastKey.current = 0)} />
           {edit.run && <AiBody s={s} edit={{...edit, run: edit.run}} title={linker.title} />}
           <div hidden={!!edit.run}>
-            <BodyCanvas note={note} s={s} handle={body} linker={linker} toTitle={() => titleRef.current?.focus()} />
+            {note.unreadable ? <UnreadableBody note={note} s={s} title={linker.title} /> : <BodyCanvas note={note} s={s} handle={body} linker={linker} toTitle={() => titleRef.current?.focus()} />}
           </div>
         </article>
       </div>

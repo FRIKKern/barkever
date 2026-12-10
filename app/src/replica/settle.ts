@@ -1,6 +1,6 @@
 import {db, deviceId, NOTE_STORES, stored, type Entry, type Failure, type LocalNote} from './db'
 import {baseFor, preserveBlind, reconcile, sameContent} from './merge'
-import {toRow, type Doc, type DocType, type NoteDoc, type NotebookDoc} from './note'
+import {toRow, withRawBody, type Doc, type DocType, type NoteDoc, type NotebookDoc} from './note'
 import {notify} from './bus'
 import {madeKey, touchedByOthers} from './made'
 import {writerOf} from './sign'
@@ -45,7 +45,7 @@ async function settleNote(id: string, theirs: NoteDoc | null, decide: Decide, an
       return
     }
     const moved = !note || !sameContent(note, next)
-    void notes.put({...next, _gen: (note?._gen ?? 0) + (moved ? 1 : 0)})
+    void notes.put({...withRawBody(next, theirs?._rawBody), _gen: (note?._gen ?? 0) + (moved ? 1 : 0)})
     void rows.put(toRow(next))
   }
   const at = Date.now()

@@ -1,5 +1,5 @@
 import {isListType} from '../lib/model'
-import type {DocType} from '../replica/note'
+import {fromServer, type Doc, type DocType} from '../replica/note'
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const isString = (value: unknown): value is string => typeof value === 'string'
@@ -95,6 +95,13 @@ function blockAsRead(value: unknown, nested = false): unknown {
 export function notArraysAsNoInlines<T>(doc: T): T {
   if (!isRecord(doc) || !isRecord(doc.body) || !Array.isArray(doc.body.blocks)) return doc
   return {...doc, body: {...doc.body, blocks: doc.body.blocks.map((block) => blockAsRead(block))}}
+}
+
+export function readServerRow(row: Record<string, unknown>): {read: Record<string, unknown>; doc: Doc} {
+  const read = notArraysAsNoInlines(row)
+  const doc = fromServer(read)
+  const malformed = doc._type === 'note' && JSON.stringify(read.body) !== JSON.stringify(row.body)
+  return {read, doc: malformed ? {...doc, _rawBody: structuredClone(row.body)} : doc}
 }
 
 const conflict = (value: unknown) => isRecord(value) && nonemptyString(value._key) && isString(value.at) && strings(value.clash)

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {newDevice, use} from '../chaos/fake-db.ts'
 import {answer} from '../chaos/fake-remote.ts'
+import {blockText, itemsOf, itemText} from '../lib/model.ts'
 import {toNote} from '../lib/note-docs.ts'
 import {onChange, type Change} from '../replica/bus.ts'
 import type {Entry} from '../replica/db.ts'
@@ -177,9 +178,11 @@ test('refetch stores content and inline children that are not arrays as no inlin
       [{type: 'strong', children: [{type: 'text', value: 42}, {type: 'link', children: []}]}],
       {content: [text('Pier')], children: [{type: 'list', items: [[{type: 'strong', children: []}]]}]},
     ]},
-  ]), _gen: 1})
+  ]), _rawBody: odd.body, _gen: 1})
   const shown = toNote(d.stores.notes.get('odd') as NoteDoc)
-  assert.equal(shown.blocks.length, 5)
+  assert.equal(shown.unreadable, true)
+  assert.deepEqual(shown.blocks.slice(0, 4).map(blockText), ['', 'Fallback', '', 'Rope stays.'])
+  assert.deepEqual(itemsOf(shown.blocks[4]).slice(0, 2).map((it) => itemText(it, () => undefined)), ['', 'Item line'])
 })
 
 test('a malformed notebook keeps an omitted notebook in place', async () => {

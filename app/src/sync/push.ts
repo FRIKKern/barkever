@@ -2,11 +2,11 @@ import {db, deviceId, stored, type Entry} from '../replica/db'
 import {ack, fail} from '../replica/settle'
 import {same, sameContent} from '../replica/merge'
 import {sign, writerOf} from '../replica/sign'
-import {bare, content, fromServer, NOTE_FIELDS, type NoteDoc} from '../replica/note'
+import {bare, content, NOTE_FIELDS, unreadable, type NoteDoc} from '../replica/note'
 import {pushMutations} from './remote'
 import {refetch} from './check'
 import {withSyncDeadline} from './deadline'
-import {validDocumentFields} from './document-fields'
+import {readServerRow, validDocumentFields} from './document-fields'
 
 const BATCH = 50
 const ROUNDS = 5
@@ -14,6 +14,8 @@ const SENT = 8
 const STALE = new Set([404, 409, 412])
 
 type Planned = {e: Entry; m: object | null}
+
+const setsBody = (m: object | null) => !!m && ('create' in m || ('patch' in m && 'body' in (m as {patch: {set: object}}).patch.set))
 
 export const remember = (sent: NoteDoc[], note: NoteDoc) => (sent.some((x) => sameContent(x, note)) ? sent : [...sent, note].slice(-SENT))
 
@@ -30,7 +32,7 @@ export function mutationFor(e: Entry, note: NoteDoc | undefined): object | null 
   if (!note) return null
   if (!e.base) return {create: {...content(note), _id: e.id, _type: 'note'}}
   const base = e.base
-  const changed = changedFields(e, base, note)
+  const changed = changedFields(e, base, note).filter((f) => f !== 'body' || !unreadable(note))
   const unset = changed.filter((f) => note[f] === undefined)
   const set = Object.fromEntries(changed.filter((f) => note[f] !== undefined).map((f) => [f, note[f]]))
   return changed.length ? {patch: {id: e.id, type: 'note', set: {...set, by: note.by}, ...(unset.length && {unset}), ifRevisionID: base._rev}} : null
@@ -72,12 +74,13 @@ async function send(ids: string[], signal?: AbortSignal): Promise<boolean> {
   if (res.status === 200) {
     const invalid = () => new Error('Barkpark returned an invalid mutation reply')
     if (!Array.isArray(res.docs) || res.docs.length !== out.length) throw invalid()
-    const accepted = out.map(({e}, j) => {
+    const accepted = out.map(({e, m}, j) => {
       const doc = res.docs[j]
       if (e.delete && doc === null) return null
-      if (e.delete || doc?._type !== 'note' || typeof doc._rev !== 'string' || !doc._rev
-        || typeof doc._id !== 'string' || bare(doc._id) !== e.id || !validDocumentFields(doc, 'note')) throw invalid()
-      return fromServer(doc) as NoteDoc
+      if (e.delete || doc?._type !== 'note' || typeof doc._rev !== 'string' || !doc._rev || typeof doc._id !== 'string' || bare(doc._id) !== e.id) throw invalid()
+      const {read, doc: noted} = readServerRow(doc)
+      if (!validDocumentFields(setsBody(m) ? doc : read, 'note')) throw invalid()
+      return noted as NoteDoc
     })
     for (const [j, {e}] of out.entries()) await ack(e, accepted[j])
     return true

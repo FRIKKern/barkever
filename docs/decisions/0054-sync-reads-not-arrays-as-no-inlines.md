@@ -1,19 +1,24 @@
-# 0054 Sync stores content and inline children that are not arrays as no inlines
+# 0054 A note Barkever could not read stays as Barkpark has it, read-only
 
-Recorded 2026-12-10 from the first live e2e run (48502697724). Provisional pick, flagged for the owner. Amends the refetch half of #109.
+Recorded 2026-12-10 from live e2e run 48502697724. Kept by the Executive after the #132 review. Amends the refetch half of #109.
 
 ```
-Barkpark row                               refetch before            refetch now
-paragraph content: "x" | {…} | 5           whole batch rejected      content: []
-inline children: "x" | 5 | {…} | null      whole batch rejected      children: []
-the same inside a JSON-encoded list item   whole batch rejected      re-encoded with []
-title: 42, value: NaN, blocks: "x", …      whole batch rejected      whole batch rejected
+Barkpark row                           here                                   editing
+content or children not arrays         drawn as no inlines, raw kept         body read-only;
+                                        as _rawBody                           title, tags, notebook,
+                                                                              trash still save
+title: 42, value: NaN, …               whole batch rejected, as before       n/a
+later row with valid content           _rawBody gone                          editable again
 ```
 
-**Why.** J10 (Nov 7, `read-only-body.spec.ts`, `not-arrays.test.ts`) says such content reads as no inlines and the note is drawn. #109 (Dec 8) rejected it at the refetch boundary, so the editor never meets it. A fresh device's first sync refetches every note in one batch, so one such note on the server meant no note synced at all. The live run showed it: the note never appeared, and the next spec passed only because this one's `afterAll` deleted it.
+**Why.** J10 says such content reads as no inlines and the note is drawn. #109 rejected the whole refetch batch instead, so with one such note on Barkpark a fresh device synced no note at all.
 
-**What this keeps.** Nothing unreadable reaches the replica: the editor and the read-only body get arrays, as #109 wanted. They hold what every reader already read: `inlinesIn` turns a non-array into `[]`, and `contentOf` still falls back to `text`. Every other malformed field still rejects the batch.
+**No write-back.** The drawn copy is not the note: one edit to any block sends the whole body, which would put `[]` over the real words. So:
 
-**Not changed.** The listen feed stores rows without this check, as before. Write replies still reject.
+- The replica refuses every body change: autosave, AI accept, tick, Keep this. Replay skips the note and keeps the words in the journal.
+- Push never sends `set.body` for it.
+- The editor says "This note couldn’t be read. It is kept unchanged on Barkpark."
 
-**For the owner.** One malformed row of any other kind still stops a fresh device's whole first sync. Per-row rejection would change #109's rule that an invalid reply never confirms an omitted id as gone, so it is left for you.
+**Only Barkpark clears the mark.** Only rows Barkpark sends (refetch, feed, write reply) set or clear `_rawBody`; local writes carry it over. A body write's reply is still checked strictly.
+
+**Open.** Any other malformed row still stops a fresh device's first sync.
