@@ -44,6 +44,27 @@ const offline = async (): Promise<Prefs> => {
   throw new Error('offline')
 }
 
+test('an offline recent stays local even when an earlier online write answers', async (t) => {
+  let online = true
+  Object.defineProperty(navigator, 'onLine', {configurable: true, get: () => online})
+  t.after(() => Reflect.deleteProperty(navigator, 'onLine'))
+  let reply!: (recents: string[]) => void
+  const answer = new Promise<string[]>((resolve) => (reply = resolve))
+  const sends = t.mock.method(prefsServer, 'recent', () => answer)
+  const qc = new QueryClient()
+  qc.setQueryData(prefsQuery.queryKey, {shortcuts: [], recents: []})
+
+  rememberRecent(qc, 'online')
+  await setImmediate()
+  online = false
+  rememberRecent(qc, 'offline')
+  reply(['online'])
+  await setImmediate()
+
+  assert.deepEqual(sends.mock.calls.map(({arguments: args}) => args), [['online']])
+  assert.deepEqual(qc.getQueryData(prefsQuery.queryKey), {shortcuts: [], recents: ['offline', 'online']})
+})
+
 test('a slow prefs read cannot overwrite the cached result of draining the offline star queue', async (t) => {
   const device = newDevice('prefs-race')
   use(device)
@@ -112,25 +133,4 @@ test('cached prefs remain readable without Web Locks', async (t) => {
   device.stores.meta.set('prefs', prefs)
   t.mock.method(prefsServer, 'read', offline)
   assert.deepEqual(await new QueryClient().fetchQuery(prefsQuery), prefs)
-})
-
-test('an offline recent stays local even when an earlier online write answers', async (t) => {
-  let online = true
-  Object.defineProperty(navigator, 'onLine', {configurable: true, get: () => online})
-  t.after(() => Reflect.deleteProperty(navigator, 'onLine'))
-  let reply!: (recents: string[]) => void
-  const answer = new Promise<string[]>((resolve) => (reply = resolve))
-  const sends = t.mock.method(prefsServer, 'recent', () => answer)
-  const qc = new QueryClient()
-  qc.setQueryData(prefsQuery.queryKey, {shortcuts: [], recents: []})
-
-  rememberRecent(qc, 'online')
-  await setImmediate()
-  online = false
-  rememberRecent(qc, 'offline')
-  reply(['online'])
-  await setImmediate()
-
-  assert.deepEqual(sends.mock.calls.map(({arguments: args}) => args), [['online']])
-  assert.deepEqual(qc.getQueryData(prefsQuery.queryKey), {shortcuts: [], recents: ['offline', 'online']})
 })
