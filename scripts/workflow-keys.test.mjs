@@ -185,9 +185,9 @@ test("e2e fails on a missing secret, names a unique dataset, refuses unless prod
   const at = (run) => steps.findIndex((step) => step.run === run);
   const name = steps.findIndex((step) => /^echo "E2E_DATASET=e2e-\$\(date -u \+%Y%m%d%H%M%S\)-\$GITHUB_RUN_ID\$\(printf %02d "\$GITHUB_RUN_ATTEMPT"\)" \| tee -a "\$GITHUB_ENV"$/.test(step.run ?? ""));
   const has = steps.findIndex((step) => step.env && Object.keys(step.env).every((k) => k.startsWith("HAS_")));
-  const guard = at("node --experimental-strip-types --no-warnings e2e/production-guard.ts");
+  const guard = at("node --require ../mac/src/ai/model-test-network.cjs --experimental-strip-types --no-warnings e2e/production-guard.ts");
   const suite = at("pnpm --filter @barkever/app e2e");
-  const drop = at("node --experimental-strip-types --no-warnings e2e/drop-run.ts");
+  const drop = at("node --require ../mac/src/ai/model-test-network.cjs --experimental-strip-types --no-warnings e2e/drop-run.ts");
   assert.ok(has >= 0 && has < name && name < guard && guard < suite && suite < drop, JSON.stringify({ has, name, guard, suite, drop }));
   assert.deepEqual(steps[has].env, Object.fromEntries(E2E.map((n) => [`HAS_${n}`, `\${{ secrets.${n} != '' }}`])));
   assert.match(steps[has].run, /exit 1/);

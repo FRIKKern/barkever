@@ -198,7 +198,7 @@ jobs:
           BARKEVER_E2E_EMAIL: ${{ secrets.BARKEVER_E2E_EMAIL }}
           BARKEVER_E2E_PASSWORD: ${{ secrets.BARKEVER_E2E_PASSWORD }}
           BARKEVER_E2E_BARKPARK_TOKEN: ${{ secrets.BARKEVER_E2E_BARKPARK_TOKEN }}
-        run: node --experimental-strip-types --no-warnings e2e/production-guard.ts
+        run: node --require ../mac/src/ai/model-test-network.cjs --experimental-strip-types --no-warnings e2e/production-guard.ts
       - name: e2e
         timeout-minutes: 30
         env:
@@ -212,4 +212,4 @@ jobs:
         working-directory: app
         env:
           BARKEVER_E2E_BARKPARK_TOKEN: ${{ secrets.BARKEVER_E2E_BARKPARK_TOKEN }}
-        run: node --experimental-strip-types --no-warnings e2e/drop-run.ts
+        run: node --require ../mac/src/ai/model-test-network.cjs --experimental-strip-types --no-warnings e2e/drop-run.ts

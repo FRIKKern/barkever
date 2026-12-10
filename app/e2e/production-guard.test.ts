@@ -6,6 +6,7 @@ import {test, type TestContext} from 'node:test'
 import {fileURLToPath} from 'node:url'
 
 const GUARD = fileURLToPath(new URL('production-guard.ts', import.meta.url))
+const MODEL_GUARD = fileURLToPath(new URL('../../mac/src/ai/model-test-network.cjs', import.meta.url))
 const PASSWORD = 'password-fixture'
 const SESSION = 'session-fixture'
 
@@ -28,7 +29,7 @@ async function guard(t: TestContext, refusals: {fixture: number; session: number
   const {port} = server.address() as AddressInfo
   const env = {PATH: process.env.PATH, GITHUB_ACTIONS: 'true', BARKPARK_URL: `http://127.0.0.1:${port}`, BARKEVER_E2E_EMAIL: 'e2e@example.invalid', BARKEVER_E2E_PASSWORD: PASSWORD, BARKEVER_E2E_BARKPARK_TOKEN: 'fixture-credential'}
   const run = await new Promise<{status: number; stdout: string; stderr: string}>((done) => {
-    execFile(process.execPath, ['--experimental-strip-types', '--no-warnings', GUARD], {encoding: 'utf8', env}, (error, stdout, stderr) =>
+    execFile(process.execPath, ['--require', MODEL_GUARD, '--experimental-strip-types', '--no-warnings', GUARD], {encoding: 'utf8', env}, (error, stdout, stderr) =>
       done({status: error ? Number(error.code) : 0, stdout, stderr}))
   })
   return {calls, status: run.status, out: `${run.stdout}${run.stderr}`}
