@@ -1,0 +1,24 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: var(--fs-md)/1.5 var(--font); color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+h1, h2, p, ol, figure { margin: 0; }
+ol { padding: 0; list-style: none; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
+.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; flex: none; }
+kbd { font: var(--fs-xs) var(--font); padding: 0 5px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: var(--r-sm); background: var(--bg-raised); color: var(--ink-2); }
+mark { background: none; color: inherit; }
+mark.ex { background: var(--ex-bg); color: var(--ex-ink); border-radius: 3px; padding: 0 2px; }
+mark.mn { text-decoration: underline dotted var(--mn-line) 2px; text-underline-offset: 3px; }
+.btn { display: inline-flex; align-items: center; gap: var(--sp-3); height: 28px; padding: 0 var(--sp-5); border-radius: var(--r-md); font-weight: var(--fw-med); color: var(--ink-2); white-space: nowrap; }
+.btn:hover { background: var(--bg-hover); color: var(--ink); }
+.btn.sm { height: 24px; padding: 0 var(--sp-4); font-size: var(--fs-sm); }
+.btn.line { border: 1px solid currentColor; }
+.nbdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--hue); flex: none; }
+.switcher { position: fixed; right: 12px; bottom: 12px; z-index: 50; display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: var(--r-pill); background: var(--bg-raised); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: var(--fs-2xs); color: var(--ink-3); opacity: .75; }
+.switcher:hover, .switcher:focus-within { opacity: 1; }
+.switcher button { min-width: 20px; height: 20px; border-radius: var(--r-pill); text-align: center; font-variant-numeric: tabular-nums; }
+.switcher button:hover { background: var(--bg-hover); color: var(--ink); }
+.switcher button.on { background: var(--ink); color: var(--bg); }
+.switcher .rest { display: none; gap: 2px; }
+.switcher:hover .rest, .switcher:focus-within .rest { display: flex; }

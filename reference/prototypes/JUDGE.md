@@ -47,4 +47,6 @@ Risk: shapes need varied notes. On plain fixtures they look alike, as B's author
 - A: text typed after Enter in a new note's empty body did not appear. Could be my test driver.
 - J09, real AI, drag.
 
-Flip between all four: `index.html` here.
+E recall and F meetings came later, for [#8](https://github.com/FRIKKern/barkever/issues/8). They are not judged.
+
+Flip between all six: `index.html` here.
