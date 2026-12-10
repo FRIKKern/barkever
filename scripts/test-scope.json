@@ -6,7 +6,7 @@
     "test-mac": ["mac/src/*.test.ts", "mac/scripts/*.test.mjs", "mac/e2e/*.test.ts"]
   },
   "notInCi": {
-    "app/e2e/j10/j10.test.ts": "J10 signs in to the live server, and ci holds no session"
+    "app/e2e/j10/j10.test.ts": "J10 is an hour of edits on the live server, so it runs only when dispatched on main, in j10.yml"
   },
   "skips": []
 }
