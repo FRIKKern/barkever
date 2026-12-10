@@ -13,6 +13,7 @@ const isProxyEnv = (name) => PROXY_ENV.test(name)
 const hasToken = (value) => TOKEN.test(value) || AWS_ACCESS_KEY.test(value)
 const tokenEntry = ([name, value]) => hasToken(name) || hasToken(value ?? '')
 const guardPreload = (file) => `--require=${JSON.stringify(file)}`
+const modelTestGuardOptions = guardPreload(require('node:path').join(__dirname, 'model-test-network.cjs'))
 const scrubModelEnv = (env) => Object.fromEntries(Object.entries(env).filter((entry) =>
   !/^NODE_OPTIONS$/i.test(entry[0]) && !providerName(entry[0]) && !isProxyEnv(entry[0]) && !tokenEntry(entry)))
 
@@ -29,4 +30,4 @@ function credentialRefusal(args, env = process.env) {
   if (hasCredential) return 'the arguments carry an API key'
 }
 
-module.exports = {credentialRefusal, guardPreload, isProxyEnv, scrubModelEnv}
+module.exports = {credentialRefusal, guardPreload, isProxyEnv, modelTestGuardOptions, scrubModelEnv}

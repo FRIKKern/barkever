@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { modelTestGuardOptions } from "../mac/src/ai/model-test-env.cjs";
 import { REPORTER, reportDir } from "./test-report.mjs";
 
 export const LIMIT = "tracked code can forge the report; a test file that ends its own process early with exit 0 belongs to this limit";
@@ -20,7 +21,7 @@ const TEST_PATH = /^\w[\w./*-]*\.test\.[a-z]+$/;
 const RESULTS = /^(\d+)\.jsonl$/;
 const RUN = /^(\d+)\.run\.jsonl$/;
 const word = (part) => new RegExp(`^${part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace("<ms>", "\\d+")}$`);
-const MATCHERS = ARGUMENTS.map((entry) => (entry.arg === "<test path>" ? { ...entry, path: true, words: [TEST_PATH] } : { ...entry, path: false, words: entry.arg.split(" ").map(word) }));
+const MATCHERS = ARGUMENTS.map((entry) => ({ ...entry, words: entry.arg === "<test path>" ? [TEST_PATH] : entry.arg.split(" ").map(word) }));
 
 const real = (path) => {
   try {
@@ -33,10 +34,10 @@ const same = (path, expected) => isAbsolute(path) && real(path) === real(expecte
 
 export const reporterArgs = (reporter, dir, pid) => ["--test-reporter=spec", "--test-reporter-destination=stdout", `--test-reporter=${reporter}`, `--test-reporter-destination=${join(dir, `${pid}.jsonl`)}`];
 
-function offList(args, paths, folder) {
+function offList(args, folder) {
   const refused = [];
   for (let at = 0; at < args.length; at += 1) {
-    const hit = MATCHERS.find((entry) => (paths || !entry.path) && (entry.folder === undefined || entry.folder === folder) && entry.words.every((pattern, step) => pattern.test(args[at + step] ?? "")));
+    const hit = MATCHERS.find((entry) => (entry.folder === undefined || entry.folder === folder) && entry.words.every((pattern, step) => pattern.test(args[at + step] ?? "")));
     if (hit) at += hit.words.length - 1;
     else refused.push(args[at]);
   }
@@ -52,8 +53,8 @@ function runProblems(name, pid, { argv = [], nodeOptions = "", cwd = "" }, { rep
     ...(argv[0] === "node" ? [] : [`${name}: test process ${argv[0]} is not node`]),
     ...(ours ? [] : [`${name}: node reporter arguments are not the ones own-tmp adds for ${pid}.jsonl`]),
     ...(FOLDERS.includes(folder) ? [] : [`${name}: working folder ${cwd || "(none)"} is not the repo, app or mac`]),
-    ...offList(argv.slice(ours ? 5 : 1), true, folder).map((arg) => `${name}: node argument ${arg} is not on the list`),
-    ...(offList(nodeOptions.split(/\s+/).filter(Boolean), false, folder).length ? [`${name}: NODE_OPTIONS argument ${nodeOptions} is not on the list`] : []),
+    ...offList(argv.slice(ours ? 5 : 1), folder).map((arg) => `${name}: node argument ${arg} is not on the list`),
+    ...(nodeOptions === modelTestGuardOptions ? [] : [`${name}: NODE_OPTIONS must contain only the model test guard preload`]),
   ];
 }
 

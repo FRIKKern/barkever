@@ -37,7 +37,7 @@ function checkTransports() {
   for (const {protocol, transport, agent} of agents)
     if (transport.globalAgent !== agent) refuse(`refused a replacement ${protocol}.globalAgent`)
   if (dispatcherSlots.some((slot, index) => globalThis[slot] !== dispatchers[index]))
-    refuse('refused a replacement undici global dispatcher')
+    refuse('refused a replacement undici global dispatcher. Restore the original dispatcher in afterEach or finally, or use a loopback test server.')
 }
 process.on('beforeExit', checkTransports)
 

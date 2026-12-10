@@ -8,6 +8,7 @@ import {join} from 'node:path'
 import {after, test, type TestContext} from 'node:test'
 import {freePort, HOST} from './port.ts'
 import {PARENT_WATCH, fakeBin, until} from './ai/fakes.ts'
+import {modelTestGuardOptions} from './ai/model-test-env.cjs'
 
 const FIXTURE = new URL('../test/hanging-fakes.ts', import.meta.url).pathname
 const FAKES = new URL('./ai/fakes.ts', import.meta.url).pathname
@@ -56,7 +57,7 @@ Server.prototype.emit = function(event, ...args) {
 }
 await import(process.argv.pop())
 `
-const FORK_OPTIONS = {env: {}, execArgv: ['--experimental-strip-types'], silent: true}
+const FORK_OPTIONS = {env: {NODE_OPTIONS: modelTestGuardOptions}, execArgv: ['--experimental-strip-types'], silent: true}
 
 function forkFixture(t: TestContext, script: string, args: string[]) {
   const child = fork(script, args, FORK_OPTIONS)

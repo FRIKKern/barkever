@@ -306,6 +306,18 @@ test('own-tmp removes provider credentials and configuration before spawning its
   assert.equal(result.stdout.trim() === JSON.stringify(kept), true, 'child must see only the permitted fixture variables')
 })
 
+test('own-tmp names the dropped NODE_OPTIONS flags on one line', () => {
+  const run = spawnSync(process.execPath, [OWN, 'node', '-e', 'console.log(process.env.NODE_OPTIONS)'], {
+    env: {...process.env, NODE_OPTIONS: '--max-old-space-size=1024 --trace-warnings'},
+    encoding: 'utf8',
+    timeout: 5000,
+  })
+  assert.ifError(run.error)
+  assert.equal(run.status, 0, run.stderr)
+  assert.equal(run.stdout.trim(), 'undefined')
+  assert.equal(run.stderr, 'own-tmp: dropped local NODE_OPTIONS (--max-old-space-size, --trace-warnings)\n')
+})
+
 test('a test that tries a provider connection fails before DNS even if it catches the refusal', () => {
   const file = join(temp, 'model-egress.test.cjs')
   writeFileSync(file, `
@@ -488,6 +500,8 @@ test('the guard refuses replacement HTTP agents and undici dispatchers', () => {
     assert.ifError(run.error)
     assert.equal(run.status, 1, run.stderr)
     assert.ok(run.stderr.includes(`model test guard: refused a replacement ${transport}`), run.stderr)
+    if (transport === 'undici global dispatcher')
+      assert.match(run.stderr, /Restore the original dispatcher in afterEach or finally, or use a loopback test server/)
   }
   const preload = join(temp, 'replace-dispatcher.cjs')
   writeFileSync(preload, 'globalThis[Symbol.for("undici.globalDispatcher.1")] = {dispatch() {}}')
