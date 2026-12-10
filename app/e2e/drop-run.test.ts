@@ -6,6 +6,7 @@ import {test, type TestContext} from 'node:test'
 import {fileURLToPath} from 'node:url'
 
 const DROP = fileURLToPath(new URL('drop-run.ts', import.meta.url))
+const MODEL_GUARD = fileURLToPath(new URL('../../mac/src/ai/model-test-network.cjs', import.meta.url))
 const RUN = 'e2e-20261210021700-1234567890101'
 
 async function dropRun(t: TestContext, dataset: string | undefined, deleted: number, reset = '') {
@@ -22,7 +23,7 @@ async function dropRun(t: TestContext, dataset: string | undefined, deleted: num
   const {port} = server.address() as AddressInfo
   const env = {PATH: process.env.PATH, BARKPARK_URL: `http://127.0.0.1:${port}`, BARKEVER_E2E_BARKPARK_TOKEN: 'fixture-credential', ...(dataset && {E2E_DATASET: dataset})}
   const {status, out} = await new Promise<{status: number; out: string}>((done) => {
-    execFile(process.execPath, ['--experimental-strip-types', '--no-warnings', DROP], {env}, (error, stdout, stderr) => done({status: error ? Number(error.code) : 0, out: `${stdout}${stderr}`}))
+    execFile(process.execPath, ['--require', MODEL_GUARD, '--experimental-strip-types', '--no-warnings', DROP], {env}, (error, stdout, stderr) => done({status: error ? Number(error.code) : 0, out: `${stdout}${stderr}`}))
   })
   return {calls, status, out}
 }
