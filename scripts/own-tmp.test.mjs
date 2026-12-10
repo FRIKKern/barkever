@@ -283,6 +283,7 @@ test('own-tmp removes provider credentials and configuration before spawning its
   const supplied = {
     ANTHROPIC_API_KEY: 'synthetic-key',
     ANTHROPIC_BASE_URL: 'https://endpoint.invalid',
+    OPENAI_API_KEY: 'synthetic-key',
     OPENAI_ORG_ID: 'synthetic-org',
     GEMINI_API_KEY: '',
     AWS_SESSION_TOKEN: 'synthetic-session',
@@ -316,6 +317,39 @@ test('attempts model egress', () => {
 `)
   const run = spawnSync('node', [OWN, 'node', '--test', file], {
     env: {...process.env, NODE_TEST_CONTEXT: undefined, NODE_OPTIONS: undefined},
+    encoding: 'utf8',
+    timeout: 5000,
+  })
+  assert.ifError(run.error)
+  assert.equal(run.status, 1, run.stdout + run.stderr)
+  assert.match(run.stdout + run.stderr, /model test guard: refused a connection/)
+  assert.doesNotMatch(run.stdout + run.stderr, /DNS reached/)
+})
+
+test('a positional socket with a string port still refuses the model host before DNS', () => {
+  const file = join(temp, 'model-socket.test.cjs')
+  writeFileSync(file, `
+const {test} = require('node:test')
+const {Socket} = require('node:net')
+const dns = require('node:dns')
+test('attempts model egress', () => {
+  dns.lookup = (host, options, callback) => {
+    console.log('DNS reached')
+    queueMicrotask(() => callback(new Error('fixture stops before DNS')))
+  }
+  const socket = new Socket()
+  socket.on('error', () => {})
+  socket.connect('443', 'api.anthropic.com')
+})
+`)
+  const run = spawnSync('node', [OWN, 'node', '--test', file], {
+    env: {
+      ...process.env,
+      NODE_TEST_CONTEXT: undefined,
+      NODE_OPTIONS: undefined,
+      BARKEVER_E2E: '1',
+      BARKPARK_URL: 'https://api.anthropic.com',
+    },
     encoding: 'utf8',
     timeout: 5000,
   })

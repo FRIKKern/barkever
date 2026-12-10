@@ -62,7 +62,12 @@ for (const cli of ['claude', 'codex'] as const) {
     const fake = fakeBin({[cli]: 'hang'})
     const cwd = testDir('barkever-ai-')
     const secret = 'synthetic-credential'
-    const names = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'CODEX_API_KEY', 'OPENROUTER_API_KEY', 'ANTHROPIC_AUTH_TOKEN']
+    const openaiKey = 'OPENAI_API_KEY'
+    const names = [
+      'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'AWS_BEARER_TOKEN_BEDROCK',
+      openaiKey, 'CODEX_API_KEY', 'AZURE_OPENAI_API_KEY', 'OPENROUTER_API_KEY',
+      'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS',
+    ]
     const token = ['sk', 'proj', 'a'.repeat(35)].join('-')
     const flags = [
       [token],
@@ -77,8 +82,8 @@ for (const cli of ['claude', 'codex'] as const) {
       ['-c', `model_providers.custom.experimental_bearer_token="${secret}"`],
       ['--header', `x-api-key: ${secret}`],
       [`--header=Authorization: Bearer ${secret}`],
-      [`${names[1]}=${secret}`],
-      [`--env=${names[1]}=${secret}`],
+      [`${openaiKey}=${secret}`],
+      [`--env=${openaiKey}=${secret}`],
       ['--settings', JSON.stringify({env: {GEMINI_API_KEY: secret}})],
     ]
     const refusals = [

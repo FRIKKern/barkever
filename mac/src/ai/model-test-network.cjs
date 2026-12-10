@@ -17,7 +17,7 @@ if (process.env.BARKEVER_E2E === '1') allowTestBarkpark(process.env.BARKPARK_URL
 Socket.prototype.connect = function (...args) {
   const [first, second] = Array.isArray(args[0]) ? args[0] : args
   const opts = first && typeof first === 'object' ? first : undefined
-  const host = normalize(opts?.host ?? (typeof first === 'number' && typeof second === 'string' ? second : 'localhost'))
+  const host = normalize(opts?.host ?? (typeof second === 'string' ? second : 'localhost'))
   if (!loopback(host) && host !== barkpark) {
     writeSync(2, 'model test guard: refused a connection outside loopback and the Barkpark test host\n')
     process.exit(1)
