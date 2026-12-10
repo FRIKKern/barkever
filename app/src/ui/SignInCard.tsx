@@ -1,17 +1,38 @@
 import {useEffect, useState, type FormEvent} from 'react'
 import {Icon} from './icons'
+import {BrowserSignIn, type Browser} from './BrowserSignIn'
 
 type Answer = {ok: true} | {ok: false; mfa: boolean; message: string}
 type Send = (d: {data: {email: string; password: string; code?: string}}) => Promise<Answer>
 
-export function SignInCard({send, onIn}: {send: Send; onIn: () => void}) {
+const Brand = () => (
+  <div className="brand">
+    <Icon name="brand" />
+    Barkever
+  </div>
+)
+
+export function SignInCard({send, onIn, browser}: {send: Send; onIn: () => void; browser?: Browser}) {
   const [ready, setReady] = useState(false)
+  const [withEmail, setWithEmail] = useState(!browser)
+
+  useEffect(() => setReady(true), [])
+
+  if (browser && !withEmail)
+    return (
+      <div className="sign-card">
+        <Brand />
+        <BrowserSignIn browser={browser} onIn={onIn} onEmail={() => setWithEmail(true)} ready={ready} />
+      </div>
+    )
+  return <EmailSignIn send={send} onIn={onIn} ready={ready} onBack={browser && (() => setWithEmail(false))} />
+}
+
+function EmailSignIn({send, onIn, ready, onBack}: {send: Send; onIn: () => void; ready: boolean; onBack?: () => void}) {
   const [busy, setBusy] = useState(false)
   const [mfa, setMfa] = useState(false)
   const [error, setError] = useState('')
   const [password, setPassword] = useState('')
-
-  useEffect(() => setReady(true), [])
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -27,10 +48,7 @@ export function SignInCard({send, onIn}: {send: Send; onIn: () => void}) {
 
   return (
     <form className="sign-card" method="post" onSubmit={submit}>
-      <div className="brand">
-        <Icon name="brand" />
-        Barkever
-      </div>
+      <Brand />
       <h1>Sign in</h1>
       <p className="muted">With your Barkpark account.</p>
       <label>
@@ -55,6 +73,11 @@ export function SignInCard({send, onIn}: {send: Send; onIn: () => void}) {
       <button className="sign-go" disabled={!ready || busy}>
         {busy ? 'Signing in…' : 'Sign in'}
       </button>
+      {onBack && (
+        <button type="button" className="sign-link" onClick={onBack}>
+          Back
+        </button>
+      )}
     </form>
   )
 }

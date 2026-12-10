@@ -12,3 +12,14 @@ test('Barkpark requires an origin even when URL parsing would erase the extra sy
     assert.throws(() => barkparkConfig({BARKPARK_URL: url}), /server origin/, url)
   }
 })
+
+test('Barkpark Cloud defaults to its https origin and refuses plain http outside E2E', () => {
+  const config = barkparkConfig({BARKPARK_URL: 'https://barkpark.invalid'})
+  assert.deepEqual([config.cloud, config.workspace], ['https://api.barkpark.cloud', 'barkever'])
+  assert.equal(barkparkConfig({BARKPARK_URL: 'https://barkpark.invalid', BARKPARK_CLOUD_URL: 'https://cloud.invalid/'}).cloud, 'https://cloud.invalid')
+  for (const cloud of ['http://cloud.invalid', 'http://127.0.0.1:8124', 'https://cloud.invalid/path'])
+    assert.throws(() => barkparkConfig({BARKPARK_URL: 'https://barkpark.invalid', BARKPARK_CLOUD_URL: cloud}), /BARKPARK_CLOUD_URL/, cloud)
+  const e2e = {BARKEVER_E2E: '1', BARKPARK_WORKSPACE: 'barkever-test', BARKPARK_PROJECT: 'default', BARKPARK_DATASET: 'e2e-20261210-01', BARKPARK_URL: 'http://127.0.0.1:8123'}
+  const test = barkparkConfig({...e2e, BARKPARK_CLOUD_URL: 'http://127.0.0.1:8124'})
+  assert.deepEqual([test.cloud, test.workspace], ['http://127.0.0.1:8124', 'barkever-test'])
+})
