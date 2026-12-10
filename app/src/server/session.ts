@@ -4,7 +4,7 @@ import {deleteCookie, getCookie, setCookie} from '@tanstack/react-start/server'
 import {seal, unseal} from './seal'
 import {barkparkConfig} from './config.ts'
 import {requireProductionDenial} from './e2e-isolation.ts'
-import {appTokenStatus, cancel, poll, revoke, start, type Started, type Stopped, type Waiting} from './browser-sign-in.ts'
+import {appTokenStatus, cancel, poll, revoke, start, type Polled, type Started} from './browser-sign-in.ts'
 
 export const COOKIE = 'bk_session'
 const MAX_AGE = 60 * 60 * 24 * 30
@@ -13,7 +13,7 @@ type Session = {email: string; token: string; exp: number; kind?: 'app'}
 export type Me = {email: string | null} | null
 export type SignIn = {email: string; password: string; code?: string}
 type SignInResult = {ok: true} | {ok: false; mfa: boolean; message: string}
-export type BrowserStep = Waiting | Stopped | {state: 'signed-in'; email: string}
+export type BrowserStep = Polled
 export type {Started}
 
 export const sharedToken = () => import.meta.env.DEV && process.env.BARKEVER_E2E !== '1' && process.env.BARKEVER_SHARED_TOKEN === '1'
@@ -86,12 +86,7 @@ export const startInBrowser = (): Promise<Started> => start()
 
 export const cancelInBrowser = (flow: string): BrowserStep => cancel(flow)
 
-export async function pollInBrowser(flow: string): Promise<BrowserStep> {
-  const step = await poll(flow)
-  if (step.state !== 'approved') return step
-  keep({email: step.email, token: step.token, kind: 'app'})
-  return {state: 'signed-in', email: step.email}
-}
+export const pollInBrowser = (flow: string): Promise<BrowserStep> => poll(flow, (email, token) => keep({email, token, kind: 'app'}))
 
 const endSession = (token: string) => auth('/logout', {method: 'DELETE', headers: {authorization: `Bearer ${token}`}}).catch(() => undefined)
 

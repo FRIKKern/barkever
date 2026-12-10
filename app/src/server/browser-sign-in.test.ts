@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test, type TestContext} from 'node:test'
-import {cancel, poll, start, trustedPage, type Polled, type Started} from './browser-sign-in.ts'
+import {cancel, poll, start, trustedPage, type Keep, type Polled, type Started} from './browser-sign-in.ts'
 
 const CLOUD = 'https://api.cloud.invalid'
 const BOX = 'https://box.invalid'
@@ -12,9 +12,13 @@ type Call = {method: string; url: string; auth: string | null; team: string | nu
 type Answer = Response | 'offline'
 type World = {start?: () => Answer; poll: Answer[]; workspace?: number; mint?: () => Answer}
 
+const kept: string[] = []
+const keep: Keep = (_email, token) => void kept.push(token)
+
 function world(t: TestContext, w: World) {
   const env = process.env
-  process.env = {BARKPARK_URL: BOX, BARKPARK_CLOUD_URL: CLOUD}
+  process.env = {BARKPARK_URL: BOX, BARKPARK_CLOUD_URL: CLOUD, BARKEVER_BROWSER_SIGN_IN: '1'}
+  kept.length = 0
   t.after(() => void (process.env = env))
   t.mock.timers.enable({apis: ['Date'], now: 1_000_000})
   const calls: Call[] = []
@@ -55,16 +59,17 @@ async function started(): Promise<Extract<Started, {state: 'started'}>> {
 
 async function after(t: TestContext, seconds: number, flow: string): Promise<Polled> {
   t.mock.timers.tick(seconds * 1000)
-  return poll(flow)
+  return poll(flow, keep)
 }
 
 test('start, pending, approval: the app token reaches the session and the Cloud session is ended', async (t) => {
   const calls = world(t, {poll: [Response.json({status: 'pending'}), approved()]})
   const s = await started()
   assert.deepEqual({code: s.code, url: s.url, every: s.every}, {code: 'WXYZ-2345', url: 'https://cloud.invalid/activate?code=WXYZ-2345', every: 5})
-  assert.deepEqual(await poll(s.flow), {state: 'waiting', every: 5, offline: false}, 'a poll before the server interval waits without calling Cloud')
+  assert.deepEqual(await poll(s.flow, keep), {state: 'waiting', every: 5, offline: false}, 'a poll before the server interval waits without calling Cloud')
   assert.deepEqual(await after(t, 5, s.flow), {state: 'waiting', every: 5, offline: false})
-  assert.deepEqual(await after(t, 5, s.flow), {state: 'approved', email: 'ada@example.test', token: APP})
+  assert.deepEqual(await after(t, 5, s.flow), {state: 'signed-in', email: 'ada@example.test'})
+  assert.deepEqual(kept, [APP])
   assert.deepEqual(paths(calls), [
     'POST cloud:/v1/auth/device/start',
     'POST cloud:/v1/auth/device/poll',
@@ -77,6 +82,7 @@ test('start, pending, approval: the app token reaches the session and the Cloud 
   ])
   assert.deepEqual(calls[1]!.body, {device_code: DEVICE})
   assert.equal(calls[5]!.team, 'team-1')
+  assert.deepEqual(calls[5]!.body, {workspace: 'barkever'})
   assert.equal(calls[6]!.auth, `Bearer ${APP}`)
   assert.equal(calls[7]!.auth, `Bearer ${SESSION}`)
   assert.deepEqual(await after(t, 5, s.flow), {state: 'stopped', why: 'cancelled', message: 'Sign-in cancelled.'}, 'an approved flow is over')
@@ -120,7 +126,7 @@ test('a new start replaces the old flow', async (t) => {
   const second = await started()
   assert.notEqual(first.flow, second.flow)
   assert.equal((await after(t, 5, first.flow)).state, 'stopped')
-  assert.equal((await poll(second.flow)).state, 'waiting')
+  assert.equal((await poll(second.flow, keep)).state, 'waiting')
 })
 
 test('network errors: start says offline; a failed poll keeps waiting, backs off and recovers', async (t) => {
@@ -132,7 +138,7 @@ test('network errors: start says offline; a failed poll keeps waiting, backs off
   const s = await started()
   assert.deepEqual(await after(t, 5, s.flow), {state: 'waiting', every: 10, offline: true})
   assert.deepEqual(await after(t, 5, s.flow), {state: 'waiting', every: 10, offline: false}, 'the widened interval holds the next poll back')
-  assert.equal((await after(t, 5, s.flow)).state, 'approved')
+  assert.equal((await after(t, 5, s.flow)).state, 'signed-in')
 })
 
 test('a server error while polling is treated like a dropped connection', async (t) => {
@@ -170,7 +176,8 @@ test('a token that cannot open the Barkever workspace is revoked and reported', 
   const s = await started()
   const step = await after(t, 5, s.flow)
   assert.equal(step.state === 'stopped' && step.why, 'failed')
-  assert.match((step as {message: string}).message, /can’t open the Barkever notes on box\.invalid/)
+  assert.match((step as {message: string}).message, /don’t have access to the Barkever workspace on box\.invalid/)
+  assert.deepEqual(kept, [])
   assert.ok(paths(calls).includes('DELETE box:/v1/auth/app-tokens/current'))
   assert.equal(calls.find((c) => c.url.endsWith('/app-tokens/current'))!.auth, `Bearer ${APP}`)
   assert.equal(paths(calls).at(-1), 'DELETE cloud:/v1/auth/logout')
@@ -181,6 +188,48 @@ test('a Cloud that cannot mint for this instance says to use email and password'
   const s = await started()
   const step = await after(t, 5, s.flow)
   assert.match((step as {message: string}).message, /use email and password/i)
+})
+
+test('a Cloud that refuses the Barkever workspace says so and offers email and password', async (t) => {
+  const calls = world(t, {poll: [approved()], mint: () => Response.json({error: 'not_found'}, {status: 404})})
+  const s = await started()
+  const step = await after(t, 5, s.flow)
+  assert.equal(step.state === 'stopped' && step.message, 'You don’t have access to the Barkever workspace on box.invalid. Use email and password instead.')
+  assert.ok(!paths(calls).some((p) => p.startsWith('HEAD box:')))
+  assert.deepEqual(kept, [])
+})
+
+for (const [name, interrupt] of [['cancelled', (flow: string) => void cancel(flow)], ['replaced', () => void start()]] as const) {
+  test(`a flow ${name} while the token is being minted signs nobody in and revokes the token`, async (t) => {
+    let flow = ''
+    const calls = world(t, {poll: [approved()], mint: () => (interrupt(flow), Response.json({token: APP}))})
+    flow = (await started()).flow
+    const step = await after(t, 5, flow)
+    assert.equal(step.state === 'stopped' && step.why, 'cancelled')
+    assert.deepEqual(kept, [])
+    assert.equal(calls.find((c) => c.url === `${BOX}/v1/auth/app-tokens/current`)?.auth, `Bearer ${APP}`)
+  })
+}
+
+test('a session that cannot be kept is revoked and reported', async (t) => {
+  const calls = world(t, {poll: [approved()]})
+  const s = await started()
+  t.mock.timers.tick(5000)
+  const step = await poll(s.flow, () => {
+    throw new Error('cookie jar unavailable')
+  })
+  assert.equal(step.state === 'stopped' && step.why, 'failed')
+  assert.equal(calls.find((c) => c.url === `${BOX}/v1/auth/app-tokens/current`)?.auth, `Bearer ${APP}`)
+})
+
+test('outside the Mac app the browser flow refuses every step and never reaches Cloud', async (t) => {
+  const calls = world(t, {poll: [approved()]})
+  delete process.env.BARKEVER_BROWSER_SIGN_IN
+  for (const step of [await start(), await poll('any', keep), cancel('any')]) {
+    assert.deepEqual(step, {state: 'stopped', why: 'failed', message: 'Sign in with Barkpark works only in the Barkever Mac app. Use email and password.'})
+  }
+  assert.deepEqual(calls, [])
+  assert.deepEqual(kept, [])
 })
 
 test('no token or device code reaches the logs or anything the window is shown', async (t) => {
@@ -198,8 +247,7 @@ test('no token or device code reaches the logs or anything the window is shown',
       const s = await started()
       shown.push(s)
       for (let i = 0; i < 4; i++) {
-        const step = await after(t, 10, s.flow)
-        if (step.state !== 'approved') shown.push(step)
+        shown.push(await after(t, 10, s.flow))
       }
     })
   }

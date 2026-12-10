@@ -25,10 +25,11 @@ export function barkparkConfig(env: NodeJS.ProcessEnv = process.env) {
   const url = originOf(need('BARKPARK_URL'))
   if (!url) throw new Error('Set BARKPARK_URL to the Barkpark server origin (see app/.env.example).')
   const cloud = originOf(env.BARKPARK_CLOUD_URL || CLOUD)
-  if (!cloud) throw new Error('Set BARKPARK_CLOUD_URL to the Barkpark Cloud origin, or leave it unset.')
+  if (!cloud || (!e2e && !cloud.startsWith('https://'))) throw new Error('Set BARKPARK_CLOUD_URL to the Barkpark Cloud https origin, or leave it unset.')
   return {
     origin: url,
     cloud,
+    workspace,
     base: `${url}/w/${workspace}/p/default`,
     dataset,
     token: () => need('BARKPARK_TOKEN'),

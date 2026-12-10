@@ -7,7 +7,7 @@ window ─start─► app/src/server ─device/start─► Barkpark Cloud      (
    │  ◄─ code + page (origin checked) ─┘
    ├─ window.open ─► main ─► shell.openExternal ─► user approves (Google / SSO)
    └─poll every interval─► server ─device/poll─► Cloud ─► session
-                              ├─ /v1/me, /v1/barkparks ─► app-token for BARKPARK_URL
+                              ├─ /v1/me, /v1/barkparks ─► app-token {workspace} for BARKPARK_URL
                               ├─ HEAD the barkever workspace (refused ─► revoke)
                               ├─ Cloud logout
                               └─ sealed bk_session {kind: app} ─► main ─► safeStorage vault
@@ -19,4 +19,4 @@ window ─start─► app/src/server ─device/start─► Barkpark Cloud      (
 
 **Instead of.** An embedded webview (it cannot use the browser's sign-in). A main-process client (that would add a second Barkpark client and a second vault path).
 
-**Open.** Cloud's app token is bound to the instance's bootstrap workspace and fails `/v1/auth/me`. Barkever needs one for `barkever`. Until Cloud mints that, the app says to use email and password.
+**Open.** The app asks Cloud for an app token in its own workspace (`barkever`, or `barkever-test` in E2E). Until barkpark #36383 deploys, Cloud ignores that and binds the token to the bootstrap workspace (`default` on guerrilla). The read check then catches it, revokes the token and offers email and password. Only the Mac app serves the flow (`BARKEVER_BROWSER_SIGN_IN=1`).
