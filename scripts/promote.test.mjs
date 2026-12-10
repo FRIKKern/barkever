@@ -87,11 +87,15 @@ test("a run on staging's head that promote does not recognise, by workflow or by
   }
 });
 
-test("ci runs the same jobs for a dispatch as for a push: no inputs, and no condition reads the event", () => {
+const STUDIO = `\${{ (vars.USE_STUDIO_RUNNER == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","studio-bv"]') || 'macos-latest' }}`;
+
+test("ci runs the same jobs for a dispatch as for a push: no inputs, and only the macOS runner pick reads the event, to keep forks off the Studio", () => {
   const text = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
   const ci = load(text);
   assert.equal(ci.on.workflow_dispatch, null);
-  assert.doesNotMatch(text, /event_name|inputs\./);
+  assert.equal(ci.jobs["test-scripts"]["runs-on"], STUDIO);
+  assert.equal(ci.jobs["test-mac"]["runs-on"], STUDIO);
+  assert.doesNotMatch(text.replaceAll(STUDIO, ""), /event_name|inputs\./);
   const conditions = Object.entries(ci.jobs).flatMap(([name, job]) => [["job", name, job.if], ...(job.steps ?? []).map((step, i) => ["step", `${name}[${i}]`, step.if])]).filter(([, , cond]) => cond !== undefined);
   assert.deepEqual(conditions, [["job", "e2e", "needs.e2e-gate.outputs.run == 'true'"], ["step", "e2e[8]", "always() && env.E2E_DATASET != ''"]]);
   assert.deepEqual(Object.keys(ci.jobs), ["scan", "check", "build", "test-scripts", "test-app", "test-mac", "e2e-gate", "e2e"]);
