@@ -3,7 +3,7 @@ import {appendFileSync, mkdirSync, mkdtempSync, rmSync} from 'node:fs'
 import {constants, tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {scrubModelEnv} from '../mac/test/fake/model-test-env.cjs'
+import {guardPreload, scrubModelEnv} from '../mac/src/ai/model-test-env.cjs'
 import {REPORTER, reportDir} from './test-report.mjs'
 
 const GRACE_MS = 2000
@@ -45,7 +45,7 @@ if (reports) {
 }
 if ((cmd === 'node' && args.includes('--test')) || cmd === 'playwright') {
   const guard = fileURLToPath(new URL('../mac/src/ai/model-test-network.cjs', import.meta.url))
-  env.NODE_OPTIONS = [`--require=${JSON.stringify(guard)}`, env.NODE_OPTIONS].filter(Boolean).join(' ')
+  env.NODE_OPTIONS = guardPreload(guard)
 }
 const root = mkdtempSync(join(tmpdir(), 'barkever-run-'))
 child = spawn(cmd, run, {stdio: 'inherit', detached: true, env: {...env, TMPDIR: `${root}/`, ...(reports ? {BARKEVER_TEST_REPORTING: '1'} : {})}})

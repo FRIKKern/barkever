@@ -9,6 +9,7 @@ import {claude} from './ai/claude.ts'
 import {GRACE_MS, codex} from './ai/codex.ts'
 import {fakeBin, ownerHome, testDir, until} from './ai/fakes.ts'
 import {NONE, SPENT, firstAnswer} from './ai/first-answer.ts'
+import {credentialRefusal} from './ai/model-test-env.cjs'
 import {childEnv, findTool} from './ai/provider.ts'
 import {OTHER_ORIGIN, askHandler, installed, switchHandler} from './ai/serve.ts'
 import {AI_OFF, aiSwitch} from './ai/switch.ts'
@@ -57,16 +58,41 @@ test('the fake refuses a call that carries an API key', async () => {
   await assert.rejects(run, /refused, the environment carries ANTHROPIC_API_KEY/)
 })
 
+test('the fake credential check accepts plain mentions and lookalikes', () => {
+  assert.equal(credentialRefusal(['api-key', `sk-learn-${'a'.repeat(35)}`], {}), undefined)
+})
+
+const projectKey = ['sk', 'proj', 'a'.repeat(35)].join('-')
+const credentialPatterns = [
+  ['Anthropic', ['sk', 'ant', 'a'.repeat(35)].join('-')],
+  ['OpenAI legacy', ['sk', 'a'.repeat(32)].join('-')],
+  ['OpenAI project', projectKey],
+  ['OpenAI service account', ['sk', 'svcacct', 'a'.repeat(32)].join('-')],
+  ['OpenRouter', ['sk', 'or', 'a'.repeat(32)].join('-')],
+  ['Google', ['AI', 'za', 'a'.repeat(35)].join('')],
+  ['Hugging Face', ['hf', 'a'.repeat(32)].join('_')],
+  ['Groq', ['gsk', 'a'.repeat(32)].join('_')],
+  ['xAI', ['xai', 'a'.repeat(32)].join('-')],
+  ['JWT', ['eyJ' + 'a'.repeat(8), 'b'.repeat(8), 'c'.repeat(8)].join('.')],
+  ['Bearer header', ['Bearer', 'a'.repeat(16)].join(' ')],
+  ['AWS access key', ['AKIA', '0'.repeat(16)].join('')],
+] as const
+
 for (const cli of ['claude', 'codex'] as const) {
   test(`fake ${cli} refuses credentials before reading stdin or recording a call`, () => {
     const fake = fakeBin({[cli]: 'hang'})
     const cwd = testDir('barkever-ai-')
     const secret = 'synthetic-credential'
-    const names = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'CODEX_API_KEY', 'OPENROUTER_API_KEY', 'ANTHROPIC_AUTH_TOKEN']
-    const token = ['sk', 'proj', 'a'.repeat(35)].join('-')
+    const openaiKey = 'OPENAI_API_KEY'
+    const names = [
+      'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'AWS_BEARER_TOKEN_BEDROCK',
+      openaiKey, 'CODEX_API_KEY', 'AZURE_OPENAI_API_KEY', 'OPENROUTER_API_KEY',
+      'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS',
+      'HF_TOKEN', 'HUGGING_FACE_HUB_TOKEN', 'GROQ_API_KEY', 'XAI_API_KEY', 'MISTRAL_API_KEY', 'DEEPSEEK_API_KEY',
+      'TOGETHER_API_KEY', 'FIREWORKS_API_KEY', 'COHERE_API_KEY', 'PERPLEXITY_API_KEY',
+    ]
     const flags = [
-      [token],
-      ['-c', `model_providers.custom.bearer="${token}"`],
+      ['-c', `model_providers.custom.bearer="${projectKey}"`],
       ['--api-key', secret],
       [`--api-key=${secret}`],
       ['--api-key='],
@@ -77,17 +103,20 @@ for (const cli of ['claude', 'codex'] as const) {
       ['-c', `model_providers.custom.experimental_bearer_token="${secret}"`],
       ['--header', `x-api-key: ${secret}`],
       [`--header=Authorization: Bearer ${secret}`],
-      [`${names[1]}=${secret}`],
-      [`--env=${names[1]}=${secret}`],
+      [`${openaiKey}=${secret}`],
+      [`--env=${openaiKey}=${secret}`],
       ['--settings', JSON.stringify({env: {GEMINI_API_KEY: secret}})],
     ]
     const refusals = [
-      ...names.map((name) => ({args: [], extra: {[name]: secret}, reason: `the environment carries ${name}`})),
-      {args: [], extra: {INNOCENT_NAME: token}, reason: 'the environment carries a provider credential'},
-      {args: [], extra: {GEMINI_API_KEY: ''}, reason: 'the environment carries GEMINI_API_KEY'},
-      ...flags.map((args) => ({args, extra: {}, reason: 'the arguments carry an API key'})),
+      ...names.map((name) => ({label: name, args: [], extra: {[name]: secret}, reason: `the environment carries ${name}`})),
+      ...credentialPatterns.flatMap(([label, token]) => [
+        {label, args: [token], extra: {}, reason: 'the arguments carry an API key'},
+        {label, args: [], extra: {INNOCENT_NAME: token}, reason: 'the environment carries a provider credential'},
+      ]),
+      {label: 'empty key variable', args: [], extra: {GEMINI_API_KEY: ''}, reason: 'the environment carries GEMINI_API_KEY'},
+      ...flags.map((args) => ({label: args[0].split('=', 1)[0], args, extra: {}, reason: 'the arguments carry an API key'})),
     ]
-    for (const {args, extra, reason} of refusals) {
+    for (const {label, args, extra, reason} of refusals) {
       const run = spawnSync(join(fake.dir, cli), args, {
         cwd,
         env: {...env(fake), ...extra},
@@ -96,10 +125,11 @@ for (const cli of ['claude', 'codex'] as const) {
         killSignal: 'SIGKILL',
       })
       assert.ifError(run.error)
-      assert.equal(run.status, 1, reason)
-      assert.ok(`${run.stdout}${run.stderr}`.includes(`fake ${cli}: refused, ${reason}`))
-      assert.ok(!`${run.stdout}${run.stderr}`.includes(secret))
-      assert.ok(!`${run.stdout}${run.stderr}`.includes(token))
+      const output = run.stdout + run.stderr
+      assert.equal(run.status, 1, label)
+      assert.ok(output.includes(`fake ${cli}: refused, ${reason}`), label)
+      assert.ok(!output.includes(secret), label)
+      assert.ok(credentialPatterns.every(([, token]) => !output.includes(token)), label)
     }
     assert.deepEqual(fake.calls(), [])
     assert.deepEqual(fake.trapped(), {})

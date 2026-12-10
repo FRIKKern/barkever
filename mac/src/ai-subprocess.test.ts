@@ -22,7 +22,7 @@ function temp(t: TestContext) {
   return dir
 }
 
-const credentialGuard = fileURLToPath(new URL('../test/fake/model-test-env.cjs', import.meta.url))
+const credentialGuard = fileURLToPath(new URL('./ai/model-test-env.cjs', import.meta.url))
 const networkGuard = fileURLToPath(new URL('./ai/model-test-network.cjs', import.meta.url))
 
 function fake(t: TestContext, cli: 'claude' | 'codex', script: string, interpreter = '/usr/bin/env node') {

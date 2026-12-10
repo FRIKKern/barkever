@@ -1,12 +1,15 @@
 import {strict as assert} from 'node:assert'
-import {spawn, spawnSync} from 'node:child_process'
+import {execFile, spawn, spawnSync} from 'node:child_process'
 import {once} from 'node:events'
 import {existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs'
+import {createServer} from 'node:http'
+import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {after, test} from 'node:test'
 
 const OWN = new URL('./own-tmp.mjs', import.meta.url).pathname
+const MODEL_GUARD = new URL('../mac/src/ai/model-test-network.cjs', import.meta.url).pathname
 const MAKE = `const {mkdtempSync, writeFileSync} = require('node:fs'); const {join} = require('node:path'); const d = mkdtempSync(join(require('node:os').tmpdir(), 'barkever-fake-bin-')); writeFileSync(join(d, 'calls.jsonl'), '{}'); console.log(process.pid + ' ' + d);`
 const KID = `const kid = require('node:child_process').spawn('sleep', ['30.5'], {stdio: 'ignore'}); kid.unref(); console.log('kid ' + kid.pid);`
 const HANG = 'setInterval(() => {}, 1000)'
@@ -283,19 +286,23 @@ test('own-tmp removes provider credentials and configuration before spawning its
   const supplied = {
     ANTHROPIC_API_KEY: 'synthetic-key',
     ANTHROPIC_BASE_URL: 'https://endpoint.invalid',
+    OPENAI_API_KEY: 'synthetic-key',
     OPENAI_ORG_ID: 'synthetic-org',
     GEMINI_API_KEY: '',
     AWS_SESSION_TOKEN: 'synthetic-session',
     INNOCENT_NAME: token,
+    ...Object.fromEntries(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY',
+      'GLOBAL_AGENT_HTTP_PROXY', 'GLOBAL_AGENT_HTTPS_PROXY', 'GLOBAL_AGENT_ENVIRONMENT_VARIABLE_NAMESPACE', 'GLOBAL_AGENT_FUTURE_SETTING']
+      .flatMap((name) => [[name, 'synthetic-proxy-setting'], [name.toLowerCase(), '']])),
   }
   const kept = {BARKPARK_TOKEN: 'synthetic-barkpark-login', USER: 'fixture-user'}
   const input = Object.keys({...supplied, ...kept})
   const script = `console.log(JSON.stringify(Object.fromEntries(JSON.parse(process.argv[1]).map((key) => [key, process.env[key]]))))`
   const result = spawnSync('node', [OWN, 'node', '-e', script, JSON.stringify(input)], {
-    env: {...process.env, ...supplied, ...kept},
+    env: {...process.env, NODE_OPTIONS: undefined, ...supplied, ...kept},
     encoding: 'utf8',
   })
-  assert.equal(result.status, 0)
+  assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout.trim() === JSON.stringify(kept), true, 'child must see only the permitted fixture variables')
 })
 
@@ -323,4 +330,199 @@ test('attempts model egress', () => {
   assert.equal(run.status, 1, run.stdout + run.stderr)
   assert.match(run.stdout + run.stderr, /model test guard: refused a connection/)
   assert.doesNotMatch(run.stdout + run.stderr, /DNS reached/)
+})
+
+test('a positional socket with a string port still refuses model hosts before DNS', () => {
+  const file = join(temp, 'model-socket.test.cjs')
+  writeFileSync(file, `
+const {test} = require('node:test')
+const {Socket} = require('node:net')
+const dns = require('node:dns')
+test('attempts model egress', () => {
+  dns.lookup = (host, options, callback) => {
+    console.log('DNS reached')
+    queueMicrotask(() => callback(new Error('fixture stops before DNS')))
+  }
+  const socket = new Socket()
+  socket.on('error', () => {})
+  socket.connect('443', new URL(process.env.BARKPARK_URL).hostname)
+})
+`)
+  for (const host of ['api.anthropic.com', 'api.deepseek.com', 'api.together.ai', 'api.together.xyz',
+    'api.fireworks.ai', 'api.cohere.com', 'api.cohere.ai', 'api.perplexity.ai']) {
+    const run = spawnSync('node', [OWN, 'node', '--test', file], {
+      env: {
+        ...process.env,
+        NODE_TEST_CONTEXT: undefined,
+        NODE_OPTIONS: undefined,
+        BARKEVER_E2E: '1',
+        BARKPARK_URL: `https://${host}`,
+      },
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.ifError(run.error)
+    assert.equal(run.status, 1, `${host}\n${run.stdout}${run.stderr}`)
+    assert.match(run.stdout + run.stderr, /model test guard: refused a connection/)
+    assert.doesNotMatch(run.stdout + run.stderr, /DNS reached/)
+  }
+})
+
+test('a model fetch reaches neither DNS nor a loopback proxy', async (t) => {
+  let received
+  const proxy = createServer()
+  proxy.on('connection', () => { received ??= 'TCP connection' })
+  proxy.on('connect', (request, socket) => {
+    received = `CONNECT ${request.url}`
+    socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+  })
+  proxy.listen(0, '127.0.0.1')
+  t.after(() => proxy.close())
+  await once(proxy, 'listening')
+
+  const file = join(temp, 'model-proxy.test.cjs')
+  writeFileSync(file, `
+const dns = require('node:dns')
+dns.lookup = (host, options, callback) => {
+  console.log('DNS reached')
+  queueMicrotask(() => callback(new Error('fixture stops before DNS')))
+}
+const signal = AbortSignal.timeout(2500)
+if (process.env.MODEL_PROXY_CLIENT === 'https') {
+  require('node:https').get('https://proxy-canary.invalid/v1/models', {signal}).on('error', () => {})
+} else {
+  fetch('https://api.anthropic.com/v1/models', {signal}).catch(() => {})
+}
+`)
+  const env = {
+    ...process.env,
+    NODE_TEST_CONTEXT: undefined,
+    NODE_OPTIONS: undefined,
+  }
+  const proxyUrl = `http://127.0.0.1:${proxy.address().port}`
+  const native = {HTTPS_PROXY: proxyUrl, NODE_USE_ENV_PROXY: '1'}
+  let resolveBootstrap = createRequire(new URL('../mac/package.json', import.meta.url))
+  for (const dependency of ['electron-builder', 'app-builder-lib', '@electron/get'])
+    resolveBootstrap = createRequire(resolveBootstrap.resolve(dependency))
+  const bootstrap = resolveBootstrap.resolve('global-agent/bootstrap')
+  const probes = [
+    ['harness strips the native proxy before starting a test', [OWN, 'node', '--test', file], native, /refused a connection/],
+    ['preload refuses residual native proxy configuration', ['--require', MODEL_GUARD, file], native, /refused proxy environment/],
+    ['harness strips the global-agent proxy and bootstrap', [OWN, 'node', '--test', file], {
+      GLOBAL_AGENT_HTTPS_PROXY: proxyUrl,
+      NODE_OPTIONS: `-r ${JSON.stringify(bootstrap)}`,
+      MODEL_PROXY_CLIENT: 'https',
+    }, /refused a connection/],
+    ['preload refuses residual global-agent configuration', ['--require', MODEL_GUARD, file], {
+      global_agent_https_proxy: proxyUrl,
+    }, /refused proxy environment/],
+    ['preload refuses a previously installed global-agent', ['--require', bootstrap, '--require', MODEL_GUARD, file], {
+      MODEL_PROXY_CLIENT: 'https',
+    }, /refused a replacement http\.globalAgent/],
+  ]
+  for (const [name, args, settings, message] of probes) {
+    await t.test(name, async () => {
+      received = undefined
+      const run = await new Promise((done) => execFile(process.execPath, args, {env: {...env, ...settings}, timeout: 5000},
+        (error, stdout, stderr) => done({status: error?.code ?? 0, output: stdout + stderr})))
+      assert.equal(received, undefined, `the fake proxy received ${received}`)
+      assert.equal(run.status, 1, run.output)
+      assert.match(run.output, message)
+      assert.doesNotMatch(run.output, /DNS reached/)
+    })
+  }
+})
+
+test('the harness forwards only its guard preload and the guard rejects extra startup modules', () => {
+  const marker = join(temp, 'preload-pids')
+  const preload = join(temp, 'external preload.cjs')
+  const file = join(temp, 'model-preload.test.cjs')
+  writeFileSync(preload, `require('node:fs').appendFileSync(${JSON.stringify(marker)}, process.pid + '\\n')`)
+  writeFileSync(file, `
+const fs = require('node:fs')
+const pids = fs.readFileSync(${JSON.stringify(marker)}, 'utf8').trim().split('\\n')
+require('node:assert/strict').deepEqual(pids, [process.env.FIXTURE_WRAPPER_PID])
+`)
+  const wrapper = join(temp, 'clean-preloads.mjs')
+  writeFileSync(wrapper, `
+process.env.FIXTURE_WRAPPER_PID = String(process.pid)
+await import(${JSON.stringify(new URL('./own-tmp.mjs', import.meta.url).href)})
+`)
+  const outside = {...process.env, NODE_TEST_CONTEXT: undefined}
+  for (const option of ['-r ', '--require=', '--import=', '--loader=']) {
+    writeFileSync(marker, '')
+    const setting = option + JSON.stringify(preload)
+    const wrapped = spawnSync(process.execPath, [wrapper, 'node', '--test', file], {
+      env: {...outside, NODE_OPTIONS: setting},
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.ifError(wrapped.error)
+    assert.equal(wrapped.status, 0, wrapped.stdout + wrapped.stderr)
+    writeFileSync(marker, '')
+    const direct = spawnSync(process.execPath, ['-e', 'console.log("ran")'], {
+      env: {...outside, NODE_OPTIONS: `--require=${JSON.stringify(MODEL_GUARD)} ${setting}`},
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.ifError(direct.error)
+    assert.equal(direct.status, 1, direct.stderr)
+    assert.match(direct.stderr, /model test guard: refused NODE_OPTIONS/)
+    assert.equal(readFileSync(marker, 'utf8'), '')
+  }
+})
+
+test('the guard refuses replacement HTTP agents and undici dispatchers', () => {
+  const changes = [
+    ['http.globalAgent', 'const http = require("node:http"); http.globalAgent = new http.Agent()'],
+    ['https.globalAgent', 'const https = require("node:https"); https.globalAgent = new https.Agent()'],
+    ...[1, 2].map((version) => ['undici global dispatcher',
+      `globalThis[Symbol.for('undici.globalDispatcher.${version}')] = {dispatch() {}}`]),
+  ]
+  for (const [transport, change] of changes) {
+    const run = spawnSync(process.execPath, ['--require', MODEL_GUARD, '-e', change], {
+      env: {...process.env, NODE_OPTIONS: undefined},
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.ifError(run.error)
+    assert.equal(run.status, 1, run.stderr)
+    assert.ok(run.stderr.includes(`model test guard: refused a replacement ${transport}`), run.stderr)
+  }
+  const preload = join(temp, 'replace-dispatcher.cjs')
+  writeFileSync(preload, 'globalThis[Symbol.for("undici.globalDispatcher.1")] = {dispatch() {}}')
+  const early = spawnSync(process.execPath, ['--require', preload, '--require', MODEL_GUARD, '-e', ''], {
+    env: {...process.env, NODE_OPTIONS: undefined},
+    encoding: 'utf8',
+    timeout: 5000,
+  })
+  assert.ifError(early.error)
+  assert.equal(early.status, 1, early.stderr)
+  assert.match(early.stderr, /model test guard: refused a preconfigured undici global dispatcher/)
+})
+
+test('a model connection in a worker fails the entire test process', () => {
+  const attempt = `
+const dns = require('node:dns')
+dns.lookup = (host, options, callback) => {
+  console.log('DNS reached')
+  queueMicrotask(() => callback(new Error('fixture stops before DNS')))
+}
+require('node:net').connect(443, 'api.anthropic.com').on('error', () => {})
+`
+  const file = join(temp, 'model-worker.test.cjs')
+  writeFileSync(file, `
+const {Worker} = require('node:worker_threads')
+const worker = new Worker(${JSON.stringify(attempt)}, {eval: true})
+worker.on('exit', () => console.log('parent kept running'))
+`)
+  const run = spawnSync(process.execPath, [OWN, 'node', '--test', file], {
+    env: {...process.env, NODE_TEST_CONTEXT: undefined, NODE_OPTIONS: undefined},
+    encoding: 'utf8',
+    timeout: 5000,
+  })
+  assert.ifError(run.error)
+  assert.equal(run.status, 1, run.stdout + run.stderr)
+  assert.match(run.stdout + run.stderr, /model test guard: refused a connection/)
+  assert.doesNotMatch(run.stdout + run.stderr, /DNS reached|parent kept running/)
 })
