@@ -137,7 +137,7 @@ for (const anchor of ['before', 'after', 'replace']) {
   })
 }
 
-test('transport fidelity: a hand-built patch fixture reaches fetch byte for byte, nested _key, _ref, _weak and _type values included', async (t) => {
+test('transport fidelity: the parsed fetch body matches the patch fixture, nested _key, _ref, _weak and _type values included', async (t) => {
   const server = barkpark(t)
   server.rows.push({workspace: 'barkever', project: 'default', dataset: 'fixtures', doc: {_id: 'trip', _type: 'note', _rev: 'r1', title: 'Trip'}})
   const set = {
