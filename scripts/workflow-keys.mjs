@@ -8,7 +8,7 @@ import yaml from "js-yaml";
 export const DATA_SECRETS = {
   BARKEVER_E2E_EMAIL: "an e2e login on Barkpark; no write to this repo",
   BARKEVER_E2E_PASSWORD: "an e2e login on Barkpark; no write to this repo",
-  BARKEVER_E2E_BARKPARK_TOKEN: "a narrow Barkpark token for e2e datasets; no write to this repo",
+  BARKEVER_E2E_BARKPARK_TOKEN: "a Barkpark token of a synthetic user, admin of the barkever-test workspace only; no write to this repo",
 };
 export const PINS = "scripts/keyed-jobs.json";
 
