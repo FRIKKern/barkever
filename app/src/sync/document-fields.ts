@@ -92,25 +92,36 @@ function blockAsRead(value: unknown, nested = false): unknown {
   }
 }
 
-export function notArraysAsNoInlines<T>(doc: T): T {
-  if (!isRecord(doc) || !isRecord(doc.body) || !Array.isArray(doc.body.blocks)) return doc
-  return {...doc, body: {...doc.body, blocks: doc.body.blocks.map((block) => blockAsRead(block))}}
-}
-
-export function readServerRow(row: Record<string, unknown>): {read: Record<string, unknown>; doc: Doc} {
-  const read = notArraysAsNoInlines(row)
-  const doc = fromServer(read)
-  const malformed = doc._type === 'note' && JSON.stringify(read.body) !== JSON.stringify(row.body)
-  return {read, doc: malformed ? {...doc, _rawBody: structuredClone(row.body)} : doc}
+function bodyAsRead(value: unknown): unknown {
+  if (!isRecord(value) || !Array.isArray(value.blocks)) return undefined
+  const read = {...value, blocks: value.blocks.map((block) => blockAsRead(block))}
+  return body(read) ? read : undefined
 }
 
 const conflict = (value: unknown) => isRecord(value) && nonemptyString(value._key) && isString(value.at) && strings(value.clash)
   && optionalStrings(value.title, value.by) && optional(value.body, body) && optional(value.tags, strings) && optional(value.notebook, ref)
 
-export function validDocumentFields(doc: Record<string, unknown>, type: DocType): boolean {
-  if (!optionalStrings(doc._updatedAt)) return false
-  if (type === 'notebook') return optionalStrings(doc.name) && optional(doc.parent, ref)
-  return optionalStrings(doc.title, doc.by, doc.trashed)
-    && optional(doc.notebook, ref) && optional(doc.tags, strings) && optional(doc.body, body)
-    && optional(doc.links, (links) => arrayOf(links, ref)) && optional(doc.conflicts, (conflicts) => arrayOf(conflicts, conflict))
+const text = (value: unknown) => optional(value, isString)
+
+const FIELDS: Record<DocType, Record<string, (value: unknown) => boolean>> = {
+  notebook: {_updatedAt: text, name: text, parent: (value) => optional(value, ref)},
+  note: {
+    _updatedAt: text, title: text, by: text, trashed: text,
+    notebook: (value) => optional(value, ref),
+    tags: (value) => optional(value, strings),
+    body: (value) => optional(value, body),
+    links: (value) => optional(value, (links) => arrayOf(links, ref)),
+    conflicts: (value) => optional(value, (conflicts) => arrayOf(conflicts, conflict)),
+  },
+}
+
+export function readServerDoc(row: Record<string, unknown>): Doc {
+  const doc = fromServer(row)
+  const valid = FIELDS[doc._type]
+  const fields = Object.keys(valid).filter((field) => !valid[field](row[field]))
+  if (!fields.length) return doc
+  const read: Record<string, unknown> = {...doc}
+  for (const field of fields) delete read[field]
+  const body = fields.includes('body') ? bodyAsRead(row.body) : undefined
+  return {...read, ...(body !== undefined && {body}), _raw: structuredClone(Object.fromEntries(fields.map((field) => [field, row[field]])))} as Doc
 }

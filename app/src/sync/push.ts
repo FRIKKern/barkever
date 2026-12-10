@@ -2,20 +2,26 @@ import {db, deviceId, stored, type Entry} from '../replica/db'
 import {ack, fail} from '../replica/settle'
 import {same, sameContent} from '../replica/merge'
 import {sign, writerOf} from '../replica/sign'
-import {bare, content, NOTE_FIELDS, unreadable, type NoteDoc} from '../replica/note'
+import {bare, content, malformedIn, NOTE_FIELDS, type NoteDoc} from '../replica/note'
 import {pushMutations} from './remote'
 import {refetch} from './check'
 import {withSyncDeadline} from './deadline'
-import {readServerRow, validDocumentFields} from './document-fields'
+import {readServerDoc} from './document-fields'
 
 const BATCH = 50
 const ROUNDS = 5
 const SENT = 8
 const STALE = new Set([404, 409, 412])
 
-type Planned = {e: Entry; m: object | null}
+type Mutation = {create?: object; patch?: {set: object; unset?: string[]}}
+type Planned = {e: Entry; m: object | null; held?: true}
 
-const setsBody = (m: object | null) => !!m && ('create' in m || ('patch' in m && 'body' in (m as {patch: {set: object}}).patch.set))
+const HELD = 'Barkpark sent a field of this note that could not be read; held until it sends one that can'
+
+const sentFields = (m: object) => {
+  const {create, patch} = m as Mutation
+  return create ? Object.keys(create) : [...Object.keys(patch?.set ?? {}), ...(patch?.unset ?? [])]
+}
 
 export const remember = (sent: NoteDoc[], note: NoteDoc) => (sent.some((x) => sameContent(x, note)) ? sent : [...sent, note].slice(-SENT))
 
@@ -30,9 +36,10 @@ function forPush(e: Entry, note: NoteDoc): NoteDoc {
 export function mutationFor(e: Entry, note: NoteDoc | undefined): object | null {
   if (e.delete) return e.base ? {delete: {id: e.id, type: 'note', force: true, ifRevisionID: e.base._rev}} : null
   if (!note) return null
-  if (!e.base) return {create: {...content(note), _id: e.id, _type: 'note'}}
+  const malformed = malformedIn(note)
+  if (!e.base) return {create: {...Object.fromEntries(Object.entries(content(note)).filter(([f]) => !malformed.includes(f))), _id: e.id, _type: 'note'}}
   const base = e.base
-  const changed = changedFields(e, base, note).filter((f) => f !== 'body' || !unreadable(note))
+  const changed = changedFields(e, base, note).filter((f) => !malformed.includes(f))
   const unset = changed.filter((f) => note[f] === undefined)
   const set = Object.fromEntries(changed.filter((f) => note[f] !== undefined).map((f) => [f, note[f]]))
   return changed.length ? {patch: {id: e.id, type: 'note', set: {...set, by: note.by}, ...(unset.length && {unset}), ifRevisionID: base._rev}} : null
@@ -47,6 +54,10 @@ async function prepare(ids: string[]): Promise<Planned[]> {
     if (!e) continue
     const note = local && forPush(e, stored(local))
     const m = mutationFor(e, note)
+    if (!m && note && !e.delete && e.base && changedFields(e, e.base, note).length) {
+      plan.push({e, m, held: true})
+      continue
+    }
     const sent = m && note && !e.delete ? {...e, sent: remember(e.sent ?? [], note)} : e
     if (sent !== e) void outbox.put(sent)
     plan.push({e: sent, m})
@@ -64,7 +75,9 @@ async function healed(sent: Entry[], signal?: AbortSignal): Promise<boolean> {
 
 async function send(ids: string[], signal?: AbortSignal): Promise<boolean> {
   signal?.throwIfAborted()
-  const plan = await prepare(ids)
+  const all = await prepare(ids)
+  for (const {e} of all.filter((p) => p.held)) await fail(e, HELD, true)
+  const plan = all.filter((p) => !p.held)
   const unsure = plan.filter(({e, m}) => !m && e.delete && e.sent?.length)
   if (unsure.length) await refetch(new Map(unsure.map(({e}) => [e.id, 'note'])), signal)
   for (const {e} of plan.filter((p) => !p.m && !unsure.includes(p))) await ack(e, e.delete ? null : e.base)
@@ -78,9 +91,9 @@ async function send(ids: string[], signal?: AbortSignal): Promise<boolean> {
       const doc = res.docs[j]
       if (e.delete && doc === null) return null
       if (e.delete || doc?._type !== 'note' || typeof doc._rev !== 'string' || !doc._rev || typeof doc._id !== 'string' || bare(doc._id) !== e.id) throw invalid()
-      const {read, doc: noted} = readServerRow(doc)
-      if (!validDocumentFields(setsBody(m) ? doc : read, 'note')) throw invalid()
-      return noted as NoteDoc
+      const read = readServerDoc(doc) as NoteDoc
+      if (malformedIn(read).some((f) => sentFields(m!).includes(f))) throw invalid()
+      return read
     })
     for (const [j, {e}] of out.entries()) await ack(e, accepted[j])
     return true

@@ -66,16 +66,16 @@ async function pushedNoBody(remote: ReturnType<typeof server>) {
   await push()
   assert.equal(setsBody(remote.sent), false, JSON.stringify(remote.sent))
   assert.deepEqual(remote.now().body, rawBody())
-  assert.deepEqual((await here())._rawBody, rawBody())
+  assert.deepEqual((await here())._raw, {body: rawBody()})
 }
 
 test('refetch keeps the raw body of a note it could not read next to the copy it shows, and the note reads as unreadable', async () => {
   await unreadableHere()
   const n = await here()
-  assert.deepEqual(n._rawBody, rawBody())
+  assert.deepEqual(n._raw, {body: rawBody()})
   assert.deepEqual(n.body?.blocks[0], {id: 'real', type: 'paragraph', content: []})
   assert.deepEqual(n.body?.blocks.map(blockText), ['', 'Other line', 'Check the tide'])
-  assert.equal(toNote(n).unreadable, true)
+  assert.deepEqual(toNote(n).unreadable, ['body'])
 })
 
 test('autosave: editing another block of a note refetched unreadable is refused, and no push sends set.body over the real words', async () => {
@@ -145,15 +145,15 @@ test('a rename, retag, move, trash, restore, dismissed version, refused edit or 
   ]
   for (const [name, step] of steps) {
     await step()
-    assert.deepEqual((await here())._rawBody, rawBody(), name)
-    assert.equal(toNote(await here()).unreadable, true, name)
+    assert.deepEqual((await here())._raw, {body: rawBody()}, name)
+    assert.deepEqual(toNote(await here()).unreadable, ['body'], name)
   }
   await push()
   assert.equal(setsBody(remote.sent), false)
   assert.equal(remote.now().title, 'Harbor log, renamed')
   assert.deepEqual(remote.now().tags, ['harbor'])
   assert.deepEqual(remote.now().body, rawBody())
-  assert.deepEqual((await here())._rawBody, rawBody(), 'the reply still holds the raw body, so the mark stays')
+  assert.deepEqual((await here())._raw, {body: rawBody()}, 'the reply still holds the raw body, so the mark stays')
 })
 
 test('valid content from a later refetch clears the unreadable mark and shows that content', async () => {
@@ -162,7 +162,7 @@ test('valid content from a later refetch clears the unreadable mark and shows th
   remote.fix(fixed)
   await refetch([['n1', 'note']])
   const n = await here()
-  assert.equal('_rawBody' in n, false)
+  assert.equal('_raw' in n, false)
   assert.equal(toNote(n).unreadable, undefined)
   assert.deepEqual(n.body, fixed.body)
 })
@@ -175,7 +175,21 @@ test('valid content from Barkpark clears the mark even while a rename is still q
   await refetch([['n1', 'note']])
   const n = await here()
   assert.ok((await (await db()).get('outbox', 'n1')), 'the rename is still queued')
-  assert.equal('_rawBody' in n, false)
+  assert.equal('_raw' in n, false)
   assert.equal(n.title, 'Queued rename')
   assert.deepEqual(n.body, fixed.body)
+})
+
+test('a note an earlier build stored with _rawBody stays body read-only, and push never sends set.body', async () => {
+  const remote = await unreadableHere()
+  const {_raw, ...n} = await here()
+  await (await db()).put('notes', {...n, _rawBody: _raw!.body})
+  assert.deepEqual(toNote(await here()).unreadable, ['body'])
+  const blocks = n.body!.blocks
+  await assert.rejects(editBody('n1', blocks, [blocks[0], other('Typed over'), blocks[2]]), ReadOnlyNote)
+  await editTitle('n1', 'Harbor log', 'Renamed')
+  await push()
+  assert.equal(setsBody(remote.sent), false, JSON.stringify(remote.sent))
+  assert.equal(remote.now().title, 'Renamed')
+  assert.deepEqual(remote.now().body, rawBody())
 })

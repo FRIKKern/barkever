@@ -92,5 +92,6 @@ test('the read-only body draws a note whose content and inline children are not 
   const body = page.getByTestId('body')
   await expect(body.locator('p').nth(3)).toHaveText('Rope stays.', {timeout: 30_000})
   await expect(body.locator('ul > li')).toHaveText(['', 'Item line'])
+  await expect(body.getByTestId('unreadable')).toContainText('This note couldn’t be read.')
   expect(errors).toEqual([])
 })
