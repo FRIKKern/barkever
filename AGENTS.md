@@ -12,7 +12,7 @@ why           ─► docs/decisions/NNNN-*.md (supersede, never edit)
 what "works"  ─► JOURNEYS.md (J01–J10)
 how good      ─► QUALITY.md
 code history  ─► git log and blame: the commit message says why
-heavy runs    ─► node scripts/heavy.mjs <e2e or suite>  (shared 3-slot queue)
+heavy runs    ─► node scripts/heavy.mjs <command> [args…]  (shared 3-slot queue)
 Barkpark PRs  ─► docs/barkpark-prs.md (hostile self-check first)
 ```
 
@@ -41,15 +41,15 @@ Owner-only choices get a provisional pick from an independent judge, flagged for
 - **Unrun means unrun.** Never report a check you didn't run.
 - **Nobody signs off their own journey.** Stamp criteria only after a PASS, naming reviewer and sha.
 - **Predict, then run.** Unit tests and the real app are two oracles; both must pass.
-- **Code:** no comments (names carry the meaning), YAGNI, no god files, no needless layers, boilerplate or ceremony. CI: [0040](docs/decisions/0040-github-checks-every-push.md), [0042](docs/decisions/0042-staging-is-live.md), [0043](docs/decisions/0043-test-scripts-is-steady-and-red-issues-close.md). Be brave; other agents review after.
+- **Code:** no comments (names carry the meaning), YAGNI, no god files, no needless layers, boilerplate or ceremony. CI: [0040](docs/decisions/0040-github-checks-every-push.md), [0042](docs/decisions/0042-staging-is-live.md), [0043](docs/decisions/0043-test-scripts-is-steady-and-red-issues-close.md).
 - **Unsure? Test, don't guess.** Rival spikes in `spikes/<name>/`, one agent per direction, same tests; the winner becomes a decision linking the loser's report.
-- **Barkpark is the only backend.** Only `src/server/**` talks to it. A missing Barkpark feature gets fixed in Barkpark (`../barkpark`), not worked around here.
+- **Barkpark is the only backend.** Only `app/src/server/**` talks to it. A missing Barkpark feature gets fixed in Barkpark (`../barkpark`), not worked around here.
 - **Fixtures are synthetic.** Real notes never enter tests or transcripts.
 - **guerrilla is shared** by every run and agent. A live probe is one timed call: no loops, no deletes or bulk writes without the lead.
 - **No secrets in prompts, files or output.** `land.mjs` and `npm run prepush` scan outgoing commits; a plain `git push` runs nothing, so land.
 - **Use `trash`, not `rm`.** Ask before pushing or anything destructive.
-- **Review:** [0044](docs/decisions/0044-the-trial-stays-and-test-tools-are-risky.md).
+- **Review:** only what `scripts/risky.mjs` lists ([0044](docs/decisions/0044-the-trial-stays-and-test-tools-are-risky.md)).
 
 ## AI in the app
 
-Runs the installed `claude` and `codex` on the owner's logins. Codex lives only inside the app; the coding agent for this repo is Claude Code. Child processes get no API keys, a fresh temp folder, no settings sources and strict MCP. AI never writes without a diff the user accepts. Every answer cites its notes. See decision 0007.
+Runs the installed `claude` and `codex` on the owner's logins. Codex lives only inside the app; the coding agent for this repo is Claude Code. Child processes get no API keys, a fresh temp folder, no settings sources and strict MCP. AI never writes without a diff the user accepts. Every answer cites its notes. Decisions: 0007, 0030, 0032, 0039.
