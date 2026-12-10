@@ -21,12 +21,12 @@ const clean = cli(root);
 
 const TYPE_ERROR = "export const n: number = 'not a number'\n";
 const typePlants = { "app/e2e/planted.ts": "app", "mac/e2e/planted.ts": "mac", "mac/src/planted.ts": "mac" };
-function copy() {
+function copy(modules = ["node_modules", "app/node_modules", "mac/node_modules"]) {
   const dir = mkdtempSync(join(temp, "copy-"));
   for (const f of tracked) { mkdirSync(dirname(join(dir, f)), { recursive: true }); cpSync(join(root, f), join(dir, f)); }
   execFileSync("git", ["init", "-q"], { cwd: dir });
   execFileSync("git", ["add", "--", "."], { cwd: dir });
-  for (const m of ["node_modules", "app/node_modules", "mac/node_modules"]) symlinkSync(join(root, m), join(dir, m));
+  for (const m of modules) symlinkSync(join(root, m), join(dir, m));
   return dir;
 }
 const commandPlants = {
@@ -1514,6 +1514,28 @@ test("clean copy passes", async () => {
   const r = await clean;
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^check-repo: ok \(\d+ files\)$/m);
+});
+
+test("the command reports a missing README decoder alongside other repo problems", async () => {
+  const dir = copy([]);
+  const [leak, diagnostic] = commandPlants["leak.txt"];
+  writeFileSync(join(dir, "leak.txt"), leak);
+  writeFileSync(join(dir, "README.md"), "![Missing](/docs/img/missing&period;svg)\n");
+
+  const r = await cli(dir);
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /^check-repo: \d+ problem\(s\)\n/);
+  assert.match(r.stderr, /README\.md: .*entities.*pnpm install --frozen-lockfile/);
+  assert.ok(r.stderr.split("\n").includes("  ✗ " + diagnostic), r.stderr);
+});
+
+test("the command decodes README images with only root dependencies installed", async () => {
+  const dir = copy(["node_modules"]);
+  writeFileSync(join(dir, "README.md"), "![Missing](/docs/img/missing&period;svg)\n");
+
+  const r = await cli(dir);
+  assert.equal(r.status, 1, r.stdout);
+  assert.ok(r.stderr.split("\n").includes('  ✗ README.md: image target "/docs/img/missing.svg" is not a tracked file'), r.stderr);
 });
 
 for (const [f, project] of Object.entries(typePlants)) test(`fails on: type error in ${dirname(f)}`, async () => {
