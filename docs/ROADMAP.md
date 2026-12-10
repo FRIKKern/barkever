@@ -31,13 +31,13 @@ npm run roadmap:publish    # lead, on a clean main that holds all of staging, no
 
 ## P7 triage
 
-| Item | Drop reason |
-|---|---|
-| Semantic search | |
-| Meeting notes | |
-| MCP server | |
-| Entire gates and CI | Barkever moved to GitHub. GitHub checks now cover every push. [0036](decisions/0036-leave-entire-for-github.md), [0040](decisions/0040-github-checks-every-push.md) |
-| Reminders | |
+| Item | Drop reason | Task |
+|---|---|---|
+| Semantic search | | `task-90e2967fc95526c4` |
+| Meeting notes | | `task-a033afecdf743b6d` |
+| MCP server | | `task-5bf2ecea42427539` |
+| Entire gates and CI | Barkever moved to GitHub. GitHub checks now cover every push. [0036](decisions/0036-leave-entire-for-github.md), [0040](decisions/0040-github-checks-every-push.md) | |
+| Reminders | | `task-48c2e4ee97338c0f` |
 
 Items without a drop reason need one child task each, with the item name as its title. [P7 on Barkpark](https://github.com/FRIKKern/barkpark/issues/24658)
 
