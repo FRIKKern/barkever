@@ -2,7 +2,7 @@ import {casOn, knownRevs, settle} from '../replica/settle'
 import {notify} from '../replica/bus'
 import {fromServer, type Doc, type DocType} from '../replica/note'
 import {withSyncDeadline} from './deadline'
-import {validDocumentFields} from './document-fields'
+import {notArraysAsNoInlines, validDocumentFields} from './document-fields'
 import {pullCounts, pullDocs, pullManifest} from './remote'
 
 const TYPES: DocType[] = ['notebook', 'note']
@@ -16,7 +16,8 @@ async function settleFresh(type: DocType, ids: string[], applied: Set<string>, p
   const rows = await withSyncDeadline(parent, (signal) => pullDocs({data: {type, ids}, signal}))
   if (!Array.isArray(rows)) throw new Error('Barkpark returned unexpected documents')
   const docs = new Map<string, Doc>()
-  for (const raw of rows) {
+  for (const row of rows) {
+    const raw = notArraysAsNoInlines(row)
     const doc = fromServer(raw)
     if (doc._type !== type || !doc._rev || !requested.has(doc._id) || docs.has(doc._id) || !validDocumentFields(raw, type)) {
       throw new Error('Barkpark returned unexpected documents')
