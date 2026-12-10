@@ -120,3 +120,13 @@ spctl -a -vv -t install Barkever-X.Y.Z-arm64.dmg
 ```
 
 Local signed builds from the keychain are in [mac/README.md](mac/README.md).
+
+## Rehearse an update without publishing
+
+```
+older developer-id artifact ─► temp Applications/Barkever.app ─► launch (mock keychain, temp profile)
+newer developer-id artifact ─► http://127.0.0.1:<port 0>/update-<arch>.json ◄── BARKEVER_UPDATE_FEED
+   app menu "Restart to Update to X" ─► quit ─► ShipIt swaps the bundle ─► relaunch reports X, "Up to Date"
+```
+
+`node mac/scripts/rehearse-update.mjs <older artifact folder> <newer artifact folder>` takes two unzipped `release.yml` artifacts. It needs no GitHub release and never reads the public feed. The app version comes from `mac/package.json`, not the tag, so the newer build needs a bumped version. The script relaunches the replaced bundle itself: Squirrel's own relaunch goes through LaunchServices without the test env and arguments, so it would open the real profile and Keychain. `mac/scripts/native-update.test.mjs` covers that relaunch with fixture bundles. Evidence (codesign, spctl, versions, About panel screenshots) lands in a `barkever-update-rehearsal-*-evidence` folder in `$TMPDIR`.
