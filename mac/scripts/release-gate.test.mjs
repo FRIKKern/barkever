@@ -52,10 +52,16 @@ test('run with secrets unset, the gate prints the notice, exits 0 and tells the 
   }
 })
 
-test('Developer ID builds keep library validation; only ad hoc builds turn it off', () => {
-  const runtime = ['com.apple.security.cs.allow-jit', 'com.apple.security.cs.allow-unsigned-executable-memory']
-  assert.deepEqual(keys(ENTITLEMENTS), runtime)
-  assert.deepEqual(keys(AD_HOC_ENTITLEMENTS), [...runtime, 'com.apple.security.cs.disable-library-validation'])
+test('Developer ID builds keep library validation and only allow JIT; only ad hoc builds turn library validation off', () => {
+  assert.deepEqual(keys(ENTITLEMENTS), ['com.apple.security.cs.allow-jit'])
+  assert.deepEqual(keys(AD_HOC_ENTITLEMENTS), ['com.apple.security.cs.allow-jit', 'com.apple.security.cs.allow-unsigned-executable-memory', 'com.apple.security.cs.disable-library-validation'])
+})
+
+test('a -signtest tag uploads an artifact named DO-NOT-PUBLISH', () => {
+  const release = load(readFileSync(new URL('../../.github/workflows/release.yml', import.meta.url), 'utf8'))
+  const upload = release.jobs.sign.steps.filter((step) => /^actions\/upload-artifact@/.test(step.uses ?? ''))
+  assert.equal(upload.length, 1)
+  assert.equal(upload[0].with.name, "barkever-mac-${{ inputs.tag }}-${{ steps.gate.outputs.sign == 'true' && 'developer-id' || 'ad-hoc' }}${{ contains(inputs.tag, '-signtest') && '-DO-NOT-PUBLISH' || '' }}")
 })
 
 test('cleanup keeps going when the keychain commands fail and still removes every decoded file', () => {

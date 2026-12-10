@@ -30,6 +30,7 @@ job sign (needs verify, environment: release, which deploys only from main) ─�
    rehearse.mjs --release: mount, copy, launch the notarised app
                 │
    artifact barkever-mac-vX.Y.Z-developer-id ─► owner attaches it to a GitHub release
+            (a -signtest tag adds -DO-NOT-PUBLISH to the name: draft or prerelease only)
    always: restore the search list, delete the keychain, then delete the decoded files and the folder, even if a step before failed
 ```
 
@@ -82,7 +83,7 @@ Signing needs the first three. Notarising needs all three `ASC_*`, or else both 
 - **Apple's tools have no env or stdin option:** the keychain passwords on argv are throwaway values too, and masked. The Apple ID fallback still hands `APPLE_APP_PASSWORD` to `notarytool --password` on argv. Prefer the API key, which puts no secret on argv.
 - **Decoded files** go under `$RUNNER_TEMP/barkever-signing` (folder 700, files 600) and are deleted at the end, even when a keychain command fails.
 - **The Developer ID G2 intermediate** comes from `https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer`, pinned to SHA-256 `f16cd3c54c7f83cea4bf1a3e6a0819c8aaa8e4a1528fd144715f350643d2df3a`. That hash was taken from the download on 2026-12-09, and the certificate was checked to chain to macOS's built-in "Apple Root CA". It expires on 2031-09-17. When Apple replaces it, update the hash in `release.yml` from Apple's Certificate Authority page.
-- **`allow-unsigned-executable-memory`** stays in `mac/entitlements.plist` for now. Try dropping it once the first signed build is shown to launch.
+- **Entitlements:** `mac/entitlements.plist` grants only `com.apple.security.cs.allow-jit`, which V8 needs under the hardened runtime. `allow-unsigned-executable-memory` was dropped after `v0.1.0-signtest.1` (run 48472100415) passed notarisation and the install-and-launch rehearsal; the next signtest proves the build still launches without it. If that rehearsal fails, put it back. `mac/entitlements.ad-hoc.plist` keeps it for now: ad hoc builds are never notarised or shipped, and nothing requires the two files to match.
 
 ## While secrets are missing
 
@@ -96,6 +97,12 @@ In a dispatched release, the gate prints one `::notice::` that names every missi
 4. Run the Release workflow on `main` with the tag (a prerelease such as `v1.2.3-rc.1` works too): `gh workflow run release.yml --ref main -f tag=vX.Y.Z -R FRIKKern/barkever`, or use Actions › release › Run workflow.
 5. Download the `barkever-mac-vX.Y.Z-developer-id` artifact from the run.
 6. `gh release create vX.Y.Z --draft Barkever-X.Y.Z-arm64.dmg Barkever-X.Y.Z-arm64.zip update-arm64.json`, check it, then publish it.
+
+### Signing test builds never ship
+
+A tag with `-signtest` in it, like `v0.1.0-signtest.1`, exists only to prove signing, notarising and the launch rehearsal. Its artifact is named `barkever-mac-<tag>-developer-id-DO-NOT-PUBLISH`, and `mac/scripts/release-gate.test.mjs` fails if that marker leaves the workflow.
+
+Such a build must only ever be a **draft** or a **prerelease**: never published as a full release, never marked latest. Every installed app reads its update feed from `releases/latest/download/update-<arch>.json`, and GitHub points `releases/latest` at the newest published release that is not a prerelease. A published signtest would therefore be offered as an update to everyone. If you attach one at all, use `gh release create <tag> --draft --prerelease --latest=false …` and never run `gh release edit <tag> --draft=false` without `--prerelease`. Usually just keep the artifact and skip the release.
 
 ## Updates: Squirrel.Mac, not Sparkle
 
