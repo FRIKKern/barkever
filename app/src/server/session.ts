@@ -4,14 +4,17 @@ import {deleteCookie, getCookie, setCookie} from '@tanstack/react-start/server'
 import {seal, unseal} from './seal'
 import {barkparkConfig} from './config.ts'
 import {requireProductionDenial} from './e2e-isolation.ts'
+import {appTokenStatus, cancel, poll, revoke, start, type Started, type Stopped, type Waiting} from './browser-sign-in.ts'
 
 export const COOKIE = 'bk_session'
 const MAX_AGE = 60 * 60 * 24 * 30
 
-type Session = {email: string; token: string; exp: number}
+type Session = {email: string; token: string; exp: number; kind?: 'app'}
 export type Me = {email: string | null} | null
 export type SignIn = {email: string; password: string; code?: string}
 type SignInResult = {ok: true} | {ok: false; mfa: boolean; message: string}
+export type BrowserStep = Waiting | Stopped | {state: 'signed-in'; email: string}
+export type {Started}
 
 export const sharedToken = () => import.meta.env.DEV && process.env.BARKEVER_E2E !== '1' && process.env.BARKEVER_SHARED_TOKEN === '1'
 const usableEmail = (email: unknown): email is string => typeof email === 'string' && email.trim().length > 0
@@ -41,8 +44,8 @@ export async function whoAmI(): Promise<Me> {
   if (sharedToken()) return {email: null}
   const s = readSession()
   if (!s) return null
-  const res = await auth('/me', {headers: {authorization: `Bearer ${s.token}`}}).catch(() => undefined)
-  if (res?.status !== 401) return {email: s.email}
+  const status = await (s.kind === 'app' ? appTokenStatus(s.token) : auth('/me', {headers: {authorization: `Bearer ${s.token}`}}).then((res) => res.status)).catch(() => undefined)
+  if (status !== 401) return {email: s.email}
   deleteCookie(COOKIE, {path: '/'})
   return null
 }
@@ -65,8 +68,7 @@ export async function signIn({email, password, code}: SignIn): Promise<SignInRes
       }
     }
     const accountEmail = body.user?.email
-    const session: Session = {email: usableEmail(accountEmail) ? accountEmail : email.trim().toLowerCase(), token: body.token, exp: Math.floor(Date.now() / 1000) + MAX_AGE}
-    setCookie(COOKIE, seal(session, sessionSecret()), {httpOnly: true, sameSite: 'lax', secure: import.meta.env.PROD, path: '/', maxAge: MAX_AGE})
+    keep({email: usableEmail(accountEmail) ? accountEmail : email.trim().toLowerCase(), token: body.token})
     return {ok: true}
   }
   const why = body?.error?.code
@@ -75,10 +77,26 @@ export async function signIn({email, password, code}: SignIn): Promise<SignInRes
   return {ok: false, mfa: false, message: `Barkpark could not sign you in (${res.status}).`}
 }
 
+function keep(s: Omit<Session, 'exp'>) {
+  const session: Session = {...s, exp: Math.floor(Date.now() / 1000) + MAX_AGE}
+  setCookie(COOKIE, seal(session, sessionSecret()), {httpOnly: true, sameSite: 'lax', secure: import.meta.env.PROD, path: '/', maxAge: MAX_AGE})
+}
+
+export const startInBrowser = (): Promise<Started> => start()
+
+export const cancelInBrowser = (flow: string): BrowserStep => cancel(flow)
+
+export async function pollInBrowser(flow: string): Promise<BrowserStep> {
+  const step = await poll(flow)
+  if (step.state !== 'approved') return step
+  keep({email: step.email, token: step.token, kind: 'app'})
+  return {state: 'signed-in', email: step.email}
+}
+
 const endSession = (token: string) => auth('/logout', {method: 'DELETE', headers: {authorization: `Bearer ${token}`}}).catch(() => undefined)
 
 export async function signOut() {
   const s = readSession()
   deleteCookie(COOKIE, {path: '/'})
-  if (s) await endSession(s.token)
+  if (s) await (s.kind === 'app' ? revoke(s.token) : endSession(s.token))
 }

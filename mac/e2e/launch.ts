@@ -91,6 +91,7 @@ export async function launchPlain(data: string, keychain: Keychain, env: LaunchE
 export async function signIn(page: Page) {
   await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:\d+\/sign-in/, {timeout: 30_000})
   await page.waitForLoadState('networkidle')
+  await page.getByRole('button', {name: 'Use email and password'}).click()
   await page.getByLabel('Email').fill(ACCOUNT.email)
   await page.getByLabel('Password').fill(ACCOUNT.password)
   await page.getByRole('button', {name: 'Sign in'}).click()

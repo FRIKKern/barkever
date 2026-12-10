@@ -9,3 +9,17 @@
 .sign-error { margin: 0; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-m); background: var(--c-del-bg); color: var(--c-del-fg); font-size: var(--fs-m); }
 .sign-go { height: var(--h-control); margin-top: var(--sp-1); border-radius: var(--r-m); background: var(--c-accent); color: var(--c-on-accent); font-size: var(--fs-m); font-weight: var(--fw-medium); }
 .sign-go:disabled { opacity: .6; cursor: default; }
+.sign-link { align-self: center; padding: var(--sp-1) var(--sp-2); color: var(--c-accent); font-size: var(--fs-m); font-weight: var(--fw-medium); }
+.sign-link:hover:enabled { text-decoration: underline; }
+.sign-link:disabled { opacity: .6; cursor: default; }
+.sign-quiet { padding: var(--sp-1) var(--sp-2); color: var(--c-text-2); font-size: var(--fs-m); }
+.sign-quiet:hover { color: var(--c-text); }
+.sign-row { display: flex; justify-content: space-between; align-items: center; }
+.sign-note { margin: 0; padding: var(--sp-2) var(--sp-3); border-radius: var(--r-m); background: var(--c-list); color: var(--c-text-2); font-size: var(--fs-m); }
+.sign-code { display: block; padding: var(--sp-3); border: 1px solid var(--c-border); border-radius: var(--r-m); background: var(--c-list); font-family: var(--font-mono); font-size: var(--fs-xl); font-weight: var(--fw-bold); letter-spacing: .12em; text-align: center; color: var(--c-text); user-select: all; }
+.sign-wait { display: flex; align-items: center; gap: var(--sp-2); margin: 0; color: var(--c-text-2); font-size: var(--fs-m); }
+.sign-spin { width: var(--icon); height: var(--icon); flex: none; border: var(--sp-hair) solid var(--c-border); border-top-color: var(--c-accent); border-radius: 50%; animation: sign-spin .9s linear infinite; }
+.sign-done { margin: 0; color: var(--c-text-2); font-size: var(--fs-m); }
+.sign-done strong { color: var(--c-text); font-weight: var(--fw-medium); }
+@keyframes sign-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sign-spin { animation: none; } }

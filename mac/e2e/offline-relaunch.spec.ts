@@ -168,6 +168,7 @@ test('J09 Mac saves offline notes across a full quit and relaunch', async () => 
           await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:\d+\/sign-in/, {timeout: 20_000})
           await page.waitForLoadState('networkidle', {timeout: 20_000})
           origin = new URL(page.url()).origin
+          await page.getByRole('button', {name: 'Use email and password'}).click()
           const signIn = page.getByRole('button', {name: 'Sign in'})
           await expect(signIn).toBeEnabled()
           await page.getByLabel('Email').fill(EMAIL)

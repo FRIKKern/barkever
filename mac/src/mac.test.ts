@@ -5,6 +5,7 @@ import {join} from 'node:path'
 import {before, test} from 'node:test'
 import type {CookiesSetDetails, HeadersReceivedResponse, MenuItemConstructorOptions} from 'electron'
 import {barkparkConfig} from '../../app/src/server/config.ts'
+import {seal, unseal} from '../../app/src/server/seal.ts'
 import {installPort, savedPort} from './port.ts'
 import {serverEnv} from './server-env.ts'
 import {memoryOnly} from './session-cookie.ts'
@@ -117,6 +118,29 @@ test('cookie interception commits the last session change and replies even if va
   assert.equal(reply.mock.callCount(), 2)
   assert.deepEqual(reply.mock.calls[1]!.arguments[0], {cancel: true})
   assert.equal(report.mock.callCount(), 1)
+})
+
+test('a browser sign-in lands only in the safeStorage vault and comes back on the next launch', async (t) => {
+  const origin = 'http://127.0.0.1:61745'
+  const token = 'bpapp_fixture-app-token-0002'
+  const file = join(dir(), 'vault.bin')
+  const sealedBy = t.mock.fn((plain: string) => Buffer.from(plain, 'utf8').reverse())
+  const safeStorage: Box = {encryptString: sealedBy, decryptString: box.decryptString}
+  const vault = openVault(file, safeStorage)
+  const cookie = seal({email: 'ada@example.test', token, exp: 4102444800, kind: 'app'}, vault.secret)
+  const register = t.mock.method(session.defaultSession.webRequest, 'onHeadersReceived')
+  await keepSession(origin, vault)
+  const reply = t.mock.fn((_res: HeadersReceivedResponse) => {})
+  register.mock.calls[0]!.arguments[1]({responseHeaders: {'set-cookie': [`bk_session=${cookie}; Max-Age=2592000; Path=/; HttpOnly; SameSite=Lax`]}}, reply)
+  assert.deepEqual(reply.mock.calls[0]!.arguments[0], {responseHeaders: {'set-cookie': [`bk_session=${cookie}; Path=/; HttpOnly; SameSite=Lax`]}})
+  assert.ok(sealedBy.mock.calls.some((call) => call.arguments[0].includes(cookie)), 'the session went through safeStorage')
+  const disk = readFileSync(file, 'latin1')
+  for (const secret of [token, cookie]) assert.ok(!disk.includes(secret))
+  const next = openVault(file, safeStorage)
+  assert.equal(unseal<{token: string; kind: string}>(next.session()!, next.secret)?.token, token)
+  const set = t.mock.method(session.defaultSession.cookies, 'set')
+  await keepSession(origin, next)
+  assert.equal(set.mock.calls[0]!.arguments[0].value, cookie)
 })
 
 test('the vault makes one secret, keeps it across opens, and holds or drops the session', () => {
@@ -239,7 +263,7 @@ test('the login shell PATH is read after the marker and merged without repeats',
 test('the server gets Barkpark defaults, the secret and no tokens', () => {
   const home = dir()
   const env = serverEnv({BARKPARK_TOKEN: 't', BARKPARK_DATASET: 'fixtures', ANTHROPIC_API_KEY: 'k', HOME: home}, 's'.repeat(43), '/usr/bin')
-  assert.deepEqual(env, {NODE_ENV: 'production', PATH: '/usr/bin', BARKPARK_URL: 'https://guerrilla.barkpark.cloud', BARKEVER_SESSION_SECRET: 's'.repeat(43), BARKPARK_DATASET: 'fixtures', HOME: home})
+  assert.deepEqual(env, {NODE_ENV: 'production', PATH: '/usr/bin', BARKPARK_URL: 'https://guerrilla.barkpark.cloud', BARKEVER_SESSION_SECRET: 's'.repeat(43), BARKEVER_BROWSER_SIGN_IN: '1', BARKPARK_DATASET: 'fixtures', HOME: home})
 })
 
 test('the Mac server keeps the E2E guard and the test target across the process boundary', () => {
@@ -251,7 +275,7 @@ test('the Mac server keeps the E2E guard and the test target across the process 
     BARKPARK_DATASET: 'e2e-20261207000000-111',
   }
   const env = serverEnv({...testTarget, BARKEVER_E2E_BARKPARK_TOKEN: 'fixture-credential'}, 's'.repeat(43), '/usr/bin')
-  assert.deepEqual(env, {NODE_ENV: 'production', PATH: '/usr/bin', BARKEVER_SESSION_SECRET: 's'.repeat(43), ...testTarget})
+  assert.deepEqual(env, {NODE_ENV: 'production', PATH: '/usr/bin', BARKEVER_SESSION_SECRET: 's'.repeat(43), BARKEVER_BROWSER_SIGN_IN: '1', ...testTarget})
 })
 
 test('the Mac server refuses to sync with the guerrilla workspace', () => {

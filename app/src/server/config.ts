@@ -1,5 +1,12 @@
 import {E2E_WORKSPACE, requireTestScope, testDataset} from './e2e-isolation.ts'
 
+const CLOUD = 'https://api.barkpark.cloud'
+
+function originOf(raw: string): string | undefined {
+  const url = /^https?:\/\/[^/?#@\\\s]+\/?$/i.test(raw) ? URL.parse(raw) : null
+  return url && url.href === `${url.origin}/` ? url.origin : undefined
+}
+
 export function barkparkConfig(env: NodeJS.ProcessEnv = process.env) {
   const e2e = env.BARKEVER_E2E === '1'
   const workspace = e2e ? E2E_WORKSPACE : 'barkever'
@@ -15,14 +22,14 @@ export function barkparkConfig(env: NodeJS.ProcessEnv = process.env) {
     if (!v) throw new Error(`missing ${key} (see app/.env.example)`)
     return v
   }
-  const raw = need('BARKPARK_URL')
-  const url = /^https?:\/\/[^/?#@\\\s]+\/?$/i.test(raw) ? URL.parse(raw) : null
-  if (!url || url.href !== `${url.origin}/`) {
-    throw new Error('Set BARKPARK_URL to the Barkpark server origin (see app/.env.example).')
-  }
+  const url = originOf(need('BARKPARK_URL'))
+  if (!url) throw new Error('Set BARKPARK_URL to the Barkpark server origin (see app/.env.example).')
+  const cloud = originOf(env.BARKPARK_CLOUD_URL || CLOUD)
+  if (!cloud) throw new Error('Set BARKPARK_CLOUD_URL to the Barkpark Cloud origin, or leave it unset.')
   return {
-    origin: url.origin,
-    base: `${url.origin}/w/${workspace}/p/default`,
+    origin: url,
+    cloud,
+    base: `${url}/w/${workspace}/p/default`,
     dataset,
     token: () => need('BARKPARK_TOKEN'),
   }

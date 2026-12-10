@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict'
+import {test, type TestContext} from 'node:test'
+import {cancel, poll, start, trustedPage, type Polled, type Started} from './browser-sign-in.ts'
+
+const CLOUD = 'https://api.cloud.invalid'
+const BOX = 'https://box.invalid'
+const DEVICE = 'fixture-device-code-0001'
+const SESSION = 'fixture-cloud-session-0001'
+const APP = 'bpapp_fixture-app-token-0001'
+
+type Call = {method: string; url: string; auth: string | null; team: string | null; body: unknown}
+type Answer = Response | 'offline'
+type World = {start?: () => Answer; poll: Answer[]; workspace?: number; mint?: () => Answer}
+
+function world(t: TestContext, w: World) {
+  const env = process.env
+  process.env = {BARKPARK_URL: BOX, BARKPARK_CLOUD_URL: CLOUD}
+  t.after(() => void (process.env = env))
+  t.mock.timers.enable({apis: ['Date'], now: 1_000_000})
+  const calls: Call[] = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers)
+    const method = init.method ?? 'GET'
+    calls.push({method, url, auth: headers.get('authorization'), team: headers.get('x-barkpark-team'), body: init.body ? JSON.parse(String(init.body)) : undefined})
+    const answer = route(w, method, url)
+    if (answer === 'offline') throw new TypeError('fetch failed')
+    return answer
+  })
+  return calls
+}
+
+function route(w: World, method: string, url: string): Answer {
+  const path = url.replace(CLOUD, 'cloud:').replace(BOX, 'box:')
+  if (path === 'cloud:/v1/auth/device/start') return (w.start ?? opened)()
+  if (path === 'cloud:/v1/auth/device/poll') return w.poll.shift() ?? Response.json({status: 'pending'})
+  if (path === 'cloud:/v1/me') return Response.json({user: {email: 'ada@example.test'}})
+  if (path === 'cloud:/v1/barkparks?scope=all') return Response.json({barkparks: [{id: 'other', url: 'https://elsewhere.invalid'}, {id: 'bp-1', url: BOX, host: 'box.invalid', team: {id: 'team-1'}}]})
+  if (path === 'cloud:/v1/barkparks/bp-1/app-token') return w.mint?.() ?? Response.json({token: APP, workspace_id: 'ws-1'})
+  if (path === 'cloud:/v1/auth/logout') return Response.json({ok: true})
+  if (path.startsWith('box:/w/barkever/p/default/v1/data/query/fixtures/note?')) return new Response(null, {status: w.workspace ?? 200})
+  if (path === 'box:/v1/auth/app-tokens/current' && method === 'DELETE') return Response.json({ok: true})
+  return new Response(null, {status: 599})
+}
+
+const opened = () => Response.json({device_code: DEVICE, user_code: 'WXYZ-2345', verification_uri: 'https://cloud.invalid/activate', verification_uri_complete: 'https://cloud.invalid/activate?code=WXYZ-2345', interval: 5, expires_in: 600})
+const approved = () => Response.json({token: SESSION, team_id: 'team-1'})
+const gone = () => Response.json({error: 'expired_or_invalid'}, {status: 404})
+const paths = (calls: Call[]) => calls.map((c) => `${c.method} ${c.url.replace(CLOUD, 'cloud:').replace(BOX, 'box:').split('?')[0]}`)
+
+async function started(): Promise<Extract<Started, {state: 'started'}>> {
+  const s = await start()
+  assert.equal(s.state, 'started')
+  return s as Extract<Started, {state: 'started'}>
+}
+
+async function after(t: TestContext, seconds: number, flow: string): Promise<Polled> {
+  t.mock.timers.tick(seconds * 1000)
+  return poll(flow)
+}
+
+test('start, pending, approval: the app token reaches the session and the Cloud session is ended', async (t) => {
+  const calls = world(t, {poll: [Response.json({status: 'pending'}), approved()]})
+  const s = await started()
+  assert.deepEqual({code: s.code, url: s.url, every: s.every}, {code: 'WXYZ-2345', url: 'https://cloud.invalid/activate?code=WXYZ-2345', every: 5})
+  assert.deepEqual(await poll(s.flow), {state: 'waiting', every: 5, offline: false}, 'a poll before the server interval waits without calling Cloud')
+  assert.deepEqual(await after(t, 5, s.flow), {state: 'waiting', every: 5, offline: false})
+  assert.deepEqual(await after(t, 5, s.flow), {state: 'approved', email: 'ada@example.test', token: APP})
+  assert.deepEqual(paths(calls), [
+    'POST cloud:/v1/auth/device/start',
+    'POST cloud:/v1/auth/device/poll',
+    'POST cloud:/v1/auth/device/poll',
+    'GET cloud:/v1/me',
+    'GET cloud:/v1/barkparks',
+    'POST cloud:/v1/barkparks/bp-1/app-token',
+    'HEAD box:/w/barkever/p/default/v1/data/query/fixtures/note',
+    'DELETE cloud:/v1/auth/logout',
+  ])
+  assert.deepEqual(calls[1]!.body, {device_code: DEVICE})
+  assert.equal(calls[5]!.team, 'team-1')
+  assert.equal(calls[6]!.auth, `Bearer ${APP}`)
+  assert.equal(calls[7]!.auth, `Bearer ${SESSION}`)
+  assert.deepEqual(await after(t, 5, s.flow), {state: 'stopped', why: 'cancelled', message: 'Sign-in cancelled.'}, 'an approved flow is over')
+})
+
+test('a declined sign-in stops before the code expires and says so', async (t) => {
+  world(t, {poll: [gone()]})
+  const s = await started()
+  const step = await after(t, 5, s.flow)
+  assert.equal(step.state === 'stopped' && step.why, 'denied')
+  assert.match((step as {message: string}).message, /declined in the browser/)
+})
+
+test('an expired code stops with its own message, with or without asking Cloud', async (t) => {
+  const calls = world(t, {poll: []})
+  const s = await started()
+  const step = await after(t, 600, s.flow)
+  assert.equal(step.state === 'stopped' && step.why, 'expired')
+  assert.equal(paths(calls).filter((p) => p.endsWith('/device/poll')).length, 0)
+})
+
+test('Cloud saying expired_token ends the flow as expired', async (t) => {
+  world(t, {poll: [Response.json({error: 'expired_token'}, {status: 400})]})
+  const s = await started()
+  const step = await after(t, 5, s.flow)
+  assert.equal(step.state === 'stopped' && step.why, 'expired')
+})
+
+test('cancel forgets the device code: later polls never reach Cloud', async (t) => {
+  const calls = world(t, {poll: [approved()]})
+  const s = await started()
+  assert.equal(cancel(s.flow).why, 'cancelled')
+  const step = await after(t, 5, s.flow)
+  assert.equal(step.state === 'stopped' && step.why, 'cancelled')
+  assert.deepEqual(paths(calls), ['POST cloud:/v1/auth/device/start'])
+})
+
+test('a new start replaces the old flow', async (t) => {
+  world(t, {poll: []})
+  const first = await started()
+  const second = await started()
+  assert.notEqual(first.flow, second.flow)
+  assert.equal((await after(t, 5, first.flow)).state, 'stopped')
+  assert.equal((await poll(second.flow)).state, 'waiting')
+})
+
+test('network errors: start says offline; a failed poll keeps waiting, backs off and recovers', async (t) => {
+  let down = true
+  world(t, {start: () => (down ? 'offline' : opened()), poll: ['offline', approved()]})
+  const off = await start()
+  assert.equal(off.state === 'stopped' && off.why, 'offline')
+  down = false
+  const s = await started()
+  assert.deepEqual(await after(t, 5, s.flow), {state: 'waiting', every: 10, offline: true})
+  assert.deepEqual(await after(t, 5, s.flow), {state: 'waiting', every: 10, offline: false}, 'the widened interval holds the next poll back')
+  assert.equal((await after(t, 5, s.flow)).state, 'approved')
+})
+
+test('a server error while polling is treated like a dropped connection', async (t) => {
+  world(t, {poll: [new Response('oops', {status: 502})]})
+  const s = await started()
+  assert.deepEqual(await after(t, 5, s.flow), {state: 'waiting', every: 10, offline: true})
+})
+
+test('slow_down widens the poll interval', async (t) => {
+  world(t, {poll: [Response.json({error: 'slow_down'}, {status: 429})]})
+  const s = await started()
+  assert.deepEqual(await after(t, 5, s.flow), {state: 'waiting', every: 10, offline: false})
+})
+
+test('the verification page must be on the configured Barkpark Cloud host', () => {
+  const ok = ['https://api.cloud.invalid/activate', 'https://cloud.invalid/activate?code=AB', 'https://cloud.invalid:443/x']
+  const bad = ['http://cloud.invalid/activate', 'https://evil.invalid/activate', 'https://cloud.invalid.evil.invalid/', 'https://evilcloud.invalid/', 'https://user@cloud.invalid/', 'https://invalid/', 'javascript:alert(1)', 'file:///etc/passwd', '', null, 42]
+  for (const url of ok) assert.ok(trustedPage(url, CLOUD), String(url))
+  for (const url of bad) assert.equal(trustedPage(url, CLOUD), undefined, String(url))
+  assert.equal(trustedPage('https://api.barkpark.cloud/x', 'https://api.barkpark.cloud'), 'https://api.barkpark.cloud/x')
+  assert.equal(trustedPage('https://barkpark.cloud/activate', 'https://api.barkpark.cloud'), 'https://barkpark.cloud/activate')
+  assert.equal(trustedPage('https://cloud/activate', 'https://api.barkpark.cloud'), undefined)
+})
+
+test('an untrusted verification page is refused and leaves no flow behind', async (t) => {
+  const calls = world(t, {start: () => Response.json({device_code: DEVICE, user_code: 'WXYZ-2345', verification_uri_complete: 'https://evil.invalid/activate?code=WXYZ-2345', interval: 5, expires_in: 600}), poll: [approved()]})
+  const s = await start()
+  assert.equal(s.state === 'stopped' && s.why, 'failed')
+  assert.ok(!JSON.stringify(s).includes('evil.invalid'))
+  assert.equal(calls.length, 1)
+})
+
+test('a token that cannot open the Barkever workspace is revoked and reported', async (t) => {
+  const calls = world(t, {poll: [approved()], workspace: 403})
+  const s = await started()
+  const step = await after(t, 5, s.flow)
+  assert.equal(step.state === 'stopped' && step.why, 'failed')
+  assert.match((step as {message: string}).message, /can’t open the Barkever notes on box\.invalid/)
+  assert.ok(paths(calls).includes('DELETE box:/v1/auth/app-tokens/current'))
+  assert.equal(calls.find((c) => c.url.endsWith('/app-tokens/current'))!.auth, `Bearer ${APP}`)
+  assert.equal(paths(calls).at(-1), 'DELETE cloud:/v1/auth/logout')
+})
+
+test('a Cloud that cannot mint for this instance says to use email and password', async (t) => {
+  world(t, {poll: [approved()], mint: () => Response.json({error: 'app_token_unsupported'}, {status: 409})})
+  const s = await started()
+  const step = await after(t, 5, s.flow)
+  assert.match((step as {message: string}).message, /use email and password/i)
+})
+
+test('no token or device code reaches the logs or anything the window is shown', async (t) => {
+  const printed: string[] = []
+  for (const name of ['log', 'info', 'warn', 'error', 'debug', 'trace'] as const) t.mock.method(console, name, (...args: unknown[]) => void printed.push(args.map(String).join(' ')))
+  const shown: unknown[] = []
+  const runs: [string, World][] = [
+    ['approved after a dropped poll', {poll: ['offline', Response.json({status: 'pending'}), approved()]}],
+    ['workspace refused', {poll: [approved()], workspace: 403}],
+    ['declined', {poll: [gone()]}],
+  ]
+  for (const [name, w] of runs) {
+    await t.test(name, async (t) => {
+      world(t, w)
+      const s = await started()
+      shown.push(s)
+      for (let i = 0; i < 4; i++) {
+        const step = await after(t, 10, s.flow)
+        if (step.state !== 'approved') shown.push(step)
+      }
+    })
+  }
+  const seen = JSON.stringify(shown) + printed.join('\n')
+  for (const secret of [DEVICE, SESSION, APP]) assert.ok(!seen.includes(secret), secret)
+  assert.ok(shown.length > 6)
+})
