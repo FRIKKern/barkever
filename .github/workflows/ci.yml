@@ -77,7 +77,7 @@ jobs:
       - run: pnpm -r build
 
   test-scripts:
-    runs-on: macos-latest
+    runs-on: ${{ (vars.USE_STUDIO_RUNNER == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","studio-bv"]') || 'macos-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -111,7 +111,7 @@ jobs:
         run: node scripts/test-proof.mjs
 
   test-mac:
-    runs-on: macos-latest
+    runs-on: ${{ (vars.USE_STUDIO_RUNNER == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","studio-bv"]') || 'macos-latest' }}
     timeout-minutes: 30
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "0"
@@ -198,7 +198,7 @@ jobs:
           BARKEVER_E2E_EMAIL: ${{ secrets.BARKEVER_E2E_EMAIL }}
           BARKEVER_E2E_PASSWORD: ${{ secrets.BARKEVER_E2E_PASSWORD }}
           BARKEVER_E2E_BARKPARK_TOKEN: ${{ secrets.BARKEVER_E2E_BARKPARK_TOKEN }}
-        run: node --experimental-strip-types --no-warnings e2e/production-guard.ts
+        run: node --require ../mac/src/ai/model-test-network.cjs --experimental-strip-types --no-warnings e2e/production-guard.ts
       - name: e2e
         timeout-minutes: 30
         env:
@@ -212,4 +212,4 @@ jobs:
         working-directory: app
         env:
           BARKEVER_E2E_BARKPARK_TOKEN: ${{ secrets.BARKEVER_E2E_BARKPARK_TOKEN }}
-        run: node --experimental-strip-types --no-warnings e2e/drop-run.ts
+        run: node --require ../mac/src/ai/model-test-network.cjs --experimental-strip-types --no-warnings e2e/drop-run.ts

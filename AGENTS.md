@@ -37,11 +37,11 @@ Owner-only choices get a provisional pick from an independent judge, flagged for
 
 ## Rules
 
-- **Picture first.** Docs, Papers and task closes open with a diagram, a table or a screenshot.
+- **Picture first.** Docs, Papers and task closes open with a diagram, a table or screenshot.
 - **Unrun means unrun.** Never report a check you didn't run.
 - **Nobody signs off their own journey.** Stamp criteria only after a PASS, naming reviewer and sha.
 - **Predict, then run.** Unit tests and the real app are two oracles; both must pass.
-- **Code:** no comments (names carry the meaning), YAGNI, no god files, no needless layers, boilerplate or ceremony. CI: [0040](docs/decisions/0040-github-checks-every-push.md), [0042](docs/decisions/0042-staging-is-live.md), [0043](docs/decisions/0043-test-scripts-is-steady-and-red-issues-close.md).
+- **Code:** no comments (names carry the meaning), YAGNI, no god files, no needless layers, boilerplate or ceremony. CI: [0040](docs/decisions/0040-github-checks-every-push.md), [0042](docs/decisions/0042-staging-is-live.md), [0043](docs/decisions/0043-test-scripts-is-steady-and-red-issues-close.md), [0053](docs/decisions/0053-macos-tests-run-on-the-studio-when-asked.md).
 - **Unsure? Test, don't guess.** Rival spikes in `spikes/<name>/`, one agent per direction, same tests; the winner becomes a decision linking the loser's report.
 - **Barkpark is the only backend.** Only `app/src/server/**` talks to it. A missing Barkpark feature gets fixed in Barkpark (`../barkpark`), not worked around here.
 - **Fixtures are synthetic.** Real notes never enter tests or transcripts.
