@@ -239,7 +239,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: barkever-mac-${{ inputs.tag }}-${{ steps.gate.outputs.sign == 'true' && 'developer-id' || 'ad-hoc' }}
+          name: barkever-mac-${{ inputs.tag }}-${{ steps.gate.outputs.sign == 'true' && 'developer-id' || 'ad-hoc' }}${{ contains(inputs.tag, '-signtest') && '-DO-NOT-PUBLISH' || '' }}
           path: |
             mac/dist/*.dmg
             mac/dist/*.zip
