@@ -1,7 +1,7 @@
 {
   "name": "@barkever/mac",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "productName": "Barkever",
   "main": "src/main.ts",
