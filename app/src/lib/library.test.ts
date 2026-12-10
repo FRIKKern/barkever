@@ -32,7 +32,7 @@ const hook = registerHooks({
     return stub ? {url: `data:text/javascript,${encodeURIComponent(stub)}`, shortCircuit: true} : next(specifier, context)
   },
 })
-const {prefsQuery, rememberRecent, sendStarsWhenOnline} = await import('./library.ts')
+const {libraryQuery, prefsQuery, rememberRecent, sendStarsWhenOnline} = await import('./library.ts')
 hook.deregister()
 
 const page = new EventTarget()
@@ -152,4 +152,15 @@ test('a star send held in another tab never holds up reading prefs', {timeout: 2
     await lock
     stop()
   }
+})
+
+test('a note whose queued edit waits on a field Barkpark sent malformed reads as held, and one with only a malformed field does not', async () => {
+  const device = newDevice('library-held')
+  use(device)
+  const flagged = {_id: 'held', _type: 'note' as const, _rev: 'r2', tags: ['harbor'], _raw: {title: 42}}
+  device.stores.notes.set('held', {...flagged, title: 'Local'})
+  device.stores.outbox.set('held', {id: 'held', base: flagged, v: 1, at: 0})
+  device.stores.notes.set('flagged', {...flagged, _id: 'flagged'})
+  const {notes} = await new QueryClient().fetchQuery(libraryQuery)
+  assert.deepEqual(notes.map((n) => [n.id, n.unreadable, n.held]).sort(), [['flagged', ['title'], undefined], ['held', ['title'], true]])
 })

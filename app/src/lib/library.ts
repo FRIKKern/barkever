@@ -1,7 +1,8 @@
 import {queryOptions, type QueryClient} from '@tanstack/react-query'
 import {createServerFn} from '@tanstack/react-start'
 import {pushRecent, readPrefs, setShortcut} from '../server/prefs'
-import {db, replicaKey, type LocalNote} from '../replica/db'
+import {db, replicaKey, stored, type Entry, type LocalNote} from '../replica/db'
+import {holds} from '../replica/malformed'
 import {onChange} from '../replica/bus'
 import {replayJournal} from '../replica/local'
 import {toNote, toNotebook} from './note-docs'
@@ -23,13 +24,14 @@ const starFn = createServerFn({method: 'POST'})
 const local = {staleTime: Infinity, networkMode: 'always'} as const
 const keepLocal = () => undefined
 const otherTab = new Map<string, number>()
-const asNote = (d: LocalNote): Note => ({...toNote(d), gen: (d._gen ?? 0) + (otherTab.get(d._id) ?? 0)})
+const asNote = (d: LocalNote, e?: Entry): Note => ({...toNote(d), gen: (d._gen ?? 0) + (otherTab.get(d._id) ?? 0), ...(holds(stored(d), e) && {held: true as const})})
 
 async function readLibrary(): Promise<Shelved> {
   await replayJournal()
   const d = await db()
-  const [notes, notebooks] = await Promise.all([d.getAll('notes'), d.getAll('notebooks')])
-  return {...split(notes.map(asNote)), notebooks: notebooks.map(toNotebook)}
+  const [notes, notebooks, outbox] = await Promise.all([d.getAll('notes'), d.getAll('notebooks'), d.getAll('outbox')])
+  const queued = new Map(outbox.map((e) => [e.id, e]))
+  return {...split(notes.map((n) => asNote(n, queued.get(n._id)))), notebooks: notebooks.map(toNotebook)}
 }
 
 export const libraryQuery = queryOptions({...local, queryKey: ['library'], queryFn: readLibrary})
@@ -130,8 +132,8 @@ export const prefsQuery = queryOptions({queryKey: ['prefs'], staleTime: 30_000, 
 
 export async function refresh(qc: QueryClient, ids: string[]) {
   const d = await db()
-  const [docs, notebooks] = await Promise.all([Promise.all(ids.map((id) => d.get('notes', id))), d.getAll('notebooks')])
-  const fresh = docs.filter((x): x is LocalNote => !!x).map(asNote)
+  const [docs, queued, notebooks] = await Promise.all([Promise.all(ids.map((id) => d.get('notes', id))), Promise.all(ids.map((id) => d.get('outbox', id))), d.getAll('notebooks')])
+  const fresh = docs.flatMap((x, i) => (x ? [asNote(x, queued[i])] : []))
   qc.setQueryData<Shelved>(libraryQuery.queryKey, (lib) => lib && {...withFresh(lib, fresh, ids), notebooks: notebooks.map(toNotebook)})
   void qc.invalidateQueries({queryKey: stuckQuery.queryKey})
 }

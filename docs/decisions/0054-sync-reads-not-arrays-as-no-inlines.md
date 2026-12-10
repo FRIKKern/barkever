@@ -8,17 +8,18 @@ Barkpark row (refetch, feed, write reply)
   field does not ────► placeholder here, raw value kept in _raw[field]
                        note shows "This note couldn’t be read. It is kept unchanged on Barkpark."
                          ├─ edit another field ─► saves; the patch never names the bad field
-                         └─ edit the bad field ─► refused here; push strips it, and holds an edit with nothing else
+                         └─ edit the bad field ─► refused here
+  queued edit touching a bad field ─► push holds it whole, note read-only, until a row reads
 ```
 
 | Malformed | Placeholder | Read-only |
 |---|---|---|
 | title, tags, notebook, trashed | absent | that field |
 | body | no inlines where that reads, else absent | body: autosave, AI, tick, Keep this |
-| links, conflicts, by | absent | whole note: any write rewrites them |
+| links, conflicts, by | absent | whole note: any write rewrites them; push never re-signs |
 | `_updatedAt`, notebook fields | absent | nothing |
 
-**Rule.** Per-note tolerance, never whole-batch rejection: only a reply wrong as a reply (no id, type or revision, unasked id, duplicate, wrong length) fails its batch. Never write back a placeholder. Only a row from Barkpark that reads clears `_raw`; a write's reply is strict for the fields it sent.
+**Rule.** Per-note tolerance, never whole-batch rejection: only a reply wrong as a reply (no id, type or revision, unasked id, duplicate, wrong length) fails its batch. Never write back a placeholder and never send part of a held edit. Only a row from Barkpark that reads clears `_raw`, including a write's clean reply after a newer local edit; a write's reply is strict for the fields it sent.
 
 **Why.** A fresh device refetches every note in one batch, so one malformed note meant no note synced.
 

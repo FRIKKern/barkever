@@ -105,10 +105,12 @@ test('a write to a field that reads still syncs, and never carries the field Bar
   })
 })
 
-test('push holds a queued edit that changes only malformed fields, and sends nothing for it', async (t) => {
+test('push holds a whole queued edit that changes any malformed field, and sends nothing of it', async (t) => {
   const cases: [string, (n: NoteDoc) => {note: NoteDoc; entry: Entry}][] = [
     ['set', (n) => ({note: {...n, title: 'Sneaky'}, entry: {id: 'n1', base: n, v: 1, at: 0}})],
+    ['set beside a field that reads', (n) => ({note: {...n, title: 'Sneaky', tags: ['dock']}, entry: {id: 'n1', base: n, v: 1, at: 0}})],
     ['unset', (n) => ({note: {...n, body: undefined}, entry: {id: 'n1', base: n, v: 1, at: 0}})],
+    ['create', (n) => ({note: {...n, tags: ['dock']}, entry: {id: 'n1', base: null, v: 1, at: 0}})],
   ]
   for (const [name, plant] of cases) await t.test(name, async () => {
     const {d, remote, note} = await device(server({title: 42, ...notArrays}))
@@ -125,53 +127,72 @@ test('push holds a queued edit that changes only malformed fields, and sends not
   })
 })
 
-test('a queued create never carries a field Barkpark sent malformed', async () => {
-  const {d, remote, note} = await device(server({title: 42, ...notArrays}))
-  d.stores.notes.set('n1', {...note(), title: 'Sneaky', tags: ['dock']})
-  d.stores.outbox.set('n1', {id: 'n1', base: null, v: 1, at: 0})
-  remote.sent.length = 0
-  await push()
-  assert.deepEqual(Object.keys(remote.sent[0].create ?? {}).sort(), ['_id', '_type', 'by', 'links', 'notebook', 'tags'])
-})
-
-test('a rename that meets a malformed title from Barkpark is held, then sent once Barkpark sends a title that reads', async () => {
+test('a queued retag that meets a malformed writer is held, and push never signs over it', async () => {
   const {d, remote, note} = await device(server())
-  await editTitle('n1', 'Pier', 'Local')
-  remote.set(server({title: 42}, 'r2'))
+  await retag('n1', ['harbor'], ['harbor', 'dock'])
+  remote.set(server({by: 42}, 'r2'))
   await refetch([['n1', 'note']])
-  assert.deepEqual([note().title, note()._raw], ['Local', {title: 42}])
-
+  assert.deepEqual(note()._raw, {by: 42})
   await push()
   assert.equal(remote.sent.length, 0)
+  assert.equal(remote.now().by, 42)
+  assert.deepEqual(note().tags, ['harbor', 'dock'])
+  assert.equal((d.stores.outbox.get('n1') as Entry).failed?.retryAt, Infinity)
+})
+
+test('a queued rename and body edit that meet a malformed title are held whole, and the rename stays here', async () => {
+  const {d, remote, note} = await device(server())
+  await editTitle('n1', 'Pier', 'Local')
+  await editBody('n1', blocks, [...blocks, {id: 'p9', type: 'paragraph', content: [text('More')]}])
+  remote.set(server({title: 42}, 'r2'))
+  await refetch([['n1', 'note']])
+  await push()
+  assert.equal(remote.sent.length, 0)
+  assert.equal(note().title, 'Local')
+  assert.equal(note().body?.blocks.length, 3)
   assert.equal((d.stores.outbox.get('n1') as Entry).failed?.retryAt, Infinity)
 
   remote.set(server({title: 'Server'}, 'r3'))
   await refetch([['n1', 'note']])
-  assert.equal(note()._raw, undefined)
   await push()
   assert.equal(remote.sent.length, 1)
   assert.equal(remote.sent[0].patch?.set?.title, 'Local')
-  assert.equal(remote.sent[0].patch?.ifRevisionID, 'r3')
+  assert.ok('body' in (remote.sent[0].patch?.set ?? {}))
 })
 
-test('only a version from Barkpark that reads clears the malformed flag: not a local edit, a write reply, or another malformed version', async () => {
-  const {remote, note} = await device(server({title: 42}))
-  const flagged = () => Object.keys(note()._raw ?? {})
-
-  await retag('n1', ['harbor'], ['harbor', 'dock'])
-  assert.deepEqual(flagged(), ['title'])
+test('once a rename is held on a malformed title, a later body edit is refused, and the rename stays here', async () => {
+  const {d, remote, note} = await device(server())
+  await editTitle('n1', 'Pier', 'Local')
+  remote.set(server({title: 42}, 'r2'))
+  await refetch([['n1', 'note']])
   await push()
-  assert.deepEqual([remote.sent.length, flagged()], [1, ['title']])
+  assert.equal(remote.sent.length, 0)
+  await assert.rejects(editBody('n1', blocks, [...blocks, {id: 'p9', type: 'paragraph', content: [text('More')]}]), ReadOnlyNote)
+  await push()
+  assert.equal(remote.sent.length, 0)
+  assert.equal(note().title, 'Local')
+  assert.ok(d.stores.outbox.has('n1'))
+})
 
-  const feed = await openFeed(() => assert.fail('a frame was suspect'))
-  const frame = (eventId: number, doc: ServerDoc, previousRev: string): Frame => ({eventId, mutation: 'update', type: 'note', documentId: 'n1', rev: doc._rev, previousRev, result: doc})
-  const stillBad = server({title: 43, tags: ['harbor', 'dock']}, 'r3')
-  await feed.onFrame(frame(1, stillBad, note()._rev!))
-  assert.deepEqual(note()._raw, {title: 43})
-  assert.equal(note().title, undefined)
-
-  await feed.onFrame(frame(2, server({title: 'Readable', tags: ['harbor', 'dock']}, 'r4'), 'r3'))
-  await feed.close()
-  assert.equal(note()._raw, undefined)
-  assert.deepEqual(toNote(note()).title, 'Readable')
+test('a clean write reply clears the old flag even when the note was edited again meanwhile, and the placeholder never goes out', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  const sent: Sent[] = []
+  let at = server({title: 42})
+  answer({
+    manifest: async () => ({note: [{id: 'n1', rev: at._rev}], notebook: []}),
+    docs: async (type) => (type === 'note' ? [at] : []),
+    mutate: async (ms) => {
+      sent.push(...(ms as Sent[]))
+      if (sent.length > 1) return {status: 503, docs: []}
+      await retag('n1', ['harbor', 'dock'], ['harbor', 'dock', 'pier'])
+      return {status: 200, docs: (ms as Sent[]).map(({patch}) => (at = {...at, ...patch?.set, title: 'Fixed', _rev: 'r2'} as ServerDoc))}
+    },
+  })
+  await check()
+  await retag('n1', ['harbor'], ['harbor', 'dock'])
+  await assert.rejects(push(), /503/)
+  const note = d.stores.notes.get('n1') as NoteDoc
+  assert.deepEqual([note._raw, note.title, note.tags], [undefined, 'Fixed', ['harbor', 'dock', 'pier']])
+  assert.deepEqual(sent.map(({patch}) => [Object.keys(patch?.set ?? {}).sort(), patch?.unset, patch?.ifRevisionID]), [[['by', 'tags'], undefined, 'r1'], [['by', 'tags'], undefined, 'r2']])
 })

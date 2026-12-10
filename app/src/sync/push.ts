@@ -1,8 +1,9 @@
 import {db, deviceId, stored, type Entry} from '../replica/db'
 import {ack, fail} from '../replica/settle'
-import {same, sameContent} from '../replica/merge'
+import {sameContent} from '../replica/merge'
 import {sign, writerOf} from '../replica/sign'
-import {bare, content, malformedIn, NOTE_FIELDS, type NoteDoc} from '../replica/note'
+import {bare, content, malformedIn, type NoteDoc} from '../replica/note'
+import {holds, queuedFields as changedFields} from '../replica/malformed'
 import {pushMutations} from './remote'
 import {refetch} from './check'
 import {withSyncDeadline} from './deadline'
@@ -25,7 +26,6 @@ const sentFields = (m: object) => {
 
 export const remember = (sent: NoteDoc[], note: NoteDoc) => (sent.some((x) => sameContent(x, note)) ? sent : [...sent, note].slice(-SENT))
 
-const changedFields = (e: Entry, base: NoteDoc, note: NoteDoc) => NOTE_FIELDS.filter((f) => [base, ...(e.sent ?? [])].some((x) => !same(note[f], x[f])))
 
 function forPush(e: Entry, note: NoteDoc): NoteDoc {
   const base = e.base
@@ -53,11 +53,11 @@ async function prepare(ids: string[]): Promise<Planned[]> {
     const [e, local] = await Promise.all([outbox.get(id), notes.get(id)])
     if (!e) continue
     const note = local && forPush(e, stored(local))
-    const m = mutationFor(e, note)
-    if (!m && note && !e.delete && e.base && changedFields(e, e.base, note).length) {
-      plan.push({e, m, held: true})
+    if (note && holds(note, e)) {
+      plan.push({e, m: null, held: true})
       continue
     }
+    const m = mutationFor(e, note)
     const sent = m && note && !e.delete ? {...e, sent: remember(e.sent ?? [], note)} : e
     if (sent !== e) void outbox.put(sent)
     plan.push({e: sent, m})

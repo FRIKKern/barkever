@@ -117,7 +117,7 @@ test('journal replay of words typed through withBody skips an unreadable note, k
   await pushedNoBody(remote)
 })
 
-test('push never sends set.body for an unreadable note, even with a changed body already queued', async () => {
+test('push holds the whole queued edit of an unreadable note when it changes the body, and sends nothing of it', async () => {
   const remote = await unreadableHere()
   const n = await here()
   const typed = {...n, title: 'Renamed', body: {blocks: [other('Queued before the guard')]}}
@@ -127,7 +127,9 @@ test('push never sends set.body for an unreadable note, even with a changed body
   await (await db()).put('notes', typed)
   await (await db()).put('outbox', entry)
   await pushedNoBody(remote)
-  assert.equal(remote.now().title, 'Renamed')
+  assert.deepEqual(remote.sent, [])
+  assert.deepEqual((await here()).body, typed.body)
+  assert.equal(((await (await db()).get('outbox', 'n1')) as Entry).failed?.retryAt, Infinity)
 })
 
 test('a rename, retag, move, trash, restore, dismissed version, refused edit or unchanged re-save never clears the unreadable mark; only Barkpark can', async () => {

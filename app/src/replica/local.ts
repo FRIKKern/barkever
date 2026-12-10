@@ -1,6 +1,7 @@
 import {db, deviceId, forgetReplica, NOTE_STORES, stored, type Entry} from './db'
 import {rawOf, toRow, withRaw, type NotebookDoc, type NoteDoc} from './note'
-import {lockedEdit} from './malformed'
+import {holds} from './malformed'
+import {sameContent} from './merge'
 import {move, tagsTo, tickAt} from './organize'
 import {notify} from './bus'
 import {failed, forgetJot, forgetJournal, forgetOldMarks, jotJoined, jotted, replayedHere, unjot, unjotReplayed, type Jot, type Jotted, type Step} from './journal'
@@ -33,7 +34,7 @@ async function write(id: string, change: Change, mode?: 'adopt' | 'drop') {
   }
   const next = change(local && stored(local), entry, local ? [] : await tx.objectStore('notebooks').getAll())
   if (!next) return tx.done
-  if (local && next.note && lockedEdit(stored(local), next.note)) throw new ReadOnlyNote(id)
+  if (local && next.note && holds(next.note, next.entry) && !sameContent(stored(local), next.note)) throw new ReadOnlyNote(id)
   await Promise.all([
     ...(next.note ? [notes.put({...withRaw(next.note, rawOf(local)), _gen: mode === 'adopt' ? (local?._gen ?? 0) + 1 : local?._gen}), rows.put(toRow(next.note))] : [notes.delete(id), rows.delete(id)]),
     next.entry ? outbox.put(next.entry) : outbox.delete(id),
