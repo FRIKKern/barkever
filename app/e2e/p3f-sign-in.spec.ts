@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from 'node:util'
 import {expect, test, type BrowserContext, type Page} from '@playwright/test'
 import {ACCOUNT, sessionToken} from './account'
 import {fixtureToken} from './backend.ts'
@@ -18,7 +19,10 @@ async function seenByBoth(writer: string, reader: string) {
   expect(put.status).toBe(200)
   const got = await barkpark(IDENTITY, {}, reader)
   expect(got.status).toBe(200)
-  return JSON.stringify(((await got.json()) as {value: unknown}).value) === JSON.stringify(mark)
+  const seen = ((await got.json()) as {value: unknown}).value
+  const same = isDeepStrictEqual(seen, mark)
+  console.log(`P3f identity: the fixture token wrote ${JSON.stringify(mark)}, the session read ${JSON.stringify(seen)}: ${same ? 'one user' : 'two users'}`)
+  return same
 }
 
 async function signIn(page: Page, password: string) {
