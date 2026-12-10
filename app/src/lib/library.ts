@@ -150,9 +150,11 @@ export function rememberRecent(qc: QueryClient, id: string) {
   const p = qc.getQueryData<Prefs>(prefsQuery.queryKey)
   if (p?.recents[0] === id) return
   if (p) setPrefs(qc, {recents: [id, ...p.recents.filter((x) => x !== id)]})
-  const queued = recentWrites.then(() => pushRecentFn({data: id})).then((recents) => {
+  const queued = recentWrites.then(async () => {
+    if (!navigator.onLine) return
+    const recents = await pushRecentFn({data: id})
     if (recentWrites === queued) setPrefs(qc, {recents})
-  }, keepLocal)
+  }).catch(keepLocal)
   recentWrites = queued
 }
 

@@ -7,7 +7,11 @@ import {QueryClient} from '@tanstack/react-query'
 import {newDevice, use} from '../chaos/fake-db.ts'
 import type {Prefs} from './model.ts'
 
-const prefsServer = {read: async (): Promise<Prefs> => ({shortcuts: [], recents: []}), star: async (id: string) => ({shortcuts: [id]})}
+const prefsServer = {
+  read: async (): Promise<Prefs> => ({shortcuts: [], recents: []}),
+  star: async (id: string) => ({shortcuts: [id]}),
+  recent: async (id: string) => [id],
+}
 Object.assign(globalThis, {prefsServer})
 
 const stubs: Record<string, string> = {
@@ -19,7 +23,7 @@ const stubs: Record<string, string> = {
   '../server/prefs': `
     export const readPrefs = () => globalThis.prefsServer.read()
     export const setShortcut = (id) => globalThis.prefsServer.star(id)
-    export const pushRecent = async () => []
+    export const pushRecent = (id) => globalThis.prefsServer.recent(id)
   `,
 }
 const hook = registerHooks({
@@ -28,7 +32,7 @@ const hook = registerHooks({
     return stub ? {url: `data:text/javascript,${encodeURIComponent(stub)}`, shortCircuit: true} : next(specifier, context)
   },
 })
-const {prefsQuery, sendStarsWhenOnline} = await import('./library.ts')
+const {prefsQuery, rememberRecent, sendStarsWhenOnline} = await import('./library.ts')
 hook.deregister()
 
 const page = new EventTarget()
@@ -39,6 +43,27 @@ Object.defineProperty(navigator, 'locks', {configurable: true, get: () => ({requ
 const offline = async (): Promise<Prefs> => {
   throw new Error('offline')
 }
+
+test('an offline recent stays local even when an earlier online write answers', async (t) => {
+  let online = true
+  Object.defineProperty(navigator, 'onLine', {configurable: true, get: () => online})
+  t.after(() => Reflect.deleteProperty(navigator, 'onLine'))
+  let reply!: (recents: string[]) => void
+  const answer = new Promise<string[]>((resolve) => (reply = resolve))
+  const sends = t.mock.method(prefsServer, 'recent', () => answer)
+  const qc = new QueryClient()
+  qc.setQueryData(prefsQuery.queryKey, {shortcuts: [], recents: []})
+
+  rememberRecent(qc, 'online')
+  await setImmediate()
+  online = false
+  rememberRecent(qc, 'offline')
+  reply(['online'])
+  await setImmediate()
+
+  assert.deepEqual(sends.mock.calls.map(({arguments: args}) => args), [['online']])
+  assert.deepEqual(qc.getQueryData(prefsQuery.queryKey), {shortcuts: [], recents: ['offline', 'online']})
+})
 
 test('a slow prefs read cannot overwrite the cached result of draining the offline star queue', async (t) => {
   const device = newDevice('prefs-race')
