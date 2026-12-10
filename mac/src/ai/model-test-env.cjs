@@ -1,6 +1,6 @@
 const CREDENTIAL_NAME = /(?:^|[._-])(?:API[-_]?KEY|(?:API|AUTH|OAUTH|BEARER)[-_]?TOKEN)(?:[._-]|$)|^(?:HF_TOKEN|HUGGING_FACE_HUB_TOKEN)$/i
 const PROVIDER_ENV = /^(?:CLAUDECODE$|CLAUDE_CODE_|CLAUDE_(?!CONFIG_DIR$)|ANTHROPIC_|OPENAI_|CODEX_(?!HOME$)|AZURE_OPENAI_|GOOGLE_(?:APPLICATION_CREDENTIALS$|GENAI_)|VERTEX_|GEMINI_|AWS_(?:ACCESS_KEY_ID$|SECRET_ACCESS_KEY$|SESSION_TOKEN$|PROFILE$))/i
-const PROXY_ENV = /^(?:HTTPS?_PROXY|ALL_PROXY|NO_PROXY|NODE_USE_ENV_PROXY)$/i
+const PROXY_ENV = /^(?:(?:HTTPS?_PROXY|ALL_PROXY|NO_PROXY|NODE_USE_ENV_PROXY)$|GLOBAL_AGENT_)/i
 const SDK_METADATA = new Set(['CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_AGENT_SDK_VERSION'])
 const CREDENTIAL_FLAG = /^--(?:key|token|authorization)$/i
 const CREDENTIAL_HEADER = /^(?:--headers?=)?\s*(?:x-api-key|authorization)\s*:/i
@@ -12,8 +12,9 @@ const providerName = (name) => CREDENTIAL_NAME.test(name) || PROVIDER_ENV.test(n
 const isProxyEnv = (name) => PROXY_ENV.test(name)
 const hasToken = (value) => TOKEN.test(value) || AWS_ACCESS_KEY.test(value)
 const tokenEntry = ([name, value]) => hasToken(name) || hasToken(value ?? '')
+const guardPreload = (file) => `--require=${JSON.stringify(file)}`
 const scrubModelEnv = (env) => Object.fromEntries(Object.entries(env).filter((entry) =>
-  !providerName(entry[0]) && !isProxyEnv(entry[0]) && !tokenEntry(entry)))
+  !/^NODE_OPTIONS$/i.test(entry[0]) && !providerName(entry[0]) && !isProxyEnv(entry[0]) && !tokenEntry(entry)))
 
 function credentialRefusal(args, env = process.env) {
   const keys = Object.keys(env).filter((key) => providerName(key) && !SDK_METADATA.has(key))
@@ -28,4 +29,4 @@ function credentialRefusal(args, env = process.env) {
   if (hasCredential) return 'the arguments carry an API key'
 }
 
-module.exports = {credentialRefusal, isProxyEnv, scrubModelEnv}
+module.exports = {credentialRefusal, guardPreload, isProxyEnv, scrubModelEnv}
