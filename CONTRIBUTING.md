@@ -24,9 +24,11 @@ npm run prepush   # guard, tests, e2e + a secret scan; no longer part of a land
 | Path | Credential | Scope |
 |---|---|---|
 | Browser sign-in | `BARKEVER_E2E_EMAIL` and `BARKEVER_E2E_PASSWORD` | Synthetic account seated only in `barkever-test` |
-| Seed, probes and cleanup | `BARKEVER_E2E_BARKPARK_TOKEN` | A second synthetic user's token, never the `BARKEVER_E2E_EMAIL` account's, admin of `barkever-test` only: seeding writes schemas, cleanup deletes datasets. Prefs are per user, so P3f needs two users |
+| Seed, probes and cleanup | `BARKEVER_E2E_BARKPARK_TOKEN` | A synthetic user's token, admin of `barkever-test` only: seeding writes schemas, cleanup deletes datasets |
 
 Set `BARKPARK_URL` and the three E2E variables in `app/.env.local` or the runner environment. The suites select `barkever-test/default` and a synthetic dataset. Leave `BARKPARK_WORKSPACE`, `BARKPARK_PROJECT` and `BARKPARK_DATASET` unset in the shell to let the suites choose them. For dev, set `BARKPARK_DATASET` in `app/.env.local` to choose a dataset in `barkever/default`.
+
+P3f's "prefs as the signed-in user" test needs the fixture token to belong to another user than `BARKEVER_E2E_EMAIL`, since Barkpark keeps prefs per user. In CI they are one user, because a second synthetic user needs an email confirmation or operator shell. There P3f skips and says why. The property stays covered by the unit test `prefs read and write with the signed-in session token, never the fixture or env token` (`app/src/server/prefs-identity.test.ts`). On a Mac whose fixture token is another user's, P3f runs in full.
 
 Barkpark must return HTTP 403 or 404 to a header-only query on `barkever/production` for both credentials; guerrilla answers a non-member with 404. Anything else stops the run. The harness checks the fixture token before seeding. Barkever checks the session token from the real sign-in form before setting a cookie.
 
