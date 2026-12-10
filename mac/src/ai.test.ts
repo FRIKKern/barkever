@@ -9,6 +9,7 @@ import {claude} from './ai/claude.ts'
 import {GRACE_MS, codex} from './ai/codex.ts'
 import {fakeBin, ownerHome, testDir, until} from './ai/fakes.ts'
 import {NONE, SPENT, firstAnswer} from './ai/first-answer.ts'
+import {credentialRefusal} from './ai/model-test-env.cjs'
 import {childEnv, findTool} from './ai/provider.ts'
 import {OTHER_ORIGIN, askHandler, installed, switchHandler} from './ai/serve.ts'
 import {AI_OFF, aiSwitch} from './ai/switch.ts'
@@ -57,6 +58,10 @@ test('the fake refuses a call that carries an API key', async () => {
   await assert.rejects(run, /refused, the environment carries ANTHROPIC_API_KEY/)
 })
 
+test('the fake credential check accepts plain mentions and lookalikes', () => {
+  assert.equal(credentialRefusal(['api-key', `sk-learn-${'a'.repeat(35)}`], {}), undefined)
+})
+
 for (const cli of ['claude', 'codex'] as const) {
   test(`fake ${cli} refuses credentials before reading stdin or recording a call`, () => {
     const fake = fakeBin({[cli]: 'hang'})
@@ -69,8 +74,10 @@ for (const cli of ['claude', 'codex'] as const) {
       'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS',
     ]
     const token = ['sk', 'proj', 'a'.repeat(35)].join('-')
+    const awsKey = ['AKIA', '0'.repeat(16)].join('')
     const flags = [
       [token],
+      [awsKey],
       ['-c', `model_providers.custom.bearer="${token}"`],
       ['--api-key', secret],
       [`--api-key=${secret}`],
@@ -89,6 +96,7 @@ for (const cli of ['claude', 'codex'] as const) {
     const refusals = [
       ...names.map((name) => ({args: [], extra: {[name]: secret}, reason: `the environment carries ${name}`})),
       {args: [], extra: {INNOCENT_NAME: token}, reason: 'the environment carries a provider credential'},
+      {args: [], extra: {INNOCENT_NAME: awsKey}, reason: 'the environment carries a provider credential'},
       {args: [], extra: {GEMINI_API_KEY: ''}, reason: 'the environment carries GEMINI_API_KEY'},
       ...flags.map((args) => ({args, extra: {}, reason: 'the arguments carry an API key'})),
     ]
@@ -105,6 +113,7 @@ for (const cli of ['claude', 'codex'] as const) {
       assert.ok(`${run.stdout}${run.stderr}`.includes(`fake ${cli}: refused, ${reason}`))
       assert.ok(!`${run.stdout}${run.stderr}`.includes(secret))
       assert.ok(!`${run.stdout}${run.stderr}`.includes(token))
+      assert.ok(!`${run.stdout}${run.stderr}`.includes(awsKey))
     }
     assert.deepEqual(fake.calls(), [])
     assert.deepEqual(fake.trapped(), {})

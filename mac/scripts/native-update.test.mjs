@@ -30,7 +30,7 @@ async function bundle(electron, app, id, version, config) {
   const resources = join(app, 'Contents/Resources/app')
   await mkdir(resources)
   await Promise.all([
-    ...['menu.ts', 'update-install.ts', 'updater.ts', 'ai/model-test-network.cjs'].map((file) =>
+    ...['menu.ts', 'update-install.ts', 'updater.ts', 'ai/model-test-env.cjs', 'ai/model-test-network.cjs'].map((file) =>
       copyFile(new URL(`../src/${file}`, import.meta.url), join(resources, file.split('/').at(-1)))),
     copyFile(new URL('../test/updater-app.mjs', import.meta.url), join(resources, 'main.mjs')),
     writeFile(join(resources, 'package.json'), JSON.stringify({name: 'barkever-update-fixture', version, type: 'module', main: 'main.mjs'})),

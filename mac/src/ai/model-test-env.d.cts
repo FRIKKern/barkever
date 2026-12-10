@@ -1,2 +1,3 @@
 export function credentialRefusal(args: string[], env?: NodeJS.ProcessEnv): string | undefined
+export function isProxyEnv(name: string): boolean
 export function scrubModelEnv<T extends string | undefined>(env: Record<string, T>): Record<string, T>

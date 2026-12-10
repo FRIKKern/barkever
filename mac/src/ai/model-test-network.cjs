@@ -1,9 +1,19 @@
 const {writeSync} = require('node:fs')
 const {isIP, Socket} = require('node:net')
+const {isMainThread} = require('node:worker_threads')
+const {isProxyEnv} = require('./model-test-env.cjs')
+
+function refuse(reason) {
+  writeSync(2, `model test guard: ${reason}\n`)
+  if (!isMainThread) process.kill(process.pid, 'SIGKILL')
+  process.exit(1)
+}
+
+if (Object.keys(process.env).some(isProxyEnv)) refuse('refused proxy environment')
 
 const connect = Socket.prototype.connect
 const loopback = (host) => host === 'localhost' || host === '::1' || (isIP(host) === 4 && host.startsWith('127.'))
-const provider = /(?:^|\.)(?:openai\.com|anthropic\.com|claude\.ai|chatgpt\.com|openrouter\.ai|groq\.com|x\.ai|mistral\.ai|googleapis\.com|huggingface\.co|amazonaws\.com|azure\.com)$/
+const provider = /(?:^|\.)(?:openai\.com|anthropic\.com|claude\.ai|chatgpt\.com|openrouter\.ai|groq\.com|x\.ai|mistral\.ai|googleapis\.com|huggingface\.co|amazonaws\.com|azure\.com|deepseek\.com|together\.(?:ai|xyz)|fireworks\.ai|cohere\.(?:ai|com)|perplexity\.ai)$/
 const normalize = (host) => host.toLowerCase().replace(/^\[|\]$|\.$/g, '')
 
 let barkpark
@@ -18,10 +28,7 @@ Socket.prototype.connect = function (...args) {
   const [first, second] = Array.isArray(args[0]) ? args[0] : args
   const opts = first && typeof first === 'object' ? first : undefined
   const host = normalize(opts?.host ?? (typeof second === 'string' ? second : 'localhost'))
-  if (!loopback(host) && host !== barkpark) {
-    writeSync(2, 'model test guard: refused a connection outside loopback and the Barkpark test host\n')
-    process.exit(1)
-  }
+  if (!loopback(host) && host !== barkpark) refuse('refused a connection outside loopback and the Barkpark test host')
   return Reflect.apply(connect, this, args)
 }
 

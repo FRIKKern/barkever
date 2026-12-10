@@ -3,7 +3,7 @@ import {appendFileSync, mkdirSync, mkdtempSync, rmSync} from 'node:fs'
 import {constants, tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {scrubModelEnv} from '../mac/test/fake/model-test-env.cjs'
+import {scrubModelEnv} from '../mac/src/ai/model-test-env.cjs'
 import {REPORTER, reportDir} from './test-report.mjs'
 
 const GRACE_MS = 2000

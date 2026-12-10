@@ -1,12 +1,14 @@
 import {strict as assert} from 'node:assert'
-import {spawn, spawnSync} from 'node:child_process'
+import {execFile, spawn, spawnSync} from 'node:child_process'
 import {once} from 'node:events'
 import {existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs'
+import {createServer} from 'node:http'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {after, test} from 'node:test'
 
 const OWN = new URL('./own-tmp.mjs', import.meta.url).pathname
+const MODEL_GUARD = new URL('../mac/src/ai/model-test-network.cjs', import.meta.url).pathname
 const MAKE = `const {mkdtempSync, writeFileSync} = require('node:fs'); const {join} = require('node:path'); const d = mkdtempSync(join(require('node:os').tmpdir(), 'barkever-fake-bin-')); writeFileSync(join(d, 'calls.jsonl'), '{}'); console.log(process.pid + ' ' + d);`
 const KID = `const kid = require('node:child_process').spawn('sleep', ['30.5'], {stdio: 'ignore'}); kid.unref(); console.log('kid ' + kid.pid);`
 const HANG = 'setInterval(() => {}, 1000)'
@@ -288,15 +290,17 @@ test('own-tmp removes provider credentials and configuration before spawning its
     GEMINI_API_KEY: '',
     AWS_SESSION_TOKEN: 'synthetic-session',
     INNOCENT_NAME: token,
+    ...Object.fromEntries(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY']
+      .flatMap((name) => [[name, 'synthetic-proxy-setting'], [name.toLowerCase(), '']])),
   }
   const kept = {BARKPARK_TOKEN: 'synthetic-barkpark-login', USER: 'fixture-user'}
   const input = Object.keys({...supplied, ...kept})
   const script = `console.log(JSON.stringify(Object.fromEntries(JSON.parse(process.argv[1]).map((key) => [key, process.env[key]]))))`
   const result = spawnSync('node', [OWN, 'node', '-e', script, JSON.stringify(input)], {
-    env: {...process.env, ...supplied, ...kept},
+    env: {...process.env, NODE_OPTIONS: undefined, ...supplied, ...kept},
     encoding: 'utf8',
   })
-  assert.equal(result.status, 0)
+  assert.equal(result.status, 0, result.stderr)
   assert.equal(result.stdout.trim() === JSON.stringify(kept), true, 'child must see only the permitted fixture variables')
 })
 
@@ -326,7 +330,7 @@ test('attempts model egress', () => {
   assert.doesNotMatch(run.stdout + run.stderr, /DNS reached/)
 })
 
-test('a positional socket with a string port still refuses the model host before DNS', () => {
+test('a positional socket with a string port still refuses model hosts before DNS', () => {
   const file = join(temp, 'model-socket.test.cjs')
   writeFileSync(file, `
 const {test} = require('node:test')
@@ -339,22 +343,96 @@ test('attempts model egress', () => {
   }
   const socket = new Socket()
   socket.on('error', () => {})
-  socket.connect('443', 'api.anthropic.com')
+  socket.connect('443', new URL(process.env.BARKPARK_URL).hostname)
 })
 `)
-  const run = spawnSync('node', [OWN, 'node', '--test', file], {
-    env: {
-      ...process.env,
-      NODE_TEST_CONTEXT: undefined,
-      NODE_OPTIONS: undefined,
-      BARKEVER_E2E: '1',
-      BARKPARK_URL: 'https://api.anthropic.com',
-    },
+  for (const host of ['api.anthropic.com', 'api.deepseek.com', 'api.together.ai', 'api.together.xyz',
+    'api.fireworks.ai', 'api.cohere.com', 'api.cohere.ai', 'api.perplexity.ai']) {
+    const run = spawnSync('node', [OWN, 'node', '--test', file], {
+      env: {
+        ...process.env,
+        NODE_TEST_CONTEXT: undefined,
+        NODE_OPTIONS: undefined,
+        BARKEVER_E2E: '1',
+        BARKPARK_URL: `https://${host}`,
+      },
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+    assert.ifError(run.error)
+    assert.equal(run.status, 1, `${host}\n${run.stdout}${run.stderr}`)
+    assert.match(run.stdout + run.stderr, /model test guard: refused a connection/)
+    assert.doesNotMatch(run.stdout + run.stderr, /DNS reached/)
+  }
+})
+
+test('a model fetch reaches neither DNS nor a loopback proxy', async (t) => {
+  let received
+  const proxy = createServer()
+  proxy.on('connection', () => { received ??= 'TCP connection' })
+  proxy.on('connect', (request, socket) => {
+    received = `CONNECT ${request.url}`
+    socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+  })
+  proxy.listen(0, '127.0.0.1')
+  t.after(() => proxy.close())
+  await once(proxy, 'listening')
+
+  const file = join(temp, 'model-proxy.test.cjs')
+  writeFileSync(file, `
+const dns = require('node:dns')
+dns.lookup = (host, options, callback) => {
+  console.log('DNS reached')
+  queueMicrotask(() => callback(new Error('fixture stops before DNS')))
+}
+fetch('https://api.anthropic.com/v1/models', {signal: AbortSignal.timeout(2500)}).catch(() => {})
+`)
+  const env = {
+    ...process.env,
+    NODE_TEST_CONTEXT: undefined,
+    NODE_OPTIONS: undefined,
+    HTTPS_PROXY: `http://127.0.0.1:${proxy.address().port}`,
+    NODE_USE_ENV_PROXY: '1',
+  }
+  const probes = [
+    ['harness strips the proxy before starting a test', [OWN, 'node', '--test', file], /model test guard: refused a connection/],
+    ['preload refuses residual proxy configuration', ['--require', MODEL_GUARD, file], /model test guard: refused proxy environment/],
+  ]
+  for (const [name, args, message] of probes) {
+    await t.test(name, async () => {
+      received = undefined
+      const run = await new Promise((done) => execFile(process.execPath, args, {env, timeout: 5000},
+        (error, stdout, stderr) => done({status: error?.code ?? 0, output: stdout + stderr})))
+      assert.equal(received, undefined, `the fake proxy received ${received}`)
+      assert.equal(run.status, 1, run.output)
+      assert.match(run.output, message)
+      assert.doesNotMatch(run.output, /DNS reached/)
+    })
+  }
+})
+
+test('a model connection in a worker fails the entire test process', () => {
+  const attempt = `
+const dns = require('node:dns')
+dns.lookup = (host, options, callback) => {
+  console.log('DNS reached')
+  queueMicrotask(() => callback(new Error('fixture stops before DNS')))
+}
+require('node:net').connect(443, 'api.anthropic.com').on('error', () => {})
+`
+  const file = join(temp, 'model-worker.test.cjs')
+  writeFileSync(file, `
+const {Worker} = require('node:worker_threads')
+const worker = new Worker(${JSON.stringify(attempt)}, {eval: true})
+worker.on('exit', () => console.log('parent kept running'))
+`)
+  const run = spawnSync(process.execPath, [OWN, 'node', '--test', file], {
+    env: {...process.env, NODE_TEST_CONTEXT: undefined, NODE_OPTIONS: undefined},
     encoding: 'utf8',
     timeout: 5000,
   })
   assert.ifError(run.error)
   assert.equal(run.status, 1, run.stdout + run.stderr)
   assert.match(run.stdout + run.stderr, /model test guard: refused a connection/)
-  assert.doesNotMatch(run.stdout + run.stderr, /DNS reached/)
+  assert.doesNotMatch(run.stdout + run.stderr, /DNS reached|parent kept running/)
 })
