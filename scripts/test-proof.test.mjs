@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { modelTestGuardOptions } from "../mac/src/ai/model-test-env.cjs";
 import { ARGUMENTS, FOLDERS, LIMIT_PLANT, prove, readReports, reporterArgs } from "./test-proof.mjs";
 import report, { REPORTER, reportDir } from "./test-report.mjs";
 
@@ -15,7 +16,7 @@ const DIR = "/runner/barkever-test-reports";
 const scope = { jobs: { t: ["a/*.test.mjs"] }, skips: [] };
 const files = ["a/x.test.mjs", "a/y.test.mjs"];
 const pass = (file, name = "works") => ({ kind: "test", file, name, result: "pass" });
-const record = (args = ["--test", "--test-timeout=300000", "a/*.test.mjs"], { pid = 41, nodeOptions = "", cwd = ROOT } = {}) => ({ kind: "run", argv: ["node", ...reporterArgs(REPORTER, DIR, pid), ...args], nodeOptions, cwd });
+const record = (args = ["--test", "--test-timeout=300000", "a/*.test.mjs"], { pid = 41, nodeOptions = modelTestGuardOptions, cwd = ROOT } = {}) => ({ kind: "run", argv: ["node", ...reporterArgs(REPORTER, DIR, pid), ...args], nodeOptions, cwd });
 const green = (results = [pass("a/x.test.mjs"), pass("a/y.test.mjs")], run = record()) => ({ "41.run.jsonl": [run], "41.jsonl": results });
 const proof = (reports, extra = {}) => prove({ job: "t", scope, inScope: files, reports, dirty: "", flags: "H a/x.test.mjs\nH a/y.test.mjs\n", reporter: REPORTER, dir: DIR, root: ROOT, ...extra });
 const NO_REPORT = "no report in this run (no command ran it, or it crashed, timed out or was killed)";
@@ -129,7 +130,7 @@ test("paths are compared as real paths, so a symlinked repo, folder or reporter 
   t.after(() => rmSync(base, { recursive: true, force: true }));
   symlinkSync(REPO, join(base, "repo"));
   const link = join(base, "repo");
-  const run = { kind: "run", argv: ["node", ...reporterArgs(join(link, "scripts/test-report.mjs"), DIR, 41), "--test", "a/*.test.mjs"], nodeOptions: "", cwd: join(link, "app") };
+  const run = { kind: "run", argv: ["node", ...reporterArgs(join(link, "scripts/test-report.mjs"), DIR, 41), "--test", "a/*.test.mjs"], nodeOptions: modelTestGuardOptions, cwd: join(link, "app") };
   assert.deepEqual(proof(green(undefined, run), { root: REPO }), []);
   assert.deepEqual(proof(green(undefined, { ...run, cwd: join(link, "scripts") }), { root: REPO }), [`41.run.jsonl: working folder ${join(link, "scripts")} is not the repo, app or mac`]);
   const other = { ...run, argv: ["node", ...reporterArgs(join(link, "scripts/test-proof.mjs"), DIR, 41), "--test", "a/*.test.mjs"] };
@@ -141,9 +142,10 @@ test("a name or skip pattern on a test process is red by the argument list", () 
   assert.deepEqual(proof(green(undefined, record(["--test", "--test-skip-pattern", "slow", "a/*.test.mjs"]))), ["41.run.jsonl: node argument --test-skip-pattern is not on the list", "41.run.jsonl: node argument slow is not on the list"]);
 });
 
-test("NODE_OPTIONS off the list is red", () => {
-  assert.deepEqual(proof(green(undefined, record(undefined, { nodeOptions: "--require ./quiet.cjs" }))), ["41.run.jsonl: NODE_OPTIONS argument --require ./quiet.cjs is not on the list"]);
-  assert.deepEqual(proof(green(undefined, record(undefined, { nodeOptions: "--experimental-strip-types" }))), []);
+test("NODE_OPTIONS must contain the guard preload alone", () => {
+  for (const nodeOptions of ["", "--require ./quiet.cjs", "--experimental-strip-types", `${modelTestGuardOptions} --experimental-strip-types`]) {
+    assert.deepEqual(proof(green(undefined, record(undefined, { nodeOptions }))), ["41.run.jsonl: NODE_OPTIONS must contain only the model test guard preload"]);
+  }
 });
 
 test("reporter arguments other than own-tmp's are red", () => {
@@ -179,12 +181,14 @@ test("the stated limit: a file that exits 0 after a flushed pass hides the tests
 });
 
 test("own-tmp records a node --test run and its report, and node 22 leaves filtered tests out of the report", (t) => {
-  const { dir, temp } = realRun(t, { "a.test.mjs": 'import { test } from "node:test";\ntest("kept", () => {});\ntest("dropped", () => {});\ntest("later", { skip: true }, () => {});\n', "b.test.mjs": "" }, [{ args: own("--test-name-pattern=kept|later", "a.test.mjs", "b.test.mjs") }]);
+  const { dir, temp } = realRun(t, { "a.test.mjs": 'import { test } from "node:test";\nimport { writeFileSync } from "node:fs";\ntest("kept", () => writeFileSync("node-options.txt", process.env.NODE_OPTIONS));\ntest("dropped", () => {});\ntest("later", { skip: true }, () => {});\n', "b.test.mjs": "" }, [{ args: own("--test-name-pattern=kept|later", "a.test.mjs", "b.test.mjs") }]);
   const reports = readReports(dir);
   const [runName] = Object.keys(reports).filter((name) => name.endsWith(".run.jsonl"));
   const pid = Number(runName.split(".")[0]);
   assert.deepEqual(Object.keys(reports).sort(), [`${pid}.jsonl`, runName]);
   assert.deepEqual(reports[runName].map(({ argv, cwd }) => [argv, cwd]), [[["node", ...reporterArgs(REPORTER, dir, pid), "--test", "--test-name-pattern=kept|later", "a.test.mjs", "b.test.mjs"], realpathSync(temp)]]);
+  assert.equal(reports[runName][0].nodeOptions, modelTestGuardOptions);
+  assert.equal(reports[runName][0].nodeOptions, readFileSync(join(temp, "node-options.txt"), "utf8"));
   assert.deepEqual(reports[`${pid}.jsonl`].map(({ kind, file, name, result }) => [kind, file.split("/").pop(), name, result]).sort(), [["file", "b.test.mjs", "b.test.mjs", "pass"], ["test", "a.test.mjs", "kept", "pass"], ["test", "a.test.mjs", "later", "skip"]]);
   const local = mkdtempSync(join(temp, "local-"));
   const outside = bare();
