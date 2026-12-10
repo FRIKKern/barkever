@@ -579,12 +579,17 @@ async function armRevealUnderTitle(page: Page, name: string) {
 }
 
 test('J06 remote with the title focused: a drag on an overlay scrollbar that moves the note cancels the pending reveal', async ({page}) => {
+  await page.setViewportSize({width: 1800, height: 900})
   const {scrolls, title} = await armRevealUnderTitle(page, 'overlay-drag')
   const port = page.locator('.ed-scroll')
-  const {x, y, width, height} = (await port.boundingBox())!
+  const {x, y} = await port.evaluate((el) => {
+    const box = el.getBoundingClientRect()
+    const doc = el.querySelector('.doc')!.getBoundingClientRect()
+    return {x: (doc.right + box.left + el.clientLeft + el.clientWidth) / 2, y: box.top + el.clientTop + el.clientHeight / 2}
+  })
   await port.evaluate((el) => el.addEventListener('mousedown', (event) => event.preventDefault(), {once: true}))
-  await page.mouse.move(x + width - 4, y + height / 2)
-  expect(await page.evaluate(({x, y}) => document.elementFromPoint(x, y)?.className, {x: x + width - 4, y: y + height / 2})).toBe('ed-scroll')
+  await page.mouse.move(x, y)
+  expect(await page.evaluate(({x, y}) => document.elementFromPoint(x, y)?.className, {x, y})).toBe('ed-scroll')
   await page.mouse.down()
   const dragged = await port.evaluate((el) => {
     el.scrollTop += 400
