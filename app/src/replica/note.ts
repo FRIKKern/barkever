@@ -17,6 +17,7 @@ export type NoteDoc = {
   by?: string
   trashed?: string
   _typed?: string[]
+  _rawBody?: unknown
 }
 export type NotebookDoc = {_id: string; _type: 'notebook'; _rev?: string; name?: string; parent?: Ref}
 export type Doc = NoteDoc | NotebookDoc
@@ -36,6 +37,13 @@ export function fromServer(doc: Record<string, unknown>): Doc {
   const out: Record<string, unknown> = {_id: bare(_id), _type, _rev, _updatedAt}
   for (const k of keys) if (doc[k] !== undefined) out[k] = doc[k]
   return out as Doc
+}
+
+export const unreadable = (note: {_rawBody?: unknown} | undefined) => note?._rawBody !== undefined
+
+export function withRawBody<T extends NoteDoc>(note: T, rawBody: unknown): T {
+  const {_rawBody: _, ...rest} = note
+  return (rawBody === undefined ? rest : {...rest, _rawBody: rawBody}) as T
 }
 
 export const content = (note: NoteDoc) => Object.fromEntries(STORED.filter((f) => note[f] !== undefined).map((f) => [f, note[f]]))

@@ -1,7 +1,8 @@
 import {notify} from '../replica/bus'
 import {db} from '../replica/db'
 import {settle, type Decide} from '../replica/settle'
-import {bare, fromServer, type DocType} from '../replica/note'
+import {bare, type DocType} from '../replica/note'
+import {readServerRow} from './document-fields'
 import {keeper, type Kept} from './cursor'
 import type {Frame} from './stream'
 
@@ -80,7 +81,7 @@ export async function openFeed(onSuspect: (type: DocType, id: string) => void, {
           throw new Error('Barkpark returned an invalid mutation frame revision')
         }
       }
-      const verdict = await settle(type, id, f.mutation === 'delete' ? null : fromServer(doc), decideFor(f), !catchingUp)
+      const verdict = await settle(type, id, f.mutation === 'delete' ? null : readServerRow(doc).doc, decideFor(f), !catchingUp)
       if (verdict === 'suspect') onSuspect(type, id)
       if (verdict === 'apply' && catchingUp) caught.add(id)
     }

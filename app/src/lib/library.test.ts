@@ -109,3 +109,22 @@ test('cached prefs remain readable without Web Locks', async (t) => {
   t.mock.method(prefsServer, 'read', offline)
   assert.deepEqual(await new QueryClient().fetchQuery(prefsQuery), prefs)
 })
+
+test('a star send held in another tab never holds up reading prefs', {timeout: 2_000}, async (t) => {
+  const device = newDevice('prefs-held-send')
+  use(device)
+  device.stores.meta.set('stars', {pier: true})
+  let answer!: (shortcuts: {shortcuts: string[]}) => void
+  t.mock.method(prefsServer, 'star', () => new Promise((resolve) => (answer = resolve)))
+  t.mock.method(prefsServer, 'read', async () => ({shortcuts: ['quay'], recents: ['recent']}))
+  const stop = sendStarsWhenOnline(new QueryClient())
+  try {
+    await setImmediate()
+    assert.equal(typeof answer, 'function')
+    assert.deepEqual(await new QueryClient().fetchQuery(prefsQuery), {shortcuts: ['quay', 'pier'], recents: ['recent']})
+  } finally {
+    answer?.({shortcuts: ['quay', 'pier']})
+    await lock
+    stop()
+  }
+})

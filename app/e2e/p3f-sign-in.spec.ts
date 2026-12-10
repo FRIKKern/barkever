@@ -1,13 +1,25 @@
 import {expect, test, type BrowserContext, type Page} from '@playwright/test'
 import {ACCOUNT, sessionToken} from './account'
 import {fixtureToken} from './backend.ts'
-import {prefIds as ids} from './fixtures-cleanup'
+import {barkpark, DATASET, prefIds as ids} from './fixtures-cleanup'
 import {capture, servedFiles, serverSecrets} from './leaks'
 import {exactLeaks, leaks, masked} from './needles'
 
 const FAKE_TOKEN = `bpcanary_${'Z'.repeat(43)}`
 
 const session = async (context: BrowserContext) => (await context.cookies()).find((c) => c.name === 'bk_session')
+
+const IDENTITY = `/v1/prefs/${DATASET}/barkever.e2e-identity`
+const SAME_USER = 'P3f needs a fixture token from a second user; the property is covered by the unit test "prefs read and write with the signed-in session token, never the fixture or env token" (app/src/server/prefs-identity.test.ts)'
+
+async function seenByBoth(writer: string, reader: string) {
+  const mark = {v: 1, ids: [`${Date.now()}-${Math.random()}`]}
+  const put = await barkpark(IDENTITY, {method: 'PUT', body: JSON.stringify({value: mark})}, writer)
+  expect(put.status).toBe(200)
+  const got = await barkpark(IDENTITY, {}, reader)
+  expect(got.status).toBe(200)
+  return JSON.stringify(((await got.json()) as {value: unknown}).value) === JSON.stringify(mark)
+}
 
 async function signIn(page: Page, password: string) {
   await page.getByLabel('Email').fill(ACCOUNT.email)
@@ -85,9 +97,17 @@ test.describe('signed out', () => {
   })
 })
 
+test.afterAll(async () => {
+  const res = await barkpark(IDENTITY, {method: 'DELETE'}, fixtureToken())
+  expect([200, 204, 404]).toContain(res.status)
+})
+
 test('P3f: prefs read and write as the signed-in user, not as the fixture token', async ({page, context}) => {
   const token = sessionToken((await session(context))!.value)!
   const fixture = fixtureToken()
+  const sameUser = await seenByBoth(fixture, token)
+  if (sameUser) console.warn(`skipped: ${SAME_USER}`)
+  test.skip(sameUser, SAME_USER)
   const fixturePrefs = () => Promise.all([ids(fixture, 'shortcuts'), ids(fixture, 'recents')])
   const fixtureBefore = await fixturePrefs()
 

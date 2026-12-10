@@ -19,6 +19,7 @@ const SPOTS = [
 ] as const
 const BESIDE = SPOTS.slice(1)
 const HUMAN_KEY_MS = 30
+const LINE_START = process.platform === 'darwin' ? 'Meta+ArrowLeft' : 'Home'
 const created: string[] = []
 test.afterAll(() => deleteNotes(created))
 
@@ -68,7 +69,7 @@ async function caretAt(page: Page, text: string, edge: 'start' | 'end', steps: n
   const line = page.getByTestId('canvas').locator('p', {hasText: text})
   const box = (await line.boundingBox())!
   await clickCaret(line, {x: box.width - 2, y: box.height / 2})
-  if (edge === 'start') await page.keyboard.press('ControlOrMeta+ArrowLeft', {delay: HUMAN_KEY_MS})
+  if (edge === 'start') await page.keyboard.press(LINE_START, {delay: HUMAN_KEY_MS})
   for (let i = 0; i < steps; i++) await page.keyboard.press(edge === 'start' ? 'ArrowRight' : 'ArrowLeft', {delay: HUMAN_KEY_MS})
 }
 

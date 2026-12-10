@@ -113,12 +113,12 @@ test('two pushes whose replies were lost, the last one back to the base: the fie
   assert.equal(m.patch.set.title, 'T0 B1')
 })
 
-function pending(ids: string[]) {
+function pending(ids: string[], typed: Block[] = []) {
   const d = newDevice('dev-me')
   use(d)
   for (const _id of ids) {
     const base = {...note('r1', 'Old', []), _id}
-    d.stores.notes.set(_id, {...base, title: 'Queued'})
+    d.stores.notes.set(_id, {...base, title: 'Queued', body: {blocks: typed}})
     d.stores.outbox.set(_id, {id: _id, base, v: 1, at: 0})
   }
   return d
@@ -244,10 +244,11 @@ test('an invalid write reply acknowledges none of the batch', async (t) => {
   for (const [name, item] of invalidEncodedItems) {
     replies.push([name, [written('n1'), {...written('n2'), body: {blocks: [{id: 'l1', type: 'list', items: [item]}]}}]])
   }
+  const notArrays = new Set(['malformed checklist inline children', 'malformed encoded checklist inline children', 'paragraph with malformed nested children', 'inline-array list item with malformed nested children', 'malformed nested encoded inline children'])
   for (const [name, docs] of replies) {
     await t.test(name, async () => {
       const ids = ['n1', 'n2']
-      const d = pending(ids)
+      const d = pending(ids, notArrays.has(name) ? [p('p1', 'Typed here')] : [])
       for (const id of ids) d.stores.rows.set(id, {id, rev: 'r1'})
       const notes = [...d.stores.notes]
       const rows = [...d.stores.rows]

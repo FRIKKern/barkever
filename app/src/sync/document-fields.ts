@@ -1,5 +1,5 @@
 import {isListType} from '../lib/model'
-import type {DocType} from '../replica/note'
+import {fromServer, type Doc, type DocType} from '../replica/note'
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const isString = (value: unknown): value is string => typeof value === 'string'
@@ -55,6 +55,54 @@ function blockFields(value: Record<string, unknown>, nested = false): boolean {
 }
 
 const dimension = (value: unknown) => isString(value) || Number.isFinite(value)
+
+const inlinesAsRead = (value: unknown[]) => value.map(inlineAsRead)
+
+function inlineAsRead(value: unknown): unknown {
+  if (!isRecord(value) || value.children === undefined) return value
+  return {...value, children: Array.isArray(value.children) ? inlinesAsRead(value.children) : []}
+}
+
+function encodedItemAsRead(item: string): string {
+  const decoded = decodeListItem(item)
+  if (!decoded) return item
+  const read = JSON.stringify(inlinesAsRead(decoded))
+  return read === JSON.stringify(decoded) ? item : read
+}
+
+function itemAsRead(item: unknown): unknown {
+  if (isString(item)) return encodedItemAsRead(item)
+  if (Array.isArray(item)) return inlinesAsRead(item)
+  if (!isRecord(item)) return item
+  return {
+    ...item,
+    ...(Array.isArray(item.content) && {content: inlinesAsRead(item.content)}),
+    ...(Array.isArray(item.children) && {children: item.children.map((child) => blockAsRead(child, true))}),
+  }
+}
+
+function blockAsRead(value: unknown, nested = false): unknown {
+  if (!isRecord(value)) return value
+  const list = isString(value.type) && isListType(value.type)
+  const content = value.content
+  return {
+    ...value,
+    ...(Array.isArray(content) ? {content: inlinesAsRead(content)} : content != null && !nested && !list && {content: []}),
+    ...(list && Array.isArray(value.items) && {items: value.items.map(itemAsRead)}),
+  }
+}
+
+export function notArraysAsNoInlines<T>(doc: T): T {
+  if (!isRecord(doc) || !isRecord(doc.body) || !Array.isArray(doc.body.blocks)) return doc
+  return {...doc, body: {...doc.body, blocks: doc.body.blocks.map((block) => blockAsRead(block))}}
+}
+
+export function readServerRow(row: Record<string, unknown>): {read: Record<string, unknown>; doc: Doc} {
+  const read = notArraysAsNoInlines(row)
+  const doc = fromServer(read)
+  const malformed = doc._type === 'note' && JSON.stringify(read.body) !== JSON.stringify(row.body)
+  return {read, doc: malformed ? {...doc, _rawBody: structuredClone(row.body)} : doc}
+}
 
 const conflict = (value: unknown) => isRecord(value) && nonemptyString(value._key) && isString(value.at) && strings(value.clash)
   && optionalStrings(value.title, value.by) && optional(value.body, body) && optional(value.tags, strings) && optional(value.notebook, ref)

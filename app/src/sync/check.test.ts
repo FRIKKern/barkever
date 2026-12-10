@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {newDevice, use} from '../chaos/fake-db.ts'
 import {answer} from '../chaos/fake-remote.ts'
+import {blockText, itemsOf, itemText} from '../lib/model.ts'
 import {toNote} from '../lib/note-docs.ts'
 import {onChange, type Change} from '../replica/bus.ts'
 import type {Entry} from '../replica/db.ts'
@@ -95,12 +96,6 @@ test('a malformed note rejects the entire refetch batch and keeps an uncertain d
       id: 'list1', type: 'list', items: [[{type: 'strong', value: 42, children: [{type: 'text', value: 42}]}]],
     }]}},
     listItem: {body: {blocks: [{id: 'list1', type: 'bulletList', items: [{text: 42}]}]}},
-    listInlineChildren: {body: {blocks: [{
-      id: 'list1', type: 'list', task: true, items: [{content: [{type: 'strong', children: 'old'}]}],
-    }]}},
-    encodedListInlineChildren: {body: {blocks: [{
-      id: 'list1', type: 'list', task: true, items: ['[{"type":"strong","children":"old"}]'],
-    }]}},
     encodedNonFiniteTextValue: {body: {blocks: [{
       id: 'list1', type: 'list', items: ['[{"type":"strong","children":[{"type":"text","value":-1e309}]}]'],
     }]}},
@@ -109,12 +104,6 @@ test('a malformed note rejects the entire refetch batch and keeps an uncertain d
     }]}},
     encodedNumericWrapperValue: {body: {blocks: [{
       id: 'list1', type: 'list', items: ['[{"type":"strong","value":42,"children":[{"type":"text","value":42}]}]'],
-    }]}},
-    encodedNestedInlineChildren: {body: {blocks: [{
-      id: 'list1', type: 'list', items: ['[{"type":"strong","children":[{"type":"text","value":42},{"type":"em","children":"old"}]}]'],
-    }]}},
-    nestedInlineChildren: {body: {blocks: [{
-      id: 'list1', type: 'list', items: [[{type: 'strong', children: [{type: 'text', value: 42}, {type: 'link', children: {legacy: 'keep'}}]}]],
     }]}},
     nestedList: {body: {blocks: [{id: 'list1', type: 'list', items: [{children: [{type: 'list', items: [{text: 42}]}]}]}]}},
     listTask: {body: {blocks: [{id: 'list1', type: 'list', task: 'true', items: []}]}},
@@ -149,6 +138,51 @@ test('a malformed note rejects the entire refetch batch and keeps an uncertain d
     assert.deepEqual([...d.stores.rows], revisions)
     assert.deepEqual([...d.stores.outbox], [[deletion.id, deletion]])
   })
+})
+
+test('refetch stores content and inline children that are not arrays as no inlines, and applies the rest of the batch', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  const text = (value: string) => ({type: 'text', value})
+  const at = '2026-12-10T00:00:00Z'
+  const note = (blocks: unknown[]): ServerDoc => ({...row('note', 'odd'), _updatedAt: at, title: 'Odd shapes', body: {blocks}} as ServerDoc)
+  const odd = note([
+    {id: 's', type: 'paragraph', content: 'x'},
+    {id: 'o', type: 'paragraph', text: 'Fallback', content: {a: 1}},
+    {id: 'n', type: 'paragraph', content: 5},
+    {id: 'm', type: 'paragraph', content: [text('Rope '), {type: 'strong', children: 'x'}, {type: 'wikilink', target: 'Pier', docId: 'nowhere', children: 5}, text('stays.')]},
+    {id: 'l', type: 'list', task: true, items: [
+      {content: 'x'},
+      {content: [{type: 'em', children: {a: 1}}, text('Item line')]},
+      '[{"type":"strong","children":"old"}]',
+      '[{"type":"strong","children":[{"type":"text","value":42},{"type":"em","children":"old"}]}]',
+      [{type: 'strong', children: [{type: 'text', value: 42}, {type: 'link', children: {legacy: 'keep'}}]}],
+      {content: [text('Pier')], children: [{type: 'list', items: [[{type: 'strong', children: null}]]}]},
+    ]},
+  ])
+  const good = {...row('note', 'good'), _updatedAt: at, title: 'Good'}
+  answer({...idle, docs: async () => [good, odd]})
+
+  await refetch([['good', 'note'], ['odd', 'note']])
+  assert.deepEqual(d.stores.notes.get('good'), {...good, _gen: 1})
+  assert.deepEqual(d.stores.notes.get('odd'), {...note([
+    {id: 's', type: 'paragraph', content: []},
+    {id: 'o', type: 'paragraph', text: 'Fallback', content: []},
+    {id: 'n', type: 'paragraph', content: []},
+    {id: 'm', type: 'paragraph', content: [text('Rope '), {type: 'strong', children: []}, {type: 'wikilink', target: 'Pier', docId: 'nowhere', children: []}, text('stays.')]},
+    {id: 'l', type: 'list', task: true, items: [
+      {content: 'x'},
+      {content: [{type: 'em', children: []}, text('Item line')]},
+      '[{"type":"strong","children":[]}]',
+      '[{"type":"strong","children":[{"type":"text","value":42},{"type":"em","children":[]}]}]',
+      [{type: 'strong', children: [{type: 'text', value: 42}, {type: 'link', children: []}]}],
+      {content: [text('Pier')], children: [{type: 'list', items: [[{type: 'strong', children: []}]]}]},
+    ]},
+  ]), _rawBody: odd.body, _gen: 1})
+  const shown = toNote(d.stores.notes.get('odd') as NoteDoc)
+  assert.equal(shown.unreadable, true)
+  assert.deepEqual(shown.blocks.slice(0, 4).map(blockText), ['', 'Fallback', '', 'Rope stays.'])
+  assert.deepEqual(itemsOf(shown.blocks[4]).slice(0, 2).map((it) => itemText(it, () => undefined)), ['', 'Item line'])
 })
 
 test('a malformed notebook keeps an omitted notebook in place', async () => {

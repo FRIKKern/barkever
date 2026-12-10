@@ -1,5 +1,5 @@
 import {db, deviceId, forgetReplica, NOTE_STORES, stored, type Entry} from './db'
-import {toRow, type NotebookDoc, type NoteDoc} from './note'
+import {toRow, unreadable, withRawBody, type NotebookDoc, type NoteDoc} from './note'
 import {move, tagsTo, tickAt} from './organize'
 import {notify} from './bus'
 import {failed, forgetJot, forgetJournal, forgetOldMarks, jotJoined, jotted, replayedHere, unjot, unjotReplayed, type Jot, type Jotted, type Step} from './journal'
@@ -10,6 +10,14 @@ import {emptyParagraph, holdsNothing, type Block} from '../lib/model'
 import type {Day} from '../lib/today'
 
 const now = () => new Date().toISOString()
+
+export class ReadOnlyNote extends Error {
+  constructor(id: string) {
+    super(`${id} could not be read, so its body stays as Barkpark has it`)
+  }
+}
+
+const sameBody = (a: NoteDoc, b: NoteDoc) => JSON.stringify(a.body) === JSON.stringify(b.body)
 
 type Change = (note: NoteDoc | undefined, entry: Entry | undefined, notebooks: NotebookDoc[]) => {note: NoteDoc | null; entry: Entry | null} | null
 
@@ -26,8 +34,9 @@ async function write(id: string, change: Change, mode?: 'adopt' | 'drop') {
   }
   const next = change(local && stored(local), entry, local ? [] : await tx.objectStore('notebooks').getAll())
   if (!next) return tx.done
+  if (unreadable(local) && next.note && !sameBody(next.note, local!)) throw new ReadOnlyNote(id)
   await Promise.all([
-    ...(next.note ? [notes.put({...next.note, _gen: mode === 'adopt' ? (local?._gen ?? 0) + 1 : local?._gen}), rows.put(toRow(next.note))] : [notes.delete(id), rows.delete(id)]),
+    ...(next.note ? [notes.put({...withRawBody(next.note, local?._rawBody), _gen: mode === 'adopt' ? (local?._gen ?? 0) + 1 : local?._gen}), rows.put(toRow(next.note))] : [notes.delete(id), rows.delete(id)]),
     next.entry ? outbox.put(next.entry) : outbox.delete(id),
     ...(meta ? [meta.delete(madeKey(id))] : []),
     tx.done,
@@ -132,7 +141,7 @@ async function journaled(id: string, patch: Jot) {
       return next
     })
   } catch (e) {
-    owed.set(id, owing())
+    if (!(e instanceof ReadOnlyNote)) owed.set(id, owing())
     failed(seq)
     if (patch.title !== undefined) owedTitles.add(id)
     throw e
@@ -182,14 +191,19 @@ export function replayJournal() {
     for (const [id] of jotted()) {
       let seq = 0
       let wrote = false
-      await write(id, (note, entry, notebooks) => {
-        const j = jottedOf(id)
-        if (!j) return null
-        seq = j.seq
-        const next = note ? edited(id, applied(j))(note, entry, notebooks) : restore(id, j, entry, notebooks)
-        wrote = !!next
-        return next
-      })
+      try {
+        await write(id, (note, entry, notebooks) => {
+          const j = jottedOf(id)
+          if (!j) return null
+          seq = j.seq
+          const next = note ? edited(id, applied(j))(note, entry, notebooks) : restore(id, j, entry, notebooks)
+          wrote = !!next
+          return next
+        })
+      } catch (e) {
+        if (e instanceof ReadOnlyNote) continue
+        throw e
+      }
       if (seq) unjotReplayed(id, seq, wrote)
     }
   })().catch((error) => {
