@@ -1,24 +1,26 @@
-# 0054 A note Barkever could not read stays as Barkpark has it, read-only
+# 0054 A field Barkever could not read stays as Barkpark has it, and its note still syncs
 
-Recorded 2026-12-10 from live e2e run 48502697724. Kept by the Executive after the #132 review. Amends the refetch half of #109.
+Recorded 2026-12-10 from live e2e run 48502697724. Kept by the Executive after the #132 review. Amended 2026-12-10: every field, not only the body.
 
 ```
-Barkpark row                           here                                   editing
-content or children not arrays         drawn as no inlines, raw kept         body read-only;
-                                        as _rawBody                           title, tags, notebook,
-                                                                              trash still save
-title: 42, value: NaN, …               whole batch rejected, as before       n/a
-later row with valid content           _rawBody gone                          editable again
+Barkpark row (refetch, feed, write reply)
+  field reads ───────► stored as sent
+  field does not ────► placeholder here, raw value kept in _raw[field]
+                       note shows "This note couldn’t be read. It is kept unchanged on Barkpark."
+                         ├─ edit another field ─► saves; the patch never names the bad field
+                         └─ edit the bad field ─► refused here
+  queued edit touching a bad field ─► push holds it whole, note read-only, until a row reads
 ```
 
-**Why.** J10 says such content reads as no inlines and the note is drawn. #109 rejected the whole refetch batch instead, so with one such note on Barkpark a fresh device synced no note at all.
+| Malformed | Placeholder | Read-only |
+|---|---|---|
+| title, tags, notebook, trashed | absent | that field |
+| body | no inlines where that reads, else absent | body: autosave, AI, tick, Keep this |
+| links, conflicts, by | absent | whole note: any write rewrites them; push never re-signs |
+| `_updatedAt`, notebook fields | absent | nothing |
 
-**No write-back.** The drawn copy is not the note: one edit to any block sends the whole body, which would put `[]` over the real words. So:
+**Rule.** Per-note tolerance, never whole-batch rejection: only a reply wrong as a reply (no id, type or revision, unasked id, duplicate, wrong length) fails its batch. Never write back a placeholder and never send part of a held edit. Only a row from Barkpark that reads clears `_raw`, including a write's clean reply after a newer local edit; a write's reply is strict for the fields it sent.
 
-- The replica refuses every body change: autosave, AI accept, tick, Keep this. Replay skips the note and keeps the words in the journal.
-- Push never sends `set.body` for it.
-- The editor says "This note couldn’t be read. It is kept unchanged on Barkpark."
+**Why.** A fresh device refetches every note in one batch, so one malformed note meant no note synced.
 
-**Only Barkpark clears the mark.** Only rows Barkpark sends (refetch, feed, write reply) set or clear `_rawBody`; local writes carry it over. A body write's reply is still checked strictly.
-
-**Open.** Any other malformed row still stops a fresh device's first sync.
+**#109, superseded in part.** 2026-12-10: its whole-batch rejection of a malformed note, in refetch and write replies, is superseded here.

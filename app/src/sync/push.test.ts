@@ -201,26 +201,16 @@ test('an empty string refetch reply keeps the delete queued after an uncertain c
   assert.equal(d.stores.notes.size, 0)
 })
 
-test('an invalid write reply acknowledges none of the batch', async (t) => {
-  const replies: [string, unknown][] = [
-    ['short', [written('n1')]],
-    ['extra', [written('n1'), written('n2'), written('n3')]],
-    ['missing docs', undefined],
-    ['swapped', [written('n2'), written('n1')]],
-    ['null patch', [written('n1'), null]],
-    ['missing revision', [written('n1'), written('n2', '')]],
-    ['wrong type', [written('n1'), {...written('n2'), _type: 'notebook'}]],
-    ['numeric title', [written('n1'), {...written('n2'), title: 42}]],
-    ['invalid blocks', [written('n1'), {...written('n2'), body: {blocks: [null]}}]],
-    ['unreadable checklist line', [written('n1'), {...written('n2'), body: {blocks: [{id: 'l1', type: 'list', task: true, items: [{text: 42}]}]}}]],
-    ['malformed checklist inline children', [written('n1'), {...written('n2'), body: {blocks: [{
-      id: 'l1', type: 'list', task: true, items: [{content: [{type: 'strong', children: 'old'}]}],
-    }]}}]],
-    ['malformed encoded checklist inline children', [written('n1'), {...written('n2'), body: {blocks: [{
-      id: 'l1', type: 'list', task: true, items: ['[{"type":"strong","children":"old"}]'],
-    }]}}]],
+function malformedReplies(): [string, ServerDoc][] {
+  const bad = (body: unknown) => ({...written('n2'), body} as ServerDoc)
+  const replies: [string, ServerDoc][] = [
+    ['numeric title', {...written('n2'), title: 42}],
+    ['invalid blocks', bad({blocks: [null]})],
+    ['unreadable checklist line', bad({blocks: [{id: 'l1', type: 'list', task: true, items: [{text: 42}]}]})],
+    ['malformed checklist inline children', bad({blocks: [{id: 'l1', type: 'list', task: true, items: [{content: [{type: 'strong', children: 'old'}]}]}]})],
+    ['malformed encoded checklist inline children', bad({blocks: [{id: 'l1', type: 'list', task: true, items: ['[{"type":"strong","children":"old"}]']}]})],
   ]
-  const invalidDirectInlines: [string, ServerDoc[string][]][] = [
+  const invalidDirectInlines: [string, unknown[]][] = [
     ['NaN text value', [{type: 'text', value: NaN}]],
     ['infinite text value', [{type: 'text', value: Infinity}]],
     ['boolean text value', [{type: 'text', value: true}]],
@@ -228,11 +218,9 @@ test('an invalid write reply acknowledges none of the batch', async (t) => {
     ['malformed nested children', [{type: 'strong', children: [{type: 'text', value: 42}, {type: 'em', children: 'old'}]}]],
   ]
   for (const [name, content] of invalidDirectInlines) {
-    const paragraph = {id: 'p1', type: 'paragraph', content}
-    const list = {id: 'l1', type: 'list', items: [content]}
     replies.push(
-      [`paragraph with ${name}`, [written('n1'), {...written('n2'), body: {blocks: [paragraph]}}]],
-      [`inline-array list item with ${name}`, [written('n1'), {...written('n2'), body: {blocks: [list]}}]],
+      [`paragraph with ${name}`, bad({blocks: [{id: 'p1', type: 'paragraph', content}]})],
+      [`inline-array list item with ${name}`, bad({blocks: [{id: 'l1', type: 'list', items: [content]}]})],
     )
   }
   const invalidEncodedItems = [
@@ -241,14 +229,25 @@ test('an invalid write reply acknowledges none of the batch', async (t) => {
     ['numeric encoded wrapper value', '[{"type":"strong","value":42,"children":[{"type":"text","value":42}]}]'],
     ['malformed nested encoded inline children', '[{"type":"strong","children":[{"type":"text","value":42},{"type":"em","children":"old"}]}]'],
   ]
-  for (const [name, item] of invalidEncodedItems) {
-    replies.push([name, [written('n1'), {...written('n2'), body: {blocks: [{id: 'l1', type: 'list', items: [item]}]}}]])
-  }
-  const notArrays = new Set(['malformed checklist inline children', 'malformed encoded checklist inline children', 'paragraph with malformed nested children', 'inline-array list item with malformed nested children', 'malformed nested encoded inline children'])
+  for (const [name, item] of invalidEncodedItems) replies.push([name, bad({blocks: [{id: 'l1', type: 'list', items: [item]}]})])
+  return replies
+}
+
+test('a write reply that is wrong as a reply, or malformed in a field the push sent, acknowledges none of the batch', async (t) => {
+  const replies: [string, unknown][] = [
+    ['short', [written('n1')]],
+    ['extra', [written('n1'), written('n2'), written('n3')]],
+    ['missing docs', undefined],
+    ['swapped', [written('n2'), written('n1')]],
+    ['null patch', [written('n1'), null]],
+    ['missing revision', [written('n1'), written('n2', '')]],
+    ['wrong type', [written('n1'), {...written('n2'), _type: 'notebook'}]],
+    ...malformedReplies().map(([name, doc]): [string, unknown] => [name, [written('n1'), doc]]),
+  ]
   for (const [name, docs] of replies) {
     await t.test(name, async () => {
       const ids = ['n1', 'n2']
-      const d = pending(ids, notArrays.has(name) ? [p('p1', 'Typed here')] : [])
+      const d = pending(ids, [p('p1', 'Typed here')])
       for (const id of ids) d.stores.rows.set(id, {id, rev: 'r1'})
       const notes = [...d.stores.notes]
       const rows = [...d.stores.rows]
@@ -264,6 +263,32 @@ test('an invalid write reply acknowledges none of the batch', async (t) => {
       await push()
       assert.equal(d.stores.outbox.size, 0)
       assert.equal(d.stores.notes.size, 2)
+    })
+  }
+})
+
+test('a write reply malformed in a field the push did not send acknowledges the batch and keeps that raw value on its note', async (t) => {
+  for (const [name, bad] of malformedReplies()) {
+    await t.test(name, async () => {
+      const d = newDevice('dev-me')
+      use(d)
+      for (const _id of ['n1', 'n2']) {
+        const base = {...note('r1', 'Old', []), _id}
+        d.stores.notes.set(_id, {...base, tags: ['dock']})
+        d.stores.outbox.set(_id, {id: _id, base, v: 1, at: 0})
+      }
+      const sets: object[] = []
+      answer({...quiet, mutate: async (ms) => {
+        sets.push(...ms.map((m) => (m as {patch: {set: object}}).patch.set))
+        return {status: 200, docs: [{...written('n1'), title: 'Old'}, {...bad, title: bad.title ?? 'Old'}] as Pushed['docs']}
+      }})
+      await push()
+      assert.deepEqual(sets.map((set) => Object.keys(set).sort()), [['by', 'tags'], ['by', 'tags']])
+      assert.equal(d.stores.outbox.size, 0)
+      assert.equal((d.stores.notes.get('n1') as NoteDoc)._raw, undefined)
+      const field = name === 'numeric title' ? 'title' : 'body'
+      assert.deepEqual((d.stores.notes.get('n2') as NoteDoc)._raw, {[field]: bad[field]})
+      assert.equal((d.stores.notes.get('n2') as NoteDoc)._rev, 'r2')
     })
   }
 })

@@ -1,6 +1,7 @@
 import {db, deviceId, NOTE_STORES, stored, type Entry, type Failure, type LocalNote} from './db'
 import {baseFor, preserveBlind, reconcile, sameContent} from './merge'
-import {toRow, withRawBody, type Doc, type DocType, type NoteDoc, type NotebookDoc} from './note'
+import {readAgain} from './malformed'
+import {rawOf, toRow, withRaw, type Doc, type DocType, type NoteDoc, type NotebookDoc} from './note'
 import {notify} from './bus'
 import {madeKey, touchedByOthers} from './made'
 import {writerOf} from './sign'
@@ -45,7 +46,7 @@ async function settleNote(id: string, theirs: NoteDoc | null, decide: Decide, an
       return
     }
     const moved = !note || !sameContent(note, next)
-    void notes.put({...withRawBody(next, theirs?._rawBody), _gen: (note?._gen ?? 0) + (moved ? 1 : 0)})
+    void notes.put({...withRaw(next, rawOf(theirs)), _gen: (note?._gen ?? 0) + (moved ? 1 : 0)})
     void rows.put(toRow(next))
   }
   const at = Date.now()
@@ -89,8 +90,10 @@ export async function ack(sent: Entry, doc: NoteDoc | null): Promise<void> {
   const [notes, rows, outbox] = [tx.objectStore('notes'), tx.objectStore('rows'), tx.objectStore('outbox')]
   const [note, entry] = await Promise.all([notes.get(sent.id), outbox.get(sent.id)])
   if (!entry || entry.base?._rev !== sent.base?._rev) return tx.done
-  if (entry.v !== sent.v) void outbox.put({...entry, base: doc, sent: undefined, failed: undefined})
-  else {
+  if (entry.v !== sent.v) {
+    void outbox.put({...entry, base: doc, sent: undefined, failed: undefined})
+    if (note && doc) void notes.put(readAgain(note, entry.base, doc))
+  } else {
     void outbox.delete(sent.id)
     if (doc) {
       void notes.put({...doc, _gen: note?._gen} satisfies LocalNote)

@@ -76,7 +76,7 @@ test('an empty string refetch reply leaves the synced note and its revision in p
   assert.deepEqual(d.stores.rows.get('n1'), revision)
 })
 
-test('a malformed note rejects the entire refetch batch and keeps an uncertain delete queued', async (t) => {
+test('a malformed note is stored as malformed on its own, and the rest of the batch syncs', async (t) => {
   const copy = {_key: 'copy1', at: '2026-12-08T00:00:00Z', clash: ['title']}
   const malformed: Record<string, Partial<ServerDoc>> = {
     title: {title: 42},
@@ -118,29 +118,32 @@ test('a malformed note rejects the entire refetch batch and keeps an uncertain d
     conflictBody: {conflicts: [{...copy, body: {blocks: [null]}}]},
   }
 
-  for (const [field, bad] of Object.entries(malformed)) await t.test(field, async () => {
+  for (const [name, bad] of Object.entries(malformed)) await t.test(name, async () => {
     const d = newDevice('dev-me')
     use(d)
+    const at = '2026-12-10T00:00:00Z'
     const notes = ['omitted', 'good', 'bad'].map((id) => [id, {...row('note', id, 'r1'), title: id}] as const)
-    const revisions = notes.map(([id]) => [id, {id, rev: 'r1'}] as const)
-    const sent = {_id: 'deleted', _type: 'note' as const, title: 'Made offline'}
-    const deletion: Entry = {id: 'deleted', base: null, delete: true, v: 2, at: 0, sent: [sent]}
     d.stores.notes = new Map(notes)
-    d.stores.rows = new Map(revisions)
-    d.stores.outbox.set(deletion.id, deletion)
+    d.stores.rows = new Map(notes.map(([id]) => [id, {id, rev: 'r1'}]))
+    d.stores.outbox.set('deleted', {id: 'deleted', base: null, delete: true, v: 2, at: 0, sent: [{_id: 'deleted', _type: 'note', title: 'Made offline'}]})
+    const good = {...row('note', 'good'), _updatedAt: at, title: 'Updated'}
+    const sent = {...row('note', 'bad'), _updatedAt: at, title: 'Bad', tags: ['harbor'], ...bad} as ServerDoc
     answer({...idle, docs: async (_type, ids) => {
       assert.deepEqual(ids, ['omitted', 'good', 'bad', 'deleted'])
-      return [{...row('note', 'good'), title: 'Updated'}, {...row('note', 'bad'), ...bad}]
+      return [good, sent]
     }})
 
-    await assert.rejects(refetch([['omitted', 'note'], ['good', 'note'], ['bad', 'note'], ['deleted', 'note']]), /document/)
-    assert.deepEqual([...d.stores.notes], notes)
-    assert.deepEqual([...d.stores.rows], revisions)
-    assert.deepEqual([...d.stores.outbox], [[deletion.id, deletion]])
+    await refetch([['omitted', 'note'], ['good', 'note'], ['bad', 'note'], ['deleted', 'note']])
+    const [field] = Object.keys(bad)
+    const {[field]: _, ...readable} = sent
+    assert.deepEqual(d.stores.notes.get('good'), {...good, _gen: 1})
+    assert.deepEqual(d.stores.notes.get('bad'), {...readable, _raw: {[field]: sent[field]}, _gen: 1})
+    assert.deepEqual([...d.stores.rows.values()], [{id: 'good', rev: 'r2'}, {id: 'bad', rev: 'r2'}])
+    assert.deepEqual([[...d.stores.notes.keys()], d.stores.outbox.size], [['good', 'bad'], 0])
   })
 })
 
-test('refetch stores content and inline children that are not arrays as no inlines, and applies the rest of the batch', async () => {
+test('refetch stores content and inline children that are not arrays as no inlines, keeps the raw body, and applies the rest of the batch', async () => {
   const d = newDevice('dev-me')
   use(d)
   const text = (value: string) => ({type: 'text', value})
@@ -178,25 +181,29 @@ test('refetch stores content and inline children that are not arrays as no inlin
       [{type: 'strong', children: [{type: 'text', value: 42}, {type: 'link', children: []}]}],
       {content: [text('Pier')], children: [{type: 'list', items: [[{type: 'strong', children: []}]]}]},
     ]},
-  ]), _rawBody: odd.body, _gen: 1})
+  ]), _raw: {body: odd.body}, _gen: 1})
   const shown = toNote(d.stores.notes.get('odd') as NoteDoc)
-  assert.equal(shown.unreadable, true)
+  assert.deepEqual(shown.unreadable, ['body'])
   assert.deepEqual(shown.blocks.slice(0, 4).map(blockText), ['', 'Fallback', '', 'Rope stays.'])
   assert.deepEqual(itemsOf(shown.blocks[4]).slice(0, 2).map((it) => itemText(it, () => undefined)), ['', 'Item line'])
 })
 
-test('a malformed notebook keeps an omitted notebook in place', async () => {
-  const d = newDevice('dev-me')
-  use(d)
-  const notebooks = ['omitted', 'bad'].map((id) => [id, {...row('notebook', id, 'r1'), name: id}] as const)
-  d.stores.notebooks = new Map(notebooks)
-  const bad = row('notebook', 'bad')
-  const replies: ServerDoc[] = [{...bad, name: 42}, {...bad, parent: {_ref: 42}}, {...bad, _updatedAt: 42}]
-  for (const reply of replies) {
-    answer({...idle, docs: async () => [reply]})
-    await assert.rejects(refetch([['omitted', 'notebook'], ['bad', 'notebook']]), /document/)
-    assert.deepEqual([...d.stores.notebooks], notebooks)
-  }
+test('a malformed notebook is stored without that field, and the notes in the same check still sync', async (t) => {
+  const bad = {...row('notebook', 'bad'), _updatedAt: '2026-12-10T00:00:00Z', name: 'Bad'}
+  const malformed: [string, ServerDoc[string]][] = [['name', 42], ['parent', {_ref: 42}], ['_updatedAt', 42]]
+  for (const [field, value] of malformed) await t.test(field, async () => {
+    const d = newDevice('dev-me')
+    use(d)
+    d.stores.notebooks = new Map([['omitted', {...row('notebook', 'omitted', 'r1'), name: 'omitted'}]])
+    const reply = {...bad, [field]: value} as ServerDoc
+    const note = {...row('note', 'n1'), title: 'Still here'}
+    answer({...idle, docs: async (type) => (type === 'notebook' ? [reply] : [note])})
+
+    await refetch([['omitted', 'notebook'], ['bad', 'notebook'], ['n1', 'note']])
+    const {[field]: _, ...readable} = reply
+    assert.deepEqual([...d.stores.notebooks], [['bad', {...readable, _raw: {[field]: value}}]])
+    assert.equal((d.stores.notes.get('n1') as NoteDoc).title, 'Still here')
+  })
 })
 
 test('refetch settles an omitted note and merges a queued edit with null remote links', async () => {
@@ -300,4 +307,22 @@ test('a check refetches a missing synced note and leaves a never-sent create que
   assert.equal(d.stores.notes.has('n1'), false)
   assert.ok(d.stores.notes.has('n2'))
   assert.ok(d.stores.outbox.has('n2'))
+})
+
+test('a fresh device syncs every note on its first check when one note holds a malformed field', async (t) => {
+  const malformed: [string, Partial<ServerDoc>][] = [
+    ['title', {title: 42}], ['tags', {tags: [42]}], ['notebook', {notebook: 'nb'}], ['body', {body: {blocks: 'x'}}],
+    ['links', {links: 'n2'}], ['conflicts', {conflicts: [null]}], ['trashed', {trashed: true}], ['by', {by: {}}], ['_updatedAt', {_updatedAt: 0}],
+  ]
+  for (const [field, bad] of malformed) await t.test(field, async () => {
+    const d = newDevice('dev-fresh')
+    use(d)
+    const notes: ServerDoc[] = ['a', 'b', 'c'].map((id) => ({...row('note', id), title: id.toUpperCase()}))
+    notes[1] = {...notes[1], ...bad} as ServerDoc
+    answer({...idle, manifest: async () => ({note: notes.map((n) => ({id: n._id, rev: n._rev})), notebook: []}), docs: async (type) => (type === 'note' ? notes : [])})
+
+    await check()
+    assert.deepEqual([...d.stores.rows.keys()], ['a', 'b', 'c'])
+    assert.deepEqual([...d.stores.notes.values()].map((n) => Object.keys((n as NoteDoc)._raw ?? {})), [[], [field], []])
+  })
 })

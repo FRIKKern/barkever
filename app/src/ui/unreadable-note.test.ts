@@ -17,3 +17,14 @@ test('an unreadable note opens with a quiet read-only notice that its words stay
   assert.equal(html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(), 'This note couldn’t be read. It is kept unchanged on Barkpark.')
   assert.doesNotMatch(html, /contenteditable|<textarea|<input/)
 })
+
+test('the editor locks exactly the controls whose writes would carry a malformed field', async () => {
+  const {lockedIn} = await import('../replica/malformed.ts')
+  const fields = ['title', 'tags', 'notebook', 'trashed', 'body']
+  const locked = (unreadable: string[]) => fields.filter((field) => lockedIn({unreadable}, field))
+  assert.deepEqual(locked([]), [])
+  for (const field of fields) assert.deepEqual(locked([field]), [field])
+  assert.deepEqual(locked(['_updatedAt']), [])
+  for (const whole of ['by', 'links', 'conflicts']) assert.deepEqual(locked([whole]), fields)
+  assert.deepEqual(fields.filter((field) => lockedIn({held: true}, field)), fields)
+})

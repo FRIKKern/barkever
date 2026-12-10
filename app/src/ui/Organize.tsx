@@ -4,6 +4,7 @@ import type {Note} from '../lib/model'
 import {recorded} from '../lib/saver'
 import {moveNote, retag} from '../replica/local'
 import {withTag} from '../replica/organize'
+import {lockedIn} from '../replica/malformed'
 import type {World} from './world'
 
 export function NotebookPick({w, note}: {w: World; note: Note}) {
@@ -13,7 +14,7 @@ export function NotebookPick({w, note}: {w: World; note: Note}) {
   return (
     <label className="nbchip pick" title="Move to notebook">
       <span className="dot" style={{background: shelf.colour(note.notebook)}} />
-      <select value={note.notebook ?? ''} onChange={(e) => void recorded(note.id, moveNote(note.id, note.notebook, e.target.value))} aria-label="Notebook" data-testid="notebook-pick">
+      <select value={note.notebook ?? ''} disabled={lockedIn(note, 'notebook')} onChange={(e) => void recorded(note.id, moveNote(note.id, note.notebook, e.target.value))} aria-label="Notebook" data-testid="notebook-pick">
         {!placed && <option value={note.notebook ?? ''}>No notebook</option>}
         {options.map((nb) => (
           <option key={nb.id} value={nb.id}>
@@ -30,6 +31,7 @@ export function TagEdit({w, note}: {w: World; note: Note}) {
   const all = w.tags.map(([t]) => t)
   const mine = new Set(note.tags.map((t) => t.toLowerCase()))
   const known = all.filter((t) => !mine.has(t.toLowerCase()))
+  const locked = lockedIn(note, 'tags')
   const set = (tags: string[]) => void recorded(note.id, retag(note.id, note.tags, tags))
   const add = () => {
     const tags = withTag(note.tags, all, draft)
@@ -45,13 +47,16 @@ export function TagEdit({w, note}: {w: World; note: Note}) {
       {note.tags.map((t) => (
         <span key={t} className="tag chip" data-testid="note-tag">
           <Link to="/" search={{tag: t, n: note.id}}>#{t}</Link>
-          <button onClick={() => set(note.tags.filter((x) => x !== t))} aria-label={`Remove tag ${t}`} data-testid="untag">
-            ×
-          </button>
+          {!locked && (
+            <button onClick={() => set(note.tags.filter((x) => x !== t))} aria-label={`Remove tag ${t}`} data-testid="untag">
+              ×
+            </button>
+          )}
         </span>
       ))}
       <input
         className="tag-add"
+        disabled={locked}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={onKey}

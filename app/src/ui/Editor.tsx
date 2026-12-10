@@ -16,7 +16,8 @@ import {AiBar, AiBody, AiEditButton, AiPrompt} from './AiEdit'
 import {useAi} from './local-prefs'
 import {useAiEdit} from './use-ai-edit'
 import {BodyCanvas, type BodyHandle} from './BodyCanvas'
-import {UnreadableBody} from './UnreadableNote'
+import {UnreadableBody, UnreadableNotice} from './UnreadableNote'
+import {lockedIn} from '../replica/malformed'
 import {ConflictView} from './ConflictView'
 import type {BackStep} from './history'
 import {Icon} from './icons'
@@ -44,7 +45,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
 
   useEffect(() => {
     if (prompting) return
-    const onSelect = () => setPicked(body.current!.selected())
+    const onSelect = () => setPicked(body.current?.selected() ?? [])
     document.addEventListener('selectionchange', onSelect)
     return () => document.removeEventListener('selectionchange', onSelect)
   }, [prompting])
@@ -78,7 +79,8 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
   }
 
   const label = LABEL[status]
-  const canEdit = !!bridge() && aiOn && !note.unreadable
+  const locked = (field: string) => lockedIn(note, field)
+  const canEdit = !!bridge() && aiOn && !locked('body')
   const ready = !edit.run && !prompting && editable(note.blocks, picked).length > 0
   const run = (instruction: string) => {
     setPrompting(false)
@@ -126,7 +128,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
           <button className="icon-btn" onClick={() => exportNote(note, w)} title="Export as Markdown" aria-label="Export as Markdown" data-testid="export-note">
             <Icon name="download" />
           </button>
-          <button className="icon-btn" onClick={remove} title="Move to Trash" aria-label="Move to Trash" data-testid="delete-note">
+          <button className="icon-btn" onClick={remove} disabled={locked('trashed')} title="Move to Trash" aria-label="Move to Trash" data-testid="delete-note">
             <Icon name="trash" />
           </button>
         </div>
@@ -141,6 +143,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
             rows={1}
             placeholder="Untitled"
             value={title}
+            readOnly={locked('title')}
             onChange={(e) => onTitle(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && (e.preventDefault(), body.current?.focus())}
             spellCheck={false}
@@ -159,7 +162,14 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
           <ConflictView note={note} w={w} s={s} onKeep={() => (lastKey.current = 0)} />
           {edit.run && <AiBody s={s} edit={{...edit, run: edit.run}} title={linker.title} />}
           <div hidden={!!edit.run}>
-            {note.unreadable ? <UnreadableBody note={note} s={s} title={linker.title} /> : <BodyCanvas note={note} s={s} handle={body} linker={linker} toTitle={() => titleRef.current?.focus()} />}
+            {locked('body') ? (
+              <UnreadableBody note={note} s={s} title={linker.title} />
+            ) : (
+              <>
+                {note.unreadable && <UnreadableNotice />}
+                <BodyCanvas note={note} s={s} handle={body} linker={linker} toTitle={() => titleRef.current?.focus()} />
+              </>
+            )}
           </div>
         </article>
       </div>
