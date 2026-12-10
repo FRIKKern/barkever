@@ -55,14 +55,17 @@ async function armedUnderTitle(t: {after: (fn: () => void) => void}) {
     if (anchoredTop !== undefined) scrollTo(anchoredTop)
     applied()
   }
-  const scrollTo = (top: number) => {
+  const scrollTo = (top: number, timeStamp?: number) => {
     port.scrollTop = top
-    port.dispatchEvent(new window.Event('scroll') as unknown as Event)
+    const event = new window.Event('scroll')
+    if (timeStamp !== undefined) Object.defineProperty(event, 'timeStamp', {value: timeStamp})
+    port.dispatchEvent(event as unknown as Event)
   }
   const press = (key: string) => {
     const event = new window.KeyboardEvent('keydown', {key, bubbles: true})
     Object.defineProperty(event, 'isTrusted', {value: true})
     title.dispatchEvent(event as unknown as Event)
+    return event.timeStamp
   }
   remoteEdit(2000)
   await frames()
@@ -89,6 +92,13 @@ test('PageDown in the title that scrolls the note down cancels the reveal', asyn
   assert.equal(await blurred(), 0)
 })
 
+test('PageDown in the title followed by a downward scroll after 100 ms keeps the reveal', async (t) => {
+  const {press, scrollTo, blurred} = await armedUnderTitle(t)
+  const keyTime = press('PageDown')
+  scrollTo(450, keyTime + 101)
+  assert.equal(await blurred(), 1)
+})
+
 test('PageDown in the title, then a remote edit that anchors the scroll up, keeps the reveal', async (t) => {
   const {press, scrollTo, remoteEdit, blurred} = await armedUnderTitle(t)
   scrollTo(300)
@@ -104,6 +114,27 @@ test('PageUp in the title that scrolls the note up cancels the reveal', async (t
   scrollTo(0)
   assert.equal(await blurred(), 0)
 })
+
+for (const {key, matchingTop, oppositeTop} of [
+  {key: 'Home', matchingTop: 0, oppositeTop: 600},
+  {key: 'End', matchingTop: 600, oppositeTop: 0},
+]) {
+  test(`${key} in the title cancels the reveal when the note scrolls in its direction`, async (t) => {
+    const {press, scrollTo, blurred} = await armedUnderTitle(t)
+    scrollTo(300)
+    const keyTime = press(key)
+    scrollTo(matchingTop, keyTime + 1)
+    assert.equal(await blurred(), 0)
+  })
+
+  test(`${key} in the title keeps the reveal when the note scrolls in the opposite direction`, async (t) => {
+    const {press, scrollTo, blurred} = await armedUnderTitle(t)
+    scrollTo(300)
+    const keyTime = press(key)
+    scrollTo(oppositeTop, keyTime + 1)
+    assert.equal(await blurred(), 1)
+  })
+}
 
 test('a plain scroll with no key or press keeps the reveal', async (t) => {
   const {scrollTo, blurred} = await armedUnderTitle(t)
