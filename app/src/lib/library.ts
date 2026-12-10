@@ -37,6 +37,7 @@ export const stuckQuery = queryOptions({...local, queryKey: ['stuck'], queryFn: 
 
 type Stars = Record<string, boolean>
 const STARS = 'stars'
+const STARS_ACKED = 'stars-acked'
 
 const withStars = (list: string[], stars: Stars) => [...list.filter((x) => stars[x] !== false), ...Object.keys(stars).filter((x) => stars[x] && !list.includes(x))]
 const pendingStars = async () => ((await (await db()).get('meta', STARS)) as Stars | undefined) ?? {}
@@ -48,6 +49,7 @@ async function editStars(edit: (s: Stars) => void, shortcuts?: string[]) {
   if (shortcuts) {
     const cached = (await tx.store.get('prefs')) as Prefs | undefined
     await tx.store.put({recents: cached?.recents ?? [], shortcuts}, 'prefs')
+    await tx.store.put((((await tx.store.get(STARS_ACKED)) as number | undefined) ?? 0) + 1, STARS_ACKED)
   }
   await tx.store.put(stars, STARS)
   await tx.done
@@ -112,17 +114,16 @@ async function sendStars(qc: QueryClient) {
 
 async function loadPrefs(): Promise<Prefs> {
   const d = await db()
-  const load = async () => {
-    let prefs: Prefs
-    try {
-      prefs = await fetchPrefs()
-      await d.put('meta', prefs, 'prefs')
-    } catch {
-      prefs = ((await d.get('meta', 'prefs')) as Prefs | undefined) ?? {shortcuts: [], recents: []}
-    }
-    return {...prefs, shortcuts: withStars(prefs.shortcuts, await pendingStars())}
-  }
-  return globalThis.navigator?.locks ? lockedStars(load) : load()
+  const ackedBefore = await d.get('meta', STARS_ACKED)
+  const read = await fetchPrefs().catch(keepLocal)
+  const tx = d.transaction('meta', 'readwrite')
+  const cached = (await tx.store.get('prefs')) as Prefs | undefined
+  const ackedDuringRead = (await tx.store.get(STARS_ACKED)) !== ackedBefore
+  const prefs = read ? {...read, shortcuts: ackedDuringRead && cached ? cached.shortcuts : read.shortcuts} : (cached ?? {shortcuts: [], recents: []})
+  if (read) await tx.store.put(prefs, 'prefs')
+  const stars = ((await tx.store.get(STARS)) as Stars | undefined) ?? {}
+  await tx.done
+  return {...prefs, shortcuts: withStars(prefs.shortcuts, stars)}
 }
 
 export const prefsQuery = queryOptions({queryKey: ['prefs'], staleTime: 30_000, networkMode: 'always', queryFn: loadPrefs})
