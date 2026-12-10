@@ -1,0 +1,555 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Barkever · Recall</title>
+<style>
+:root {
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --fs-2xs: 10px; --fs-xs: 11px; --fs-sm: 12px; --fs-md: 13px; --fs-lg: 15px; --fs-xl: 19px; --fs-2xl: 26px;
+  --fw-med: 500; --fw-bold: 600;
+  --sp-1: 2px; --sp-2: 4px; --sp-3: 6px; --sp-4: 8px; --sp-5: 12px; --sp-6: 16px; --sp-7: 24px; --sp-8: 32px;
+  --r-sm: 4px; --r-md: 7px; --r-lg: 12px; --r-pill: 999px;
+  --top-h: 52px; --pv-w: 420px;
+
+  --bg: #fbfaf8;
+  --bg-raised: #ffffff;
+  --bg-sunk: #f1efeb;
+  --bg-hover: #f0eee9;
+  --bg-sel: #ecebf8;
+  --ink: #1e1d22;
+  --ink-2: #57555f;
+  --ink-3: #807e88;
+  --line: #e6e3de;
+  --line-strong: #d0ccc4;
+  --accent: #4f45b4;
+  --accent-ink: #ffffff;
+  --accent-soft: #ebe9fa;
+  --ex-bg: #fbe7a1; --ex-ink: #5a4500;
+  --mn-line: #4f45b4;
+  --warn-bg: #f8f1de; --warn-ink: #6a5317;
+  --err-bg: #fbe7e3; --err-ink: #9b3326;
+  --ok: #3f8a57;
+  --focus: #4f45b4;
+  --shadow: 0 1px 2px rgba(20,20,30,.05), 0 8px 24px rgba(20,20,30,.08);
+  --h1: #8a7d6b; --h2: #3f6fb0; --h3: #b07c26; --h4: #7d5bb0; --h5: #3f8a57; --h6: #b4573a; --h7: #2f8a8e;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #161619;
+  --bg-raised: #1f1f23;
+  --bg-sunk: #121215;
+  --bg-hover: #26262b;
+  --bg-sel: #25243c;
+  --ink: #e8e7ec;
+  --ink-2: #a8a6b1;
+  --ink-3: #85838e;
+  --line: #2b2b31;
+  --line-strong: #3d3d45;
+  --accent: #9d95f0;
+  --accent-ink: #15132b;
+  --accent-soft: #27254a;
+  --ex-bg: #5a4a12; --ex-ink: #fbe7a1;
+  --mn-line: #b4adf5;
+  --warn-bg: #2a2518; --warn-ink: #e0c98d;
+  --err-bg: #3a1e1a; --err-ink: #f3a598;
+  --ok: #7cc48f;
+  --focus: #b4adf5;
+  --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.35);
+  --h1: #b9ab97; --h2: #7fa6e0; --h3: #dcae5c; --h4: #ac91de; --h5: #7cc48f; --h6: #e08b6d; --h7: #66c1c4;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { font: var(--fs-md)/1.5 var(--font); color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+h1, h2, p, ol, figure { margin: 0; }
+ol { padding: 0; list-style: none; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
+.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; flex: none; }
+kbd { font: var(--fs-xs) var(--font); padding: 0 5px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: var(--r-sm); background: var(--bg-raised); color: var(--ink-2); }
+mark { background: none; color: inherit; }
+mark.ex { background: var(--ex-bg); color: var(--ex-ink); border-radius: 3px; padding: 0 2px; }
+mark.mn { text-decoration: underline dotted var(--mn-line) 2px; text-underline-offset: 3px; }
+.btn { display: inline-flex; align-items: center; gap: var(--sp-3); height: 28px; padding: 0 var(--sp-5); border-radius: var(--r-md); font-weight: var(--fw-med); color: var(--ink-2); white-space: nowrap; }
+.btn:hover { background: var(--bg-hover); color: var(--ink); }
+.btn.sm { height: 24px; padding: 0 var(--sp-4); font-size: var(--fs-sm); }
+.btn.line { border: 1px solid currentColor; }
+.nbdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--hue); flex: none; }
+.switcher { position: fixed; right: 12px; bottom: 12px; z-index: 50; display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: var(--r-pill); background: var(--bg-raised); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: var(--fs-2xs); color: var(--ink-3); opacity: .75; }
+.switcher:hover, .switcher:focus-within { opacity: 1; }
+.switcher button { min-width: 20px; height: 20px; border-radius: var(--r-pill); text-align: center; font-variant-numeric: tabular-nums; }
+.switcher button:hover { background: var(--bg-hover); color: var(--ink); }
+.switcher button.on { background: var(--ink); color: var(--bg); }
+.switcher .rest { display: none; gap: 2px; }
+.switcher:hover .rest, .switcher:focus-within .rest { display: flex; }
+
+.app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.top { flex: none; height: var(--top-h); display: flex; align-items: center; gap: var(--sp-5); padding: 0 var(--sp-6); border-bottom: 1px solid var(--line); background: var(--bg-raised); }
+.brand { display: flex; align-items: center; gap: var(--sp-4); font-weight: var(--fw-bold); letter-spacing: -.01em; }
+.brand-mark { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--accent); position: relative; }
+.brand-mark::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--accent); }
+.search { flex: 1; max-width: 560px; margin: 0 auto; display: flex; align-items: center; gap: var(--sp-4); height: 34px; padding: 0 var(--sp-5); border-radius: var(--r-pill); background: var(--bg-sunk); color: var(--ink-3); border: 1px solid transparent; }
+.search:focus-within { border-color: var(--accent); background: var(--bg-raised); box-shadow: 0 0 0 3px var(--accent-soft); }
+.search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; font-size: var(--fs-lg); color: var(--ink); }
+.search input::placeholder { color: var(--ink-3); }
+.index { flex: none; }
+.pill { display: inline-flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-xs); color: var(--ink-2); white-space: nowrap; }
+.pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.pill.busy i { background: conic-gradient(var(--accent) 0 62%, var(--line-strong) 0); }
+.pill.err { color: var(--err-ink); }
+.pill.err i { background: var(--err-ink); border-radius: 1px; transform: rotate(45deg); }
+.icon-btn { width: 30px; height: 30px; border-radius: var(--r-md); text-align: center; color: var(--ink-2); }
+.icon-btn:hover { background: var(--bg-hover); color: var(--ink); }
+.banner { display: flex; align-items: center; gap: var(--sp-5); padding: var(--sp-3) var(--sp-6); font-size: var(--fs-sm); border-bottom: 1px solid var(--line); }
+.banner.warn { background: var(--warn-bg); color: var(--warn-ink); }
+.banner.err { background: var(--err-bg); color: var(--err-ink); }
+.banner .btn { margin-left: auto; color: inherit; }
+.prog { flex: none; width: 90px; height: 4px; border-radius: 2px; background: color-mix(in srgb, currentColor 22%, transparent); overflow: hidden; }
+.prog i { display: block; height: 100%; background: currentColor; transition: width .14s linear; }
+.view { flex: 1; min-height: 0; display: flex; }
+.res { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--pv-w); }
+.res-l { min-height: 0; overflow: auto; padding: var(--sp-6) var(--sp-7) var(--sp-8); }
+.res-r { min-height: 0; overflow: auto; border-left: 1px solid var(--line); background: var(--bg-raised); }
+@media (min-width: 1180px) {
+  .res-l { display: grid; grid-template-columns: minmax(300px, 420px) minmax(0, 1fr); gap: var(--sp-7); align-items: start; }
+  .res-l .ring { position: sticky; top: 0; }
+}
+.start { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-5); padding: var(--sp-8) var(--sp-6); text-align: center; }
+.start h1 { font-size: var(--fs-2xl); letter-spacing: -.02em; font-weight: var(--fw-bold); }
+.start p { color: var(--ink-2); max-width: 440px; }
+.start .hint { font-size: var(--fs-xs); color: var(--ink-3); margin-top: var(--sp-5); }
+.start-art { width: 100%; max-width: 440px; height: auto; }
+.start-art.small { max-width: 140px; }
+.art-l { font-size: 12px; fill: var(--ink-2); }
+.art-k { font-size: 10px; fill: var(--ink-3); letter-spacing: .04em; }
+.empty-l { font-size: var(--fs-lg); color: var(--ink) !important; }
+.suggs { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-3); max-width: 560px; }
+.sugg { height: 30px; padding: 0 var(--sp-5); border-radius: var(--r-pill); border: 1px solid var(--line-strong); background: var(--bg-raised); color: var(--ink-2); }
+.sugg:hover { border-color: var(--accent); color: var(--accent); }
+.sheet { display: none; }
+
+.ring { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); }
+.ring svg { width: 100%; max-width: 440px; height: auto; overflow: visible; }
+.guide { fill: none; stroke: var(--line); stroke-width: 1; }
+.ring-l { font-size: 9.5px; fill: var(--ink-3); letter-spacing: .04em; }
+.sector { font-size: 10.5px; fill: var(--ink-2); font-weight: var(--fw-med); }
+.core { fill: var(--accent); }
+.core-t { font-size: 11px; font-weight: var(--fw-bold); fill: var(--accent-ink); }
+.tag { font-size: 11px; font-weight: var(--fw-bold); fill: var(--ink); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
+.dot { cursor: pointer; }
+.dot .halo { fill: transparent; }
+.dot .mark { fill: var(--hue); stroke: var(--hue); stroke-width: 2; transition: r .15s; }
+.dot.mn .mark { fill: var(--bg); stroke-width: 2.5; }
+.dot:hover .halo { fill: color-mix(in srgb, var(--hue) 18%, transparent); }
+.dot.on .halo { fill: color-mix(in srgb, var(--hue) 22%, transparent); stroke: var(--hue); stroke-width: 1; }
+.dot:focus { outline: none; }
+.dot:focus-visible .halo { stroke: var(--focus); stroke-width: 2.5; fill: color-mix(in srgb, var(--focus) 14%, transparent); }
+.ring.off .dot.mn { display: none; }
+.ring.off .guide { stroke-dasharray: 3 4; }
+.ring figcaption { display: flex; gap: var(--sp-6); font-size: var(--fs-xs); color: var(--ink-2); }
+.k { display: inline-flex; align-items: center; gap: var(--sp-3); }
+.k i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--ink-2); }
+.k.ex i { background: var(--ink-2); }
+
+.sum { display: grid; gap: var(--sp-3); margin-bottom: var(--sp-5); }
+.sum-top { display: flex; align-items: baseline; gap: var(--sp-4); }
+.sum-n { font-size: var(--fs-2xl); font-weight: var(--fw-bold); letter-spacing: -.02em; line-height: 1; }
+.sum-t { color: var(--ink-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.split { display: flex; gap: 2px; height: 6px; border-radius: 3px; overflow: hidden; max-width: 360px; }
+.split i { min-width: 0; }
+.split .ex { background: var(--ink-2); }
+.split .mn { background: repeating-linear-gradient(90deg, var(--accent) 0 4px, transparent 4px 6px); }
+.sum-k { font-size: var(--fs-xs); color: var(--ink-3); }
+.sum-k b { color: var(--ink-2); }
+.hits { display: grid; gap: 2px; }
+.hit { display: flex; gap: var(--sp-5); width: 100%; padding: var(--sp-4) var(--sp-5) var(--sp-4) var(--sp-4); border-radius: var(--r-md); }
+.hit:hover { background: var(--bg-hover); }
+.hit.on { background: var(--bg-sel); }
+.meter { flex: none; width: 4px; height: 44px; border-radius: 2px; background: var(--line); display: flex; align-items: flex-end; overflow: hidden; margin-top: 2px; }
+.meter i { display: block; width: 100%; background: var(--accent); border-radius: 2px; }
+.hit-main { display: grid; gap: 1px; min-width: 0; }
+.hit-t { font-weight: var(--fw-bold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hit-s { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-xs); color: var(--ink-3); }
+.kind { padding: 0 5px; border-radius: var(--r-sm); font-weight: var(--fw-med); }
+.kind.ex { background: var(--ex-bg); color: var(--ex-ink); }
+.kind.mn { color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.hit-q { color: var(--ink-2); font-size: var(--fs-sm); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pv { padding: var(--sp-7); display: grid; gap: var(--sp-5); }
+.pv-empty { padding: var(--sp-8) var(--sp-7); color: var(--ink-3); }
+.pv-nb { display: flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-xs); color: var(--ink-2); font-weight: var(--fw-med); text-transform: uppercase; letter-spacing: .06em; }
+.pv-t { font-size: var(--fs-xl); letter-spacing: -.015em; line-height: 1.25; }
+.why { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); padding: var(--sp-4) var(--sp-5); border-radius: var(--r-md); background: var(--bg-sunk); }
+.why-l { font-size: var(--fs-xs); color: var(--ink-3); margin-right: var(--sp-2); }
+.bridge { display: inline-flex; align-items: center; gap: var(--sp-2); height: 24px; padding: 0 var(--sp-4); border-radius: var(--r-pill); background: var(--bg-raised); border: 1px solid var(--line); font-size: var(--fs-sm); }
+.bridge b { font-weight: var(--fw-med); }
+.bridge .eq { color: var(--ink-3); }
+.bridge.mn { border-color: var(--accent); }
+.bridge.mn .eq { color: var(--accent); font-weight: var(--fw-bold); }
+.pv-body { display: grid; gap: var(--sp-4); font-size: var(--fs-lg); line-height: 1.55; }
+.pv-body p { padding-left: var(--sp-5); border-left: 3px solid transparent; }
+.pv-body p.best { border-left-color: var(--accent); }
+.pv-tags { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
+.tag-chip { font-size: var(--fs-xs); color: var(--ink-3); }
+.back { margin-left: calc(-1 * var(--sp-5)); justify-self: start; color: var(--accent); }
+
+@media (max-width: 760px) {
+  .top { gap: var(--sp-4); padding: 0 var(--sp-5); }
+  .brand-name, .pill { font-size: 0; gap: 0; }
+  .ring svg { max-width: 320px; }
+  .pill i { width: 9px; height: 9px; }
+  .search { margin: 0; height: 34px; }
+  .banner { flex-wrap: wrap; padding: var(--sp-4) var(--sp-5); }
+  .banner .btn { margin-left: 0; }
+  .res { grid-template-columns: minmax(0, 1fr); }
+  .res-l { padding: var(--sp-5) var(--sp-5) 64px; }
+  .sheet:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 40; overflow: auto; background: var(--bg-raised); }
+  .sheet .pv { padding: var(--sp-5) var(--sp-6) 64px; }
+  .start h1 { font-size: var(--fs-xl); }
+}
+</style>
+</head>
+<body>
+<div id="app" class="app">
+  <header class="top">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">Recall</span></div>
+    <label class="search"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input id="q" type="search" placeholder="Ask in your own words" autocomplete="off" spellcheck="false" aria-label="Search by meaning"></label>
+    <div id="index" class="index"></div>
+    <button id="theme" class="icon-btn" title="Light or dark" aria-label="Light or dark">◐</button>
+  </header>
+  <div id="banner"></div>
+  <main id="view" class="view"></main>
+  <aside id="sheet" class="sheet" hidden></aside>
+</div>
+<nav id="switcher" class="switcher" aria-label="Prototype states"></nav>
+<script>
+const D = {"notebooks":[{"id":"fx-nb-inbox","name":"Inbox","hue":1},{"id":"fx-nb-work","name":"Work","hue":2},{"id":"fx-nb-projects","name":"Projects","hue":3},{"id":"fx-nb-meetings","name":"Meetings","hue":4},{"id":"fx-nb-home","name":"Home","hue":5},{"id":"fx-nb-reading","name":"Reading","hue":6},{"id":"fx-nb-travel","name":"Travel","hue":7}],"notes":[{"id":"fx-note-00","order":0,"title":"Harbor redesign: kickoff","nb":"fx-nb-projects","tags":["harbor","kickoff"],"passages":["Harbor redesign: kickoff","Goals for the Harbor site redesign: faster pages, calmer navigation, one clear call to action.","Owner: Ola Testesen. Deadline end of quarter.","Agree goals with the client · Draft the sitemap · Book the design review · Share the timeline"]},{"id":"fx-note-01","order":1,"title":"Harbor redesign: sitemap","nb":"fx-nb-projects","tags":["harbor","ia"],"passages":["Harbor redesign: sitemap","Top level: Home, Services, Work, About, Contact. Services splits into three.","Open question: does Work need filters?"]},{"id":"fx-note-02","order":2,"title":"Harbor redesign: wireframes","nb":"fx-nb-projects","tags":["harbor","design"],"passages":["Harbor redesign: wireframes","Three wireframe rounds. Round two dropped the carousel.","Mobile first, then desktop."]},{"id":"fx-note-03","order":3,"title":"Harbor redesign: content plan","nb":"fx-nb-projects","tags":["harbor","content"],"passages":["Harbor redesign: content plan","Every page gets one owner and one deadline.","Copy lives in the CMS from day one.","Assign an owner per page · Write the services copy · Collect team photos"]},{"id":"fx-note-04","order":4,"title":"Lighthouse app: brief","nb":"fx-nb-projects","tags":["lighthouse","brief"],"passages":["Lighthouse app: brief","A small app that reminds field crews of safety checks.","Works offline; syncs at the depot."]},{"id":"fx-note-05","order":5,"title":"Lighthouse app: risks","nb":"fx-nb-projects","tags":["lighthouse","risk"],"passages":["Lighthouse app: risks","Biggest risk: crews ignore notifications.","Second: battery drain from location checks."]},{"id":"fx-note-06","order":6,"title":"Lighthouse app: estimate","nb":"fx-nb-projects","tags":["lighthouse","estimate"],"passages":["Lighthouse app: estimate","Rough estimate: six weeks for two people.","Excludes the admin dashboard."]},{"id":"fx-note-07","order":7,"title":"Quarry rebrand: moodboard","nb":"fx-nb-projects","tags":["quarry","design"],"passages":["Quarry rebrand: moodboard","Stone greys, one warm accent, a lot of white space.","Typeface shortlist: three grotesks."]},{"id":"fx-note-08","order":8,"title":"Quarry rebrand: naming","nb":"fx-nb-projects","tags":["quarry","naming"],"passages":["Quarry rebrand: naming","Twelve candidates, three survived the shout test.","Check domains before the next meeting.","Check three domains · Run the shout test with sales · Send the shortlist to the client"]},{"id":"fx-note-09","order":9,"title":"Quarry rebrand: launch","nb":"fx-nb-projects","tags":["quarry","launch"],"passages":["Quarry rebrand: launch","Soft launch to customers first, press a week later.","Need a one-page story for sales."]},{"id":"fx-note-10","order":10,"title":"Weekly sync, week 41","nb":"fx-nb-meetings","tags":["weekly"],"passages":["Weekly sync, week 41","Harbor is on track. Lighthouse waits on the risk review.","Decision: drop the carousel."]},{"id":"fx-note-11","order":11,"title":"Weekly sync, week 42","nb":"fx-nb-meetings","tags":["weekly"],"passages":["Weekly sync, week 42","Quarry naming narrowed to three.","Lighthouse estimate approved.","Send Quarry names to legal · Start Lighthouse sprint one"]},{"id":"fx-note-12","order":12,"title":"Weekly sync, week 43","nb":"fx-nb-meetings","tags":["weekly"],"passages":["Weekly sync, week 43","Harbor wireframes signed off.","Hiring: one designer, start in January."]},{"id":"fx-note-13","order":13,"title":"Client call: Harbor","nb":"fx-nb-meetings","tags":["harbor","client"],"passages":["Client call: Harbor","Client wants a stronger services page.","They like the calm navigation."]},{"id":"fx-note-14","order":14,"title":"Client call: Quarry","nb":"fx-nb-meetings","tags":["quarry","client"],"passages":["Client call: Quarry","Client prefers the warmest of the three names.","Logo first, then the site."]},{"id":"fx-note-15","order":15,"title":"Retro: September","nb":"fx-nb-meetings","tags":["retro"],"passages":["Retro: September","Went well: short meetings. Went badly: too many tools.","Try: one notes app for everything."]},{"id":"fx-note-16","order":16,"title":"1:1 with Kari Eksempel","nb":"fx-nb-meetings","tags":["1on1"],"passages":["1:1 with Kari Eksempel","Kari wants more ownership of Lighthouse.","Follow up on the conference budget.","Hand Kari the Lighthouse backlog · Ask finance about the conference budget"]},{"id":"fx-note-17","order":17,"title":"Planning: Q4","nb":"fx-nb-meetings","tags":["planning"],"passages":["Planning: Q4","Three bets for Q4: Harbor launch, Lighthouse beta, Quarry identity.","Everything else waits."]},{"id":"fx-note-18","order":18,"title":"Team handbook","nb":"fx-nb-work","tags":["handbook"],"passages":["Team handbook","How we work: small teams, written decisions, short meetings.","Ask before pushing to production."]},{"id":"fx-note-19","order":19,"title":"Onboarding checklist","nb":"fx-nb-work","tags":["handbook","onboarding"],"passages":["Onboarding checklist","Day one is for laptops and coffee.","Week one ends with a small shipped change.","Order the laptop · Create accounts · Pair on a first small change · Lunch with the team"]},{"id":"fx-note-20","order":20,"title":"Writing guide","nb":"fx-nb-work","tags":["handbook","writing"],"passages":["Writing guide","Plain words. Lead with the picture. Cut every sentence a reader can skip."]},{"id":"fx-note-21","order":21,"title":"Tool list","nb":"fx-nb-work","tags":["tools"],"passages":["Tool list","Notes, chat, calendar, code host. Nothing else without a reason."]},{"id":"fx-note-22","order":22,"title":"Untitled","nb":"fx-nb-inbox","tags":[],"passages":["Untitled","Call the printer about the Quarry samples."]},{"id":"fx-note-23","order":23,"title":"Idea: visual diff for AI edits","nb":"fx-nb-inbox","tags":["idea","ai"],"passages":["Idea: visual diff for AI edits","Show AI changes as red and green, accept one by one."]},{"id":"fx-note-24","order":24,"title":"Idea: offline banner","nb":"fx-nb-inbox","tags":["idea"],"passages":["Idea: offline banner","A quiet line at the top when offline, nothing more."]},{"id":"fx-note-25","order":25,"title":"Book the dentist","nb":"fx-nb-inbox","tags":[],"passages":["Book the dentist","Before the end of the month.","Call the clinic"]},{"id":"fx-note-26","order":26,"title":"Podcast to try","nb":"fx-nb-inbox","tags":["listen"],"passages":["Podcast to try","Someone recommended a show about city planning."]},{"id":"fx-note-27","order":27,"title":"Gift ideas","nb":"fx-nb-inbox","tags":["gifts"],"passages":["Gift ideas","Plant, cookbook, a good pen."]},{"id":"fx-note-28","order":28,"title":"Plan for the day","nb":"fx-nb-home","tags":["daily"],"passages":["Plan for the day","Morning: deep work. Afternoon: calls. Evening: walk.","Deep work: Harbor wireframes · Client call at two · Evening walk"]},{"id":"fx-note-29","order":29,"title":"Groceries","nb":"fx-nb-home","tags":["shopping"],"passages":["Groceries","The usual, plus things for Sunday dinner.","Milk · Bread · Leeks and carrots · Fresh fish · Coffee"]},{"id":"fx-note-30","order":30,"title":"Garden: autumn","nb":"fx-nb-home","tags":["garden"],"passages":["Garden: autumn","Plant tulips in late October.","Cover the roses before frost.","Plant tulip bulbs · Cover the roses · Rake the leaves"]},{"id":"fx-note-31","order":31,"title":"Garden: spring","nb":"fx-nb-home","tags":["garden"],"passages":["Garden: spring","Sow peas in April.","Prune the apple tree."]},{"id":"fx-note-32","order":32,"title":"Recipes: sourdough","nb":"fx-nb-home","tags":["recipes"],"passages":["Recipes: sourdough","Starter at 100 percent hydration.","Bake at 250 degrees, lid on for 20 minutes."]},{"id":"fx-note-33","order":33,"title":"Recipes: fish soup","nb":"fx-nb-home","tags":["recipes"],"passages":["Recipes: fish soup","Stock, cream, leeks, carrots, and whatever fish is fresh."]},{"id":"fx-note-34","order":34,"title":"Kitchen cupboards","nb":"fx-nb-home","tags":["home"],"passages":["Kitchen cupboards","Go through every cupboard. One shelf per evening.","Top shelf · Spice drawer · Under the sink"]},{"id":"fx-note-35","order":35,"title":"Car service","nb":"fx-nb-home","tags":["car"],"passages":["Car service","Winter tyres in November.","Check the brake fluid.","Book winter tyres · Check brake fluid"]},{"id":"fx-note-36","order":36,"title":"Budget: November","nb":"fx-nb-home","tags":["money"],"passages":["Budget: November","Rent, food, transport, one dinner out."]},{"id":"fx-note-37","order":37,"title":"Notes: The Calm Interface","nb":"fx-nb-reading","tags":["book","design"],"passages":["Notes: The Calm Interface","Main idea: visible information makes a screen feel cleaner.","Chapter four: predictable layouts."]},{"id":"fx-note-38","order":38,"title":"Notes: Small Teams","nb":"fx-nb-reading","tags":["book","work"],"passages":["Notes: Small Teams","Teams of three to five decide faster.","Write decisions down."]},{"id":"fx-note-39","order":39,"title":"Notes: Local First","nb":"fx-nb-reading","tags":["book","tech"],"passages":["Notes: Local First","Your data lives on your device first, the cloud second.","Conflicts should never lose work."]},{"id":"fx-note-40","order":40,"title":"Article: Information architecture","nb":"fx-nb-reading","tags":["article","ia"],"passages":["Article: Information architecture","IA is organizing, labelling and prioritizing content so it is easy to find."]},{"id":"fx-note-41","order":41,"title":"Article: Writing for screens","nb":"fx-nb-reading","tags":["article","writing"],"passages":["Article: Writing for screens","People scan. Front-load the point."]},{"id":"fx-note-42","order":42,"title":"Reading list","nb":"fx-nb-reading","tags":["list"],"passages":["Reading list","Five books for winter."]},{"id":"fx-note-43","order":43,"title":"Trip: Bergen weekend","nb":"fx-nb-travel","tags":["trip"],"passages":["Trip: Bergen weekend","Train Friday evening, back Sunday.","Fish market Saturday morning.","Book the train · Find a hotel by the harbour · Reserve a table Saturday"]},{"id":"fx-note-44","order":44,"title":"Trip: Lofoten summer","nb":"fx-nb-travel","tags":["trip"],"passages":["Trip: Lofoten summer","Rent a cabin for a week in July.","Bring rain gear."]},{"id":"fx-note-45","order":45,"title":"Packing list","nb":"fx-nb-travel","tags":["trip","list"],"passages":["Packing list","Charger, passport, wool sweater.","Charger · Passport · Wool sweater · Rain jacket"]},{"id":"fx-note-46","order":46,"title":"Conference: Design Days","nb":"fx-nb-travel","tags":["conference"],"passages":["Conference: Design Days","Two days of talks in Oslo, one workshop."]},{"id":"fx-note-47","order":47,"title":"Hotels to remember","nb":"fx-nb-travel","tags":["trip"],"passages":["Hotels to remember","The small one by the harbour had the best breakfast."]},{"id":"fx-note-48","order":48,"title":"Decision log","nb":"fx-nb-work","tags":["decisions"],"passages":["Decision log","Every decision gets a number, a date and a reason."]},{"id":"fx-note-49","order":49,"title":"Glossary","nb":"fx-nb-work","tags":["handbook"],"passages":["Glossary","Journey: a stable acceptance requirement. Spike: a rival test."]}],"lexicon":{"decide":["decide","decides","decided","decision","decisions","approved","approve","agree","agreed","signed","drop","dropped","prefers","narrowed","picked","chose"],"cold":["winter","cold","frost","snow","tyres","sweater","wool","autumn","november"],"safe":["safe","safety","risk","risks","danger","checks","battery"],"cost":["cost","costs","money","budget","estimate","finance","price","rent","spend","expensive","cheap","pay"],"trip":["trip","travel","train","hotel","hotels","packing","passport","cabin","weekend","flight","charger"],"food":["food","eat","dinner","recipe","recipes","soup","sourdough","fish","groceries","bread","milk","breakfast","leeks","carrots","coffee","cream","bake","lunch"],"people":["hire","hiring","designer","onboarding","team","teams","people","ownership","owner"],"brand":["name","names","naming","brand","rebrand","logo","typeface","grotesks","domains","identity","moodboard"],"find":["find","navigation","sitemap","structure","ia","organizing","labelling","filters","menu"],"when":["deadline","quarter","timeline","date","january","month","schedule"],"words":["writing","write","copy","words","content","plain","sentence","scan"],"garden":["garden","plant","tulip","tulips","bulbs","roses","leaves","rake","sow","peas","prune","apple","tree"],"offline":["offline","sync","syncs","depot","local","device","cloud","conflicts","connection"],"read":["read","reading","book","books","article","podcast","listen","chapter"],"launch":["launch","press","release","ship","shipped","beta"],"calm":["calm","calmer","quiet","visible","predictable","cleaner","clean","simple"]},"suggestions":["getting ready for winter","what did we decide","how much will it cost","something to read on the train"]};
+"use strict";
+const S = { q: "", sel: null, open: false, state: 1, index: "ready", read: D.notes.length, theme: "light" };
+const $ = (s, root = document) => root.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const byId = Object.fromEntries(D.notes.map((n) => [n.id, n]));
+const nbById = Object.fromEntries(D.notebooks.map((b) => [b.id, b]));
+const READ_SO_FAR = 31;
+const narrow = () => matchMedia("(max-width: 760px)").matches;
+
+const STOP = new Set("a about an and any are at be by can did do does for from get getting got how i in is it many me much my of on or our ready should so something the that this to us was we what when where which who will with you".split(" "));
+const stem = (w) => (w.length > 4 ? w.replace(/(ing|ed|es|s|e)$/, "") : w);
+const tokens = (s) => s.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+const LEX = new Map(Object.entries(D.lexicon).flatMap(([c, ws]) => ws.map((w) => [stem(w), c])));
+const conceptOf = (t) => LEX.get(stem(t.toLowerCase())) ?? `w:${stem(t.toLowerCase())}`;
+const PASSAGES = D.notes.flatMap((n) => n.passages.map((text, i) => {
+  const toks = tokens(text);
+  return { n, i, text, toks, cs: new Set(toks.map(conceptOf)) };
+}));
+const DF = new Map();
+PASSAGES.forEach((p) => p.cs.forEach((c) => DF.set(c, (DF.get(c) ?? 0) + 1)));
+const idf = (c) => Math.log(1 + PASSAGES.length / ((DF.get(c) ?? 0) + 0.5));
+
+function parseQuery(q) {
+  const words = tokens(q).filter((w) => !STOP.has(w));
+  const cs = new Map();
+  words.forEach((w) => { const c = conceptOf(w); cs.set(c, [...(cs.get(c) ?? []), w]); });
+  return { words, cs, total: [...cs.keys()].filter((c) => DF.has(c)).reduce((s, c) => s + idf(c), 0) };
+}
+
+function scorePassage(p, Q) {
+  const hit = [...Q.cs.keys()].filter((c) => p.cs.has(c));
+  if (!hit.length) return null;
+  const cover = hit.reduce((s, c) => s + idf(c), 0) / Q.total;
+  const dense = Math.min(1, p.toks.filter((t) => hit.includes(conceptOf(t))).length / Math.sqrt(p.toks.length));
+  const exact = p.toks.some((t) => Q.words.some((w) => stem(w) === stem(t)));
+  return { p, exact, score: Math.min(1, cover * (0.55 + 0.35 * dense) + (exact ? 0.1 : 0)), hit };
+}
+
+const meaningOn = (n) => S.index === "ready" || (S.index === "building" && n.order < S.read);
+
+function search(q) {
+  const Q = parseQuery(q);
+  if (!Q.total) return { Q, hits: [] };
+  const best = new Map();
+  for (const p of PASSAGES) {
+    const r = scorePassage(p, Q);
+    if (!r || (!r.exact && !meaningOn(p.n))) continue;
+    const cur = best.get(p.n.id);
+    const exact = r.exact || !!cur?.exact;
+    if (!cur || r.score > cur.score) best.set(p.n.id, { ...r, n: p.n, exact });
+    else cur.exact = exact;
+  }
+  const hits = [...best.values()].filter((h) => h.score >= 0.35).sort((a, b) => b.score - a.score || a.n.order - b.n.order).slice(0, 12);
+  return { Q, hits };
+}
+
+function bridges(h, Q) {
+  return h.hit.map((c) => {
+    const q = Q.cs.get(c)[0];
+    const t = h.p.toks.find((x) => conceptOf(x) === c);
+    return { q, t, same: stem(q) === stem(t) };
+  });
+}
+
+function marked(text, Q) {
+  return text.split(/([A-Za-z0-9]+)/).map((part, i) => {
+    if (i % 2 === 0) return esc(part);
+    const c = conceptOf(part);
+    if (!Q.cs.has(c)) return esc(part);
+    const same = Q.words.some((w) => stem(w) === stem(part.toLowerCase()));
+    if (!same && S.index === "error") return esc(part);
+    return `<mark class="${same ? "ex" : "mn"}">${esc(part)}</mark>`;
+  }).join("");
+}
+
+const RING_R = 150;
+function ringPos(h, hits) {
+  const nbs = D.notebooks.length;
+  const idx = D.notebooks.findIndex((b) => b.id === h.n.nb);
+  const mates = hits.filter((x) => x.n.nb === h.n.nb);
+  const k = mates.indexOf(h);
+  const r = 44 + Math.min(1, (1 - h.score) / 0.65) ** 0.8 * (RING_R - 46);
+  const a = (-90 + (idx * 360) / nbs) * (Math.PI / 180) + ((k - (mates.length - 1) / 2) * 22) / r;
+  return [Math.cos(a) * r, Math.sin(a) * r];
+}
+
+function renderRing(res, { off = false } = {}) {
+  const { hits, Q } = res;
+  const label = Q.words.join(" ") || "your words";
+  const short = label.length > 11 ? label.slice(0, 10) + "…" : label;
+  const used = new Set(hits.map((h) => h.n.nb));
+  const sectors = D.notebooks.map((b, i) => {
+    if (!used.has(b.id)) return "";
+    const a = (-90 + (i * 360) / D.notebooks.length) * (Math.PI / 180);
+    const x = Math.cos(a) * (RING_R + 14), y = Math.sin(a) * (RING_R + 14);
+    const anchor = Math.abs(x) < 20 ? "middle" : x > 0 ? "start" : "end";
+    return `<text class="sector" x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" text-anchor="${anchor}">${esc(b.name)}</text>`;
+  }).join("");
+  const dots = off ? "" : hits.map((h) => {
+    const [x, y] = ringPos(h, hits);
+    const on = S.sel === h.n.id;
+    const pct = Math.round(h.score * 100);
+    return `<g class="dot ${h.exact ? "ex" : "mn"} ${on ? "on" : ""}" style="--hue:var(--h${nbById[h.n.nb].hue})" data-pick="${h.n.id}" tabindex="0" role="button" aria-label="${esc(h.n.title)}, ${pct}% close${h.exact ? ", shares your words" : ", same meaning"}" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})">
+      <title>${esc(h.n.title)} · ${pct}%</title><circle class="halo" r="13"/><circle class="mark" r="${on ? 8 : 6.5}"/></g>`;
+  }).join("");
+  const sel = hits.find((h) => h.n.id === S.sel);
+  let tag = "";
+  if (sel && !off) {
+    const [x, y] = ringPos(sel, hits);
+    const t = sel.n.title.length > 26 ? sel.n.title.slice(0, 25) + "…" : sel.n.title;
+    tag = `<text class="tag" x="${x.toFixed(1)}" y="${(y + (y > 0 ? 24 : -16)).toFixed(1)}" text-anchor="middle">${esc(t)}</text>`;
+  }
+  return `<figure class="ring ${off ? "off" : ""}">
+    <svg viewBox="-215 -185 430 370" role="img" aria-label="${hits.length} notes placed by how close they are to “${esc(label)}”">
+      <circle class="guide" r="${RING_R}"/><circle class="guide" r="${RING_R * 0.66}"/><circle class="guide" r="${RING_R * 0.33}"/>
+      <text class="ring-l" x="0" y="${-RING_R * 0.33 + 12}" text-anchor="middle">close</text>
+      <text class="ring-l" x="0" y="${-RING_R + 12}" text-anchor="middle">loosely related</text>
+      ${sectors}${dots}
+      <circle class="core" r="30"/><text class="core-t" x="0" y="4" text-anchor="middle">${off ? "off" : esc(short)}</text>${tag}
+    </svg>
+    <figcaption>${off ? "The map needs the meaning index." : `<span class="k ex"><i></i>Shares your words</span><span class="k mn"><i></i>Same meaning only</span>`}</figcaption>
+  </figure>`;
+}
+
+function renderHits(res) {
+  const { hits, Q } = res;
+  const ex = hits.filter((h) => h.exact).length;
+  return `<div class="sum">
+      <div class="sum-top"><span class="sum-n">${hits.length}</span><span class="sum-t">notes close to “${esc(S.q.trim())}”</span></div>
+      <span class="split" aria-hidden="true"><i class="ex" style="flex:${ex}"></i><i class="mn" style="flex:${hits.length - ex}"></i></span>
+      <span class="sum-k"><b>${ex}</b> share your words · <b>${hits.length - ex}</b> by meaning only</span>
+    </div>
+    <ol class="hits" aria-label="Results">${hits.map((h) => hitRow(h, Q)).join("")}</ol>`;
+}
+
+function hitRow(h, Q) {
+  const nb = nbById[h.n.nb];
+  const pct = Math.round(h.score * 100);
+  const quote = h.p.i === 0 ? h.n.passages[1] ?? "" : h.p.text;
+  const on = S.sel === h.n.id;
+  return `<li><button class="hit ${on ? "on" : ""}" data-pick="${h.n.id}" aria-current="${on}">
+    <span class="meter" aria-hidden="true"><i style="height:${S.index === "error" ? 0 : pct}%"></i></span>
+    <span class="hit-main">
+      <span class="hit-t">${marked(h.n.title, Q)}</span>
+      <span class="hit-s"><i class="nbdot" style="--hue:var(--h${nb.hue})"></i>${esc(nb.name)}${S.index === "error" ? "" : ` · ${pct}%`} · <span class="kind ${h.exact ? "ex" : "mn"}">${h.exact ? "your words" : "meaning"}</span></span>
+      <span class="hit-q">${marked(quote, Q)}</span>
+    </span></button></li>`;
+}
+
+function renderPreview(res) {
+  const h = res.hits.find((x) => x.n.id === S.sel);
+  if (!h) return `<div class="pv-empty">Pick a note to see why it’s here.</div>`;
+  const nb = nbById[h.n.nb];
+  const br = bridges(h, res.Q).filter((b) => b.same || S.index !== "error");
+  return `<article class="pv" aria-label="${esc(h.n.title)}">
+    ${narrow() ? `<button class="btn back" data-back>‹ Results</button>` : ""}
+    <div class="pv-nb"><i class="nbdot" style="--hue:var(--h${nb.hue})"></i>${esc(nb.name)}</div>
+    <h2 class="pv-t">${marked(h.n.title, res.Q)}</h2>
+    <div class="why"><span class="why-l">Why it’s here</span>${br.map((b) => `<span class="bridge ${b.same ? "ex" : "mn"}"><b>${esc(b.q)}</b><span class="eq">${b.same ? "=" : "≈"}</span><b>${esc(b.t)}</b></span>`).join("")}</div>
+    <div class="pv-body">${h.n.passages.slice(1).map((t, i) => `<p class="${i + 1 === h.p.i ? "best" : ""}">${marked(t, res.Q)}</p>`).join("")}</div>
+    <div class="pv-tags">${h.n.tags.map((t) => `<span class="tag-chip">#${esc(t)}</span>`).join("")}</div>
+  </article>`;
+}
+
+let RES = { Q: parseQuery(""), hits: [] };
+const STATE_NAMES = ["Start", "Winter", "Decisions", "No match", "Index error", "Still reading"];
+
+function render() {
+  document.documentElement.dataset.theme = S.theme;
+  RES = search(S.q);
+  if (!RES.hits.some((h) => h.n.id === S.sel)) S.sel = RES.hits[0]?.n.id ?? null;
+  $("#index").innerHTML = indexPill();
+  $("#banner").innerHTML = banner();
+  $("#view").innerHTML = view();
+  const sheet = $("#sheet");
+  const open = narrow() && S.open && !!S.sel;
+  sheet.hidden = !open;
+  sheet.innerHTML = open ? renderPreview(RES) : "";
+  $("#app").classList.toggle("sheet-open", open);
+  $("#switcher").innerHTML = `<button class="on" tabindex="-1" aria-hidden="true">${S.state || "·"}</button><span class="rest">${STATE_NAMES.map((l, i) => `<button data-state="${i + 1}" title="${i + 1} · ${l}" aria-label="State ${i + 1}: ${l}">${i + 1}</button>`).join("")}</span>`;
+}
+
+function indexPill() {
+  if (S.index === "error") return `<span class="pill err"><i></i>Meaning off</span>`;
+  if (S.index === "building") return `<span class="pill busy"><i></i>Reading ${S.read} of ${D.notes.length}</span>`;
+  return `<span class="pill ok"><i></i>${D.notes.length} notes understood</span>`;
+}
+
+function banner() {
+  if (S.index === "error") return `<div class="banner err" role="alert"><span>Meaning search is off: the index on this Mac could not be read. Exact words still work.</span><button class="btn sm line" data-retry>Rebuild index</button></div>`;
+  if (S.index === "building") return `<div class="banner warn" role="status"><span class="prog" aria-hidden="true"><i style="width:${Math.round((S.read / D.notes.length) * 100)}%"></i></span><span>Still reading your notes, ${S.read} of ${D.notes.length}. Exact words already cover all of them.</span></div>`;
+  return "";
+}
+
+function view() {
+  if (!RES.Q.words.length) return startView();
+  if (!RES.hits.length) return emptyView();
+  return `<section class="res">
+    <div class="res-l" data-keep="res">${renderRing(RES, { off: S.index === "error" })}<div class="res-list">${renderHits(RES)}</div></div>
+    ${narrow() ? "" : `<div class="res-r">${renderPreview(RES)}</div>`}
+  </section>`;
+}
+
+const suggs = () => `<div class="suggs">${D.suggestions.map((s) => `<button class="sugg" data-sugg="${esc(s)}">${esc(s)}</button>`).join("")}</div>`;
+
+function startView() {
+  return `<section class="start">
+    <svg class="start-art" viewBox="-200 -72 400 144" role="img" aria-label="A query in the middle, a note with the same word close by and a note with the same meaning a little further out">
+      <circle class="guide" r="62"/><circle class="guide" r="34"/>
+      <circle class="core" r="22"/><text class="core-t" x="0" y="4" text-anchor="middle">winter</text>
+      <g class="dot ex" style="--hue:var(--h5)" transform="translate(-44 -14)"><circle class="mark" r="6"/></g>
+      <text class="art-l" x="-56" y="-18" text-anchor="end"><tspan class="art-k">your words</tspan><tspan x="-56" dy="15">Winter tyres</tspan></text>
+      <g class="dot mn" style="--hue:var(--h5)" transform="translate(54 30)"><circle class="mark" r="6"/></g>
+      <text class="art-l" x="66" y="26"><tspan class="art-k">same meaning</tspan><tspan x="66" dy="15">Roses before frost</tspan></text>
+    </svg>
+    <h1>Ask in your own words</h1>
+    <p>Notes that mean the same turn up, even without the same words.</p>
+    ${suggs()}
+    <p class="hint"><kbd>/</kbd> search · <kbd>↑</kbd><kbd>↓</kbd> results · <kbd>Esc</kbd> clear · <kbd>1</kbd>–<kbd>6</kbd> states</p>
+  </section>`;
+}
+
+function emptyView() {
+  const line = S.index === "error" ? "Meaning search is off, and no note has these exact words." : `Nothing close to “${esc(S.q.trim())}”. Try fewer or plainer words.`;
+  return `<section class="start empty">
+    <svg class="start-art small" viewBox="-80 -70 160 140" aria-hidden="true"><circle class="guide" r="62"/><circle class="guide" r="34"/><circle class="core" r="22"/></svg>
+    <p class="empty-l">${line}</p>
+    ${suggs()}
+  </section>`;
+}
+
+const STATES = [["", null], ["getting ready for winter", "fx-note-30"], ["what did we decide", "fx-note-10"], ["quantum physics homework", null], ["getting ready for winter", null], ["how much will it cost", null]];
+let readTimer;
+
+function applyState(n) {
+  clearInterval(readTimer);
+  const [q, sel] = STATES[n - 1];
+  Object.assign(S, { state: n, q, sel, open: false, index: n === 5 ? "error" : n === 6 ? "building" : "ready", read: n === 6 ? READ_SO_FAR : D.notes.length });
+  $("#q").value = q;
+  history.replaceState(null, "", `${location.search}#s=${n}`);
+  render();
+}
+
+function rebuildIndex() {
+  clearInterval(readTimer);
+  Object.assign(S, { index: "building", read: 0 });
+  render();
+  readTimer = setInterval(() => {
+    S.read = Math.min(D.notes.length, S.read + 5);
+    if (S.read === D.notes.length) { clearInterval(readTimer); S.index = "ready"; }
+    render();
+  }, 140);
+}
+
+function pick(id, { open = narrow(), from = "hit" } = {}) {
+  S.sel = id;
+  S.open = open;
+  render();
+  const target = S.open ? $("#sheet .back") : $(`.${from}[data-pick="${id}"]`);
+  target?.focus();
+  $(`.hit[data-pick="${id}"]`)?.scrollIntoView({ block: "nearest" });
+}
+
+function closeSheet() {
+  const id = S.sel;
+  S.open = false;
+  render();
+  $(`.hit[data-pick="${id}"]`)?.focus();
+}
+
+function setQuery(q) {
+  S.q = $("#q").value = q;
+  S.state = 0;
+  S.sel = null;
+  S.open = false;
+  render();
+}
+
+$("#q").addEventListener("input", (e) => setQuery(e.target.value));
+$("#q").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" || e.key === "Enter") { e.preventDefault(); $(".hit")?.focus(); }
+  if (e.key === "Escape") { if (S.q) setQuery(""); else e.target.blur(); }
+});
+
+document.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-pick], [data-sugg], [data-state], [data-retry], [data-back], #theme");
+  if (!t) return;
+  if (t.id === "theme") { S.theme = S.theme === "dark" ? "light" : "dark"; return render(); }
+  if (t.dataset.pick) return pick(t.dataset.pick, { from: t.classList.contains("dot") ? "dot" : "hit" });
+  if (t.dataset.sugg) { setQuery(t.dataset.sugg); return $(".hit")?.focus(); }
+  if (t.dataset.state) return applyState(+t.dataset.state);
+  if (t.hasAttribute("data-retry")) return rebuildIndex();
+  if (t.hasAttribute("data-back")) return closeSheet();
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.target === $("#q") || e.metaKey || e.ctrlKey || e.altKey) return;
+  const dot = e.target.closest?.(".dot[data-pick]");
+  if (dot && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); return pick(dot.dataset.pick, { from: "dot" }); }
+  if (e.key === "/") { e.preventDefault(); return $("#q").focus(); }
+  if (/^[1-6]$/.test(e.key)) return applyState(+e.key);
+  if (e.key === "Escape") { if (S.open) return closeSheet(); if (S.q) { setQuery(""); return $("#q").focus(); } }
+  const hit = e.target.closest?.(".hit");
+  if (!hit || !["ArrowDown", "ArrowUp"].includes(e.key)) return;
+  e.preventDefault();
+  const all = [...document.querySelectorAll(".hit")];
+  const next = all[all.indexOf(hit) + (e.key === "ArrowDown" ? 1 : -1)];
+  if (next) pick(next.dataset.pick, { open: false });
+  else if (e.key === "ArrowUp") $("#q").focus();
+});
+
+let wasNarrow = narrow();
+addEventListener("resize", () => {
+  if (wasNarrow === narrow()) return;
+  wasNarrow = narrow();
+  render();
+});
+
+S.theme = new URLSearchParams(location.search).get("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+applyState(+(location.hash.match(/s=([1-6])/)?.[1] ?? 1));
+addEventListener("hashchange", () => {
+  const n = +(location.hash.match(/s=([1-6])/)?.[1] ?? 0);
+  if (n && n !== S.state) applyState(n);
+});
+</script>
+</body>
+</html>

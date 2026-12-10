@@ -1,0 +1,22 @@
+.ring { display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); }
+.ring svg { width: 100%; max-width: 440px; height: auto; overflow: visible; }
+.guide { fill: none; stroke: var(--line); stroke-width: 1; }
+.ring-l { font-size: 9.5px; fill: var(--ink-3); letter-spacing: .04em; }
+.sector { font-size: 10.5px; fill: var(--ink-2); font-weight: var(--fw-med); }
+.core { fill: var(--accent); }
+.core-t { font-size: 11px; font-weight: var(--fw-bold); fill: var(--accent-ink); }
+.tag { font-size: 11px; font-weight: var(--fw-bold); fill: var(--ink); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; pointer-events: none; }
+.dot { cursor: pointer; }
+.dot .halo { fill: transparent; }
+.dot .mark { fill: var(--hue); stroke: var(--hue); stroke-width: 2; transition: r .15s; }
+.dot.mn .mark { fill: var(--bg); stroke-width: 2.5; }
+.dot:hover .halo { fill: color-mix(in srgb, var(--hue) 18%, transparent); }
+.dot.on .halo { fill: color-mix(in srgb, var(--hue) 22%, transparent); stroke: var(--hue); stroke-width: 1; }
+.dot:focus { outline: none; }
+.dot:focus-visible .halo { stroke: var(--focus); stroke-width: 2.5; fill: color-mix(in srgb, var(--focus) 14%, transparent); }
+.ring.off .dot.mn { display: none; }
+.ring.off .guide { stroke-dasharray: 3 4; }
+.ring figcaption { display: flex; gap: var(--sp-6); font-size: var(--fs-xs); color: var(--ink-2); }
+.k { display: inline-flex; align-items: center; gap: var(--sp-3); }
+.k i { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--ink-2); }
+.k.ex i { background: var(--ink-2); }

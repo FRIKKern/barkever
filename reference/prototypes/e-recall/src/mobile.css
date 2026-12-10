@@ -1,0 +1,14 @@
+@media (max-width: 760px) {
+  .top { gap: var(--sp-4); padding: 0 var(--sp-5); }
+  .brand-name, .pill { font-size: 0; gap: 0; }
+  .ring svg { max-width: 320px; }
+  .pill i { width: 9px; height: 9px; }
+  .search { margin: 0; height: 34px; }
+  .banner { flex-wrap: wrap; padding: var(--sp-4) var(--sp-5); }
+  .banner .btn { margin-left: 0; }
+  .res { grid-template-columns: minmax(0, 1fr); }
+  .res-l { padding: var(--sp-5) var(--sp-5) 64px; }
+  .sheet:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 40; overflow: auto; background: var(--bg-raised); }
+  .sheet .pv { padding: var(--sp-5) var(--sp-6) 64px; }
+  .start h1 { font-size: var(--fs-xl); }
+}

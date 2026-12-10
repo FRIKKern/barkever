@@ -1,0 +1,44 @@
+.app { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.top { flex: none; height: var(--top-h); display: flex; align-items: center; gap: var(--sp-5); padding: 0 var(--sp-6); border-bottom: 1px solid var(--line); background: var(--bg-raised); }
+.brand { display: flex; align-items: center; gap: var(--sp-4); font-weight: var(--fw-bold); letter-spacing: -.01em; }
+.brand-mark { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--accent); position: relative; }
+.brand-mark::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--accent); }
+.search { flex: 1; max-width: 560px; margin: 0 auto; display: flex; align-items: center; gap: var(--sp-4); height: 34px; padding: 0 var(--sp-5); border-radius: var(--r-pill); background: var(--bg-sunk); color: var(--ink-3); border: 1px solid transparent; }
+.search:focus-within { border-color: var(--accent); background: var(--bg-raised); box-shadow: 0 0 0 3px var(--accent-soft); }
+.search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; font-size: var(--fs-lg); color: var(--ink); }
+.search input::placeholder { color: var(--ink-3); }
+.index { flex: none; }
+.pill { display: inline-flex; align-items: center; gap: var(--sp-3); font-size: var(--fs-xs); color: var(--ink-2); white-space: nowrap; }
+.pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.pill.busy i { background: conic-gradient(var(--accent) 0 62%, var(--line-strong) 0); }
+.pill.err { color: var(--err-ink); }
+.pill.err i { background: var(--err-ink); border-radius: 1px; transform: rotate(45deg); }
+.icon-btn { width: 30px; height: 30px; border-radius: var(--r-md); text-align: center; color: var(--ink-2); }
+.icon-btn:hover { background: var(--bg-hover); color: var(--ink); }
+.banner { display: flex; align-items: center; gap: var(--sp-5); padding: var(--sp-3) var(--sp-6); font-size: var(--fs-sm); border-bottom: 1px solid var(--line); }
+.banner.warn { background: var(--warn-bg); color: var(--warn-ink); }
+.banner.err { background: var(--err-bg); color: var(--err-ink); }
+.banner .btn { margin-left: auto; color: inherit; }
+.prog { flex: none; width: 90px; height: 4px; border-radius: 2px; background: color-mix(in srgb, currentColor 22%, transparent); overflow: hidden; }
+.prog i { display: block; height: 100%; background: currentColor; transition: width .14s linear; }
+.view { flex: 1; min-height: 0; display: flex; }
+.res { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(--pv-w); }
+.res-l { min-height: 0; overflow: auto; padding: var(--sp-6) var(--sp-7) var(--sp-8); }
+.res-r { min-height: 0; overflow: auto; border-left: 1px solid var(--line); background: var(--bg-raised); }
+@media (min-width: 1180px) {
+  .res-l { display: grid; grid-template-columns: minmax(300px, 420px) minmax(0, 1fr); gap: var(--sp-7); align-items: start; }
+  .res-l .ring { position: sticky; top: 0; }
+}
+.start { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-5); padding: var(--sp-8) var(--sp-6); text-align: center; }
+.start h1 { font-size: var(--fs-2xl); letter-spacing: -.02em; font-weight: var(--fw-bold); }
+.start p { color: var(--ink-2); max-width: 440px; }
+.start .hint { font-size: var(--fs-xs); color: var(--ink-3); margin-top: var(--sp-5); }
+.start-art { width: 100%; max-width: 440px; height: auto; }
+.start-art.small { max-width: 140px; }
+.art-l { font-size: 12px; fill: var(--ink-2); }
+.art-k { font-size: 10px; fill: var(--ink-3); letter-spacing: .04em; }
+.empty-l { font-size: var(--fs-lg); color: var(--ink) !important; }
+.suggs { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-3); max-width: 560px; }
+.sugg { height: 30px; padding: 0 var(--sp-5); border-radius: var(--r-pill); border: 1px solid var(--line-strong); background: var(--bg-raised); color: var(--ink-2); }
+.sugg:hover { border-color: var(--accent); color: var(--accent); }
+.sheet { display: none; }

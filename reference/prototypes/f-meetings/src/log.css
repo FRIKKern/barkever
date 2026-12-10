@@ -1,0 +1,13 @@
+.log { display: grid; gap: var(--sp-6); max-width: 820px; }
+.log-h h1 { font-size: var(--fs-xl); letter-spacing: -.015em; }
+.log-h p { color: var(--ink-2); }
+.tl { display: grid; gap: var(--sp-5); position: relative; }
+.tl::before { content: ""; position: absolute; left: 107px; top: 6px; bottom: 6px; border-left: 1.5px solid var(--line); }
+.tl-day { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: var(--sp-6); }
+.tl-d { font-size: var(--fs-sm); color: var(--ink-3); text-align: right; padding-top: 2px; white-space: nowrap; }
+.tl-day ul { display: grid; gap: var(--sp-4); }
+.tl-i { display: grid; grid-template-columns: 14px minmax(0, 1fr); column-gap: var(--sp-5); }
+.tl-dot { width: 10px; height: 10px; margin: 6px 0 0 -2px; background: var(--hue); transform: rotate(45deg); box-shadow: 0 0 0 3px var(--bg); }
+.tl-t { font-size: var(--fs-lg); }
+.tl-m { grid-column: 2; justify-self: start; font-size: var(--fs-xs); color: var(--ink-3); }
+.tl-m:hover { color: var(--accent); text-decoration: underline; }

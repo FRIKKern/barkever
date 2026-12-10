@@ -1,0 +1,27 @@
+@media (max-width: 760px) {
+  :root { --lane-l: 0px; }
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .side { flex-direction: row; align-items: center; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-right: 0; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+  .brand { height: 36px; padding: 0 var(--sp-2); }
+  .brand-name, .side-h, .ser-s, .sync { display: none; }
+  .side > * { flex: none; }
+  .sers { display: flex; gap: var(--sp-2); }
+  .ser { width: auto; flex: none; padding: var(--sp-2) var(--sp-4); border-radius: var(--r-pill); }
+  .ser.on { background: var(--bg-sel); }
+  .side-foot { margin: 0; padding: 0; border: 0; }
+  .view { padding: var(--sp-5) var(--sp-5) 64px; gap: var(--sp-5); }
+  .banner { padding: var(--sp-3) var(--sp-5); }
+  .strip { padding: var(--sp-4) var(--sp-3); }
+  .lane { grid-template-columns: minmax(0, 1fr); height: auto; padding-top: 14px; position: relative; }
+  .lane-l { position: absolute; top: 0; left: 12px; padding: 0; font-size: var(--fs-2xs); }
+  .track { height: 28px; }
+  .tick:nth-child(even) { display: none; }
+  .strip-k { margin-left: 0; padding-left: var(--sp-3); }
+  .meet { padding: var(--sp-5); }
+  .meet-h .btn.primary { width: 100%; justify-content: center; }
+  .cols { grid-template-columns: minmax(0, 1fr); }
+  .tl::before { left: 15px; }
+  .tl-day { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+  .tl-d { text-align: left; padding-left: 32px; }
+  .tl-i { grid-template-columns: 14px minmax(0, 1fr); padding-left: 10px; }
+}

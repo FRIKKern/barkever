@@ -58,7 +58,7 @@ main.focus .card:not(.on) { display: none; }
   <nav id="journeys" aria-label="Journey"></nav>
   <nav id="protos" aria-label="Prototype"></nav>
   <button id="theme" title="Light or dark">◐</button>
-  <span class="hint">← → journey · 1–4 one prototype · 0 all</span>
+  <span class="hint">← → journey · 1–6 one prototype · 0 all</span>
 </header>
 <main id="grid"></main>
 <script>
@@ -67,23 +67,29 @@ const PROTOS = [
   { id: "b-cards", name: "B · Cards", idea: "Every note shows its shape", score: 69 },
   { id: "c-map", name: "C · Map", idea: "Link graph rail + notebook map", score: 66, win: true },
   { id: "d-lanes", name: "D · Lanes", idea: "Today / this week / later + project boards", score: 68 },
+  { id: "e-recall", name: "E · Recall", idea: "Find by meaning, notes on a closeness ring", score: null },
+  { id: "f-meetings", name: "F · Meetings", idea: "Meeting series; open to-dos travel to the next one", score: null },
 ];
 const JOURNEYS = [
   { key: "browse", label: "J02 Browse", shots: { "a-quiet": "01-browse", "b-cards": "01-browse", "c-map": "01-browse", "d-lanes": "01-home" } },
   { key: "note", label: "J05 Note + links", shots: { "a-quiet": "02-note", "b-cards": "02-note", "c-map": "02-note-graph", "d-lanes": "02-note" } },
   { key: "ask", label: "J07 Ask", shots: { "a-quiet": "03-ask", "b-cards": "03-ask", "c-map": "03-ask", "d-lanes": "03-ask" } },
   { key: "edit", label: "J08 AI Edit", shots: { "a-quiet": "04-ai-edit", "b-cards": "04-ai-edit", "c-map": "04-ai-edit", "d-lanes": "04-ai-edit" } },
-  { key: "plan", label: "J06 Plan", shots: { "a-quiet": "05-tasks", "b-cards": "05-tasks", "c-map": "05-tasks", "d-lanes": "05-board" } },
+  { key: "plan", label: "J06 Plan", shots: { "a-quiet": "05-tasks", "b-cards": "05-tasks", "c-map": "05-tasks", "d-lanes": "05-board", "f-meetings": "01-series" } },
   { key: "offline", label: "J10 Offline", shots: { "a-quiet": "06-offline" } },
   { key: "conflict", label: "J10 Conflict", shots: { "a-quiet": "07-conflict", "b-cards": "07-conflict", "c-map": "07-conflict", "d-lanes": "07-conflict" } },
-  { key: "mobile", label: "Mobile", shots: { "a-quiet": "08-mobile", "b-cards": "08-mobile", "c-map": "08-mobile", "d-lanes": "08-mobile" } },
-  { key: "dark", label: "Dark", shots: { "a-quiet": "02-note-dark", "b-cards": "02-note-dark", "c-map": "02-note-graph-dark", "d-lanes": "01-home-dark" } },
+  { key: "mobile", label: "Mobile", shots: { "a-quiet": "08-mobile", "b-cards": "08-mobile", "c-map": "08-mobile", "d-lanes": "08-mobile", "e-recall": "08-mobile", "f-meetings": "08-mobile" } },
+  { key: "dark", label: "Dark", shots: { "a-quiet": "02-note-dark", "b-cards": "02-note-dark", "c-map": "02-note-graph-dark", "d-lanes": "01-home-dark", "e-recall": "01-search-dark", "f-meetings": "01-series-dark" } },
   { key: "map", label: "C only: full map", shots: { "c-map": "09-map" } },
+  { key: "meaning", label: "E only: find by meaning", shots: { "e-recall": "01-search" } },
+  { key: "meetings", label: "F only: meeting series", shots: { "f-meetings": "01-series" } },
 ];
 const NOTES = {
   offline: "Only A has an offline screenshot. B, C and D have the state live: open it and press 6.",
-  plan: "All four were built on fixtures where every checklist read First step / Second step / Follow up. B's overlay.mjs gave it real items; D invents due dates in plan.mjs.",
   browse: "B's thumbnails and headings come from overlay.mjs, extra data the others did not get.",
+  plan: "All four were built on fixtures where every checklist read First step / Second step / Follow up. B's overlay.mjs gave it real items; D invents due dates in plan.mjs. F shows open to-dos as threads from the meeting they came from.",
+  meaning: "E's meaning comes from a word-group table tuned to the fixtures, not a model.",
+  meetings: "F invents meeting dates and series in meetings.mjs.",
 };
 const st = { j: 0, focus: null };
 try { const s = JSON.parse(localStorage.getItem("p2-judge") || "{}"); if (s.j >= 0 && s.j < JOURNEYS.length) st.j = s.j; if (PROTOS.some((p) => p.id === s.focus)) st.focus = s.focus; } catch (e) {}
@@ -99,7 +105,7 @@ function render() {
     const shot = j.shots[p.id];
     const img = shot ? `<a href="${p.id}/${shot}.webp" target="_blank" rel="noopener"><img src="${p.id}/${shot}.webp" alt="${esc(p.name)}: ${esc(j.label)}" loading="lazy"></a>` : `<div class="none">No screenshot for this journey.</div>`;
     return `<section class="card ${p.win ? "win" : ""} ${st.focus === p.id ? "on" : ""}">
-      <div class="head"><b>${esc(p.name)}</b><span class="idea">${esc(p.idea)}</span><span class="badge">${p.win ? "owner pick · " : ""}${p.score}/85</span><a href="${p.id}/index.html" target="_blank" rel="noopener">Open live ↗</a></div>
+      <div class="head"><b>${esc(p.name)}</b><span class="idea">${esc(p.idea)}</span><span class="badge">${p.win ? "owner pick · " : ""}${p.score == null ? "not judged" : `${p.score}/85`}</span><a href="${p.id}/index.html" target="_blank" rel="noopener">Open live ↗</a></div>
       <div class="shot">${img}</div></section>`;
   }).join("") + (NOTES[j.key] ? `<div class="note" style="grid-column:1/-1">${esc(NOTES[j.key])}</div>` : "");
   try { localStorage.setItem("p2-judge", JSON.stringify(st)); } catch (e) {}
@@ -117,7 +123,7 @@ document.addEventListener("keydown", (e) => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === "ArrowRight") st.j = (st.j + 1) % JOURNEYS.length;
   else if (e.key === "ArrowLeft") st.j = (st.j + JOURNEYS.length - 1) % JOURNEYS.length;
-  else if (/^[1-4]$/.test(e.key)) st.focus = PROTOS[+e.key - 1].id;
+  else if (/^[1-6]$/.test(e.key)) st.focus = PROTOS[+e.key - 1].id;
   else if (e.key === "0") st.focus = null;
   else return;
   render();
