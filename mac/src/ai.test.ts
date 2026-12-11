@@ -89,7 +89,7 @@ for (const cli of ['claude', 'codex'] as const) {
       openaiKey, 'CODEX_API_KEY', 'AZURE_OPENAI_API_KEY', 'OPENROUTER_API_KEY',
       'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS',
       'HF_TOKEN', 'HUGGING_FACE_HUB_TOKEN', 'GROQ_API_KEY', 'XAI_API_KEY', 'MISTRAL_API_KEY', 'DEEPSEEK_API_KEY',
-      'TOGETHER_API_KEY', 'FIREWORKS_API_KEY', 'COHERE_API_KEY', 'PERPLEXITY_API_KEY',
+      'TOGETHER_API_KEY', 'FIREWORKS_API_KEY', 'COHERE_API_KEY', 'PERPLEXITY_API_KEY', 'ACME_MODEL_API_KEY',
     ]
     const flags = [
       ['-c', `model_providers.custom.bearer="${projectKey}"`],
@@ -128,6 +128,7 @@ for (const cli of ['claude', 'codex'] as const) {
       const output = run.stdout + run.stderr
       assert.equal(run.status, 1, label)
       assert.ok(output.includes(`fake ${cli}: refused, ${reason}`), label)
+      assert.ok(run.stderr.includes(`fake ${cli}: refused, ${reason}. Tests never pass a model API key.`), label)
       assert.ok(!output.includes(secret), label)
       assert.ok(credentialPatterns.every(([, token]) => !output.includes(token)), label)
     }
@@ -407,25 +408,48 @@ test('test launches use only the selected fake directory, even if it has no prov
   assert.deepEqual(installed(ambient, {BARKEVER_TEST_AI_BIN: ''}), [])
 })
 
-test('both adapters refuse unverified executables before a child writes anything', async () => {
+test('an unverified model executable found before the fakes ends the run, so the codex fallback cannot hide it', () => {
   const fake = fakeBin()
-  const other = testDir('barkever-path-')
-  const marker = join(other, 'ran')
-  const script = `#!/usr/bin/env node
-require('node:fs').writeFileSync(${JSON.stringify(marker)}, '')
-`
-  for (const name of ['claude', 'codex'] as const) {
-    const bin = join(other, name)
-    writeFileSync(bin, script, {mode: 0o755})
-    const run = (file: string) => ({claude, codex}[name](file)).run({
-      system: '', prompt: 'Question: x', schema: {}, cwd: testDir('barkever-ai-'), env: env(fake), timeoutMs: 5000,
-    })
-    await assert.rejects(run(bin), /model test guard: refused an unverified model executable/)
-    const registered = join(fake.dir, name)
-    writeFileSync(registered, script)
-    await assert.rejects(run(registered), /model test guard: refused an unverified model executable/)
+  const real = testDir('barkever-path-')
+  const marker = join(real, 'ran')
+  const write = `require('node:fs').writeFileSync(${JSON.stringify(marker)}, '')`
+  writeFileSync(join(real, 'claude'), `#!/usr/bin/env node\n${write}\n`, {mode: 0o755})
+  const edited = fakeBin().dir
+  const at = (file: string) => JSON.stringify(new URL(file, import.meta.url).href)
+  const probe = `
+    import {appendFileSync, mkdtempSync} from 'node:fs'
+    import {tmpdir} from 'node:os'
+    import {join} from 'node:path'
+    import {budget} from ${at('./ai/budget.ts')}
+    import {claude} from ${at('./ai/claude.ts')}
+    import {codex} from ${at('./ai/codex.ts')}
+    import {firstAnswer} from ${at('./ai/first-answer.ts')}
+    import {allowUnitTestCli} from ${at('./ai/test-cli.mjs')}
+    const [claudeBin, codexBin, edit, env] = process.argv.slice(1)
+    if (process.env.NODE_TEST_CONTEXT) for (const bin of edit ? [claudeBin, codexBin] : [codexBin]) allowUnitTestCli(bin)
+    if (edit) appendFileSync(claudeBin, ${JSON.stringify('\n' + write + '\n')})
+    const spend = budget(join(mkdtempSync(join(tmpdir(), 'barkever-budget-')), 'budget.json'), 1e9)
+    await firstAnswer([claude(claudeBin), codex(codexBin)], spend, {system: '', prompt: 'Question: x', schema: {}, env: JSON.parse(env), timeoutMs: 10_000}, (data) => data)
+    console.log('the codex fallback answered')
+  `
+  const base = {HOME: fake.home, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR}
+  const unit = {...base, NODE_TEST_CONTEXT: 'child'}
+  const e2e = {...base, BARKEVER_E2E: '1', BARKEVER_TEST_AI_BIN: fake.dir, BARKEVER_TEST_AI_DIGESTS: fakeCliDigests()}
+  const cases = [
+    {label: 'unit run, unregistered claude first', claudeBin: join(real, 'claude'), edit: '', env: unit},
+    {label: 'unit run, registered claude edited after registration', claudeBin: join(edited, 'claude'), edit: '1', env: unit},
+    {label: 'Mac E2E run, claude outside the fixture directory', claudeBin: join(real, 'claude'), edit: '', env: e2e},
+  ]
+  for (const {label, claudeBin, edit, env: childEnvVars} of cases) {
+    const run = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', probe, claudeBin, join(fake.dir, 'codex'), edit, JSON.stringify(env(fake))],
+      {encoding: 'utf8', env: childEnvVars, timeout: 60_000})
+    assert.ifError(run.error)
+    assert.equal(run.status, 1, `${label}: ${run.stderr}`)
+    assert.match(run.stderr, /model test guard: refused an unverified model executable claude; tests may run only the registered fake CLIs/, label)
+    assert.ok(!run.stdout.includes('the codex fallback answered'), label)
+    assert.equal(existsSync(marker), false, label)
+    assert.deepEqual(fake.calls(), [], label)
   }
-  assert.equal(existsSync(marker), false)
 })
 
 test('the Mac test launch checks the fixture digest and rejects escapes from the fixture directory', () => {

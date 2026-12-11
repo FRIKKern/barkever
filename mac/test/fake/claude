@@ -10,6 +10,7 @@ const base = () => ({session_id: 's', uuid: 'u', duration_ms: 1, duration_api_ms
 const fail = (why) => out({...base(), type: 'result', subtype: 'error_during_execution', is_error: true, errors: [why], total_cost_usd: 0, usage: {}})
 const credential = credentialRefusal(args)
 if (credential) {
+  console.error(`fake claude: refused, ${credential}. Tests never pass a model API key.`)
   fail(`fake claude: refused, ${credential}`)
   process.exitCode = 1
   return
