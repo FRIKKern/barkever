@@ -26,12 +26,27 @@ bp board (bp task ls, flat GET /v1/tasks)
 | Create | every note is created as `_type: 'note'` | `app/src/sync/push.ts:31` |
 | Sync gate | writes only `note`/`notebook`. A patch may only carry `id`, `type`, `set`, `unset` and `ifRevisionID`, with plain top-level field names: no `_` field, no path, no `insert`, `setIfMissing`, `inc` or `diffMatchPatch` | `app/src/server/sync.ts:11`, `:15-25`, `:54-56` |
 | Transport | no request outside `/v1/data/*` and `/v1/prefs`, so no `/v1/tasks` | `app/src/server/barkpark.ts:5`, `:27` |
-| Workspace | always `barkever/default`, never `guerrilla` | `app/src/server/config.ts:5`, `:8`, `:25` |
+| Workspace | always `barkever/default`, never `guerrilla`. `BARKPARK_WORKSPACE` or `BARKPARK_PROJECT` set to anything else stops the server. bp's own config and env (`~/.config/bp`, `BP_*`) are never read | `app/src/server/config.ts:12-17` |
+| Mac app | passes only named `BARKPARK_*` keys to the server and none to AI children | `mac/src/server-env.ts:3`, `mac/src/ai/provider.ts:9` |
 | Server | a patch can't change `_type` either: it is a reserved key | barkpark [envelope.ex:98](https://github.com/FRIKKern/barkpark/blob/6343b4dee5caa7cff8aad6254575cd98fe112cf7/api/lib/barkpark/content/envelope.ex#L98), [mutations.ex:2041](https://github.com/FRIKKern/barkpark/blob/6343b4dee5caa7cff8aad6254575cd98fe112cf7/api/lib/barkpark/content/mutations.ex#L2041) |
 
 The type check alone keeps a line off the board, even if the bp board's workspace were `barkever`.
 
 **Proof.** `app/src/server/board-isolation.test.ts` creates a checklist through Barkever's own path (`fromMarkdown` → `createNote` → `editBody` → `push` → `pushMutations` → `mutate` → `bpFetch`), ticks it, and pushes again against a fake Barkpark. `pushMutations` is the chaos shim (`app/src/chaos/fake-remote.ts`), which calls the real `mutate` directly, so the server-function hop over HTTP isn't exercised. The fake stores what it is sent and lists a board the way `do_index` does. The line shows on Barkever's tasks board. It is missing from the bp board for `guerrilla`, `default` and `barkever`. A real `task` row in the same store does show, so the filter is not empty by accident. The other tests show that a task create, a retype patch and every `insert` anchor form stop before any fetch. A transport-fidelity check sends a hand-built patch fixture and compares the JSON that reaches fetch, nested `_key`, `_ref`, `_weak` and `_type` values included. A write the gate refuses is held: its edit stays local, it shows in the stuck list (`failed`, never retried), and the next edit to that note clears the hold and sends again. An empty cached revision is still sent, as on staging.
+
+**Every path that writes to Barkpark.**
+
+| Path | Writes | Held by |
+|---|---|---|
+| J06 Plan: a checklist line, created or ticked | `note` | the rows above |
+| Notebooks, trash, restore | `note`, `notebook` | the same sync gate and transport |
+| Pinned and recent lists | `/v1/prefs` | transport, fixed workspace |
+| AI ask and edit | nothing directly. An accepted diff becomes a note edit | Claude runs with no tools. Codex runs read-only. Neither gets `BP_*` |
+| Sign-in | `/v1/auth` on the origin, never a board | `app/src/server/session.ts`, `browser-sign-in.ts` |
+| `scripts/seed-fixtures.mjs` (dev) | fixture `note` and `notebook` | `barkparkConfig` with no workspace, so `barkever` |
+| `scripts/roadmap.mjs` (repo tooling) | nothing in Barkpark. `bp task get` only reads | — |
+
+`app/src/server/board-target.test.ts` plants a guerrilla board in a fake `~/.config/bp`, `~/.config/barkpark` and `BP_*`. It creates and ticks a checklist against a fake Barkpark on a free local port, and every request names `/w/barkever/p/default`. A guerrilla `BARKPARK_WORKSPACE`, `BARKPARK_PROJECT`, URL path or dataset is refused before the server sees a request.
 
 **Limits.** The fake board models only the predicates these fixtures touch: type, workspace and project, across every dataset. It leaves out twin collapse, drafts and the other filters. Its patch handler only merges `set`: it doesn't apply `unset` or check `ifRevisionID`. It can't catch a Barkpark regression; Barkpark's own tests cover `do_index`.
 

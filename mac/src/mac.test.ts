@@ -8,6 +8,7 @@ import {barkparkConfig} from '../../app/src/server/config.ts'
 import {seal, unseal} from '../../app/src/server/seal.ts'
 import {installPort, savedPort} from './port.ts'
 import {serverEnv} from './server-env.ts'
+import {childEnv} from './ai/provider.ts'
 import {memoryOnly} from './session-cookie.ts'
 import {mergePath, pathFromShell} from './shell-path.ts'
 import {testDir} from './ai/fakes.ts'
@@ -281,4 +282,13 @@ test('the Mac server keeps the E2E guard and the test target across the process 
 test('the Mac server refuses to sync with the guerrilla workspace', () => {
   const env = serverEnv({BARKPARK_WORKSPACE: 'guerrilla'}, 's'.repeat(43), '/usr/bin')
   assert.throws(() => barkparkConfig(env), /barkever/)
+})
+
+test('bp settings in the Mac app’s environment never reach the server or its AI children', () => {
+  const bp = {BP_WORKSPACE: 'guerrilla', BP_PROJECT: 'guerrilla', BP_BOARD: 'guerrilla', BP_TOKEN: 'fixture-bp-credential', BARKPARK_BOARD: 'guerrilla', XDG_CONFIG_HOME: '/fixture/.config'}
+  const env = serverEnv({...bp, HOME: '/fixture'}, 's'.repeat(43), '/usr/bin')
+  for (const key of Object.keys(bp)) assert.equal(env[key], undefined, key)
+  assert.equal(barkparkConfig(env).base, 'https://guerrilla.barkpark.cloud/w/barkever/p/default')
+  const child = childEnv({...bp, HOME: '/fixture', USER: 'fixture'}, '/usr/bin')
+  for (const key of Object.keys(bp)) assert.equal(child[key], undefined, key)
 })
