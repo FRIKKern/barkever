@@ -2,7 +2,7 @@
   "jobs": [
     {
       "job": "release.yml sign",
-      "sha256": "c73d1399289366e38f389568c12f381011d942e7456e557e923ea54f5f44e544",
+      "sha256": "08858828fab03518c860d7d04a655320e6aec7cbdca9599f7c8dd12db7741d5c",
       "runs": {
         "mac/scripts/release-source.mjs": "1101919e72a310a3f798cd6ce10140a641f6311827f39f3f1139d26ce7985460",
         "mac/scripts/release-gate.mjs": "6c8816909ed24c235f67654ba1b0054d4f36705a26c1ef946c23658f10f3a82d",

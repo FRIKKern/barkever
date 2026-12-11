@@ -2,17 +2,6 @@ name: release
 
 on:
   pull_request:
-    paths:
-      - .github/workflows/release.yml
-      - mac/entitlements.plist
-      - mac/entitlements.ad-hoc.plist
-      - mac/scripts/build.mjs
-      - mac/scripts/release-gate.mjs
-      - mac/scripts/release-gate.test.mjs
-      - mac/scripts/release-source.mjs
-      - mac/scripts/release-source.test.mjs
-      - mac/scripts/signature.mjs
-      - mac/scripts/signing.mjs
   workflow_dispatch:
     inputs:
       tag:
@@ -32,8 +21,44 @@ defaults:
     shell: bash
 
 jobs:
-  unsigned:
+  changes:
     if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      watched: ${{ steps.diff.outputs.watched }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: List the changed files the unsigned build watches
+        id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "$BASE^{commit}" 2> /dev/null; then
+            echo "watched=true" >> "$GITHUB_OUTPUT"
+            echo "release-gate: base $BASE is not here, so the unsigned build runs" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          changed="$(git diff --name-only --no-renames "$BASE" HEAD)"
+          hits="$(grep -E '^(\.github/workflows/release\.yml|mac/entitlements[^/]*\.plist|mac/scripts/(build|release-gate|release-source|signature|signing)[^/]*\.mjs)$' <<< "$changed" || true)"
+          if [[ -z "$hits" ]]; then
+            echo "watched=false" >> "$GITHUB_OUTPUT"
+            echo "release-gate: nothing relevant changed, so the unsigned build is skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "watched=true" >> "$GITHUB_OUTPUT"
+          {
+            echo "release-gate: the unsigned build runs for"
+            sed 's/^/- /' <<< "$hits"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  unsigned:
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.watched == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -57,6 +82,34 @@ jobs:
           name: barkever-mac-ad-hoc
           path: mac/dist/*.dmg
           if-no-files-found: error
+
+  release-gate:
+    needs: [changes, unsigned]
+    if: always() && github.event_name == 'pull_request'
+    permissions: {}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Pass when nothing relevant changed or the unsigned build passed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          WATCHED: ${{ needs.changes.outputs.watched }}
+          UNSIGNED: ${{ needs.unsigned.result }}
+        run: |
+          echo "changes: $CHANGES (watched: $WATCHED), unsigned: $UNSIGNED"
+          if [[ "$CHANGES" != success ]]; then
+            echo "::error::release-gate: the diff against the base did not finish ($CHANGES)"
+            exit 1
+          fi
+          if [[ "$WATCHED" == false && "$UNSIGNED" == skipped ]]; then
+            echo "release-gate: nothing relevant changed, so the unsigned build did not run" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$WATCHED" != true || "$UNSIGNED" != success ]]; then
+            echo "::error::release-gate: the unsigned build did not pass ($UNSIGNED)"
+            exit 1
+          fi
+          echo "release-gate: the unsigned build passed" | tee -a "$GITHUB_STEP_SUMMARY"
 
   verify:
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'

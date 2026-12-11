@@ -1,7 +1,11 @@
 # Releasing Barkever for Mac
 
 ```
-pull request ─► job unsigned: no environment, no secrets ─► tests ─► skip-path dry run ─► ad hoc DMG
+pull request ─► job changes (ubuntu): a watched release path changed?
+   ├─ yes ─► job unsigned (macos): no environment, no secrets ─► tests ─► skip-path dry run ─► ad hoc DMG
+   └─ no ──► "nothing relevant changed"
+             ▼
+          job release-gate (always): green when unsigned passed or was rightly skipped
 
 Release workflow, dispatched on main with tag=vX.Y.Z
    │
@@ -87,7 +91,7 @@ Signing needs the first three. Notarising needs all three `ASC_*`, or else both 
 
 ## While secrets are missing
 
-In a dispatched release, the gate prints one `::notice::` that names every missing secret and says the build stays ad-hoc signed. Then the job builds ad hoc, uploads the DMG and stays green. Pull requests always take this path: the `unsigned` job runs the gate with no secrets at all. Partial or blank secrets count as missing. An ad hoc build has no ZIP and no `update-<arch>.json`, and it never auto-updates.
+In a dispatched release, the gate prints one `::notice::` that names every missing secret and says the build stays ad-hoc signed. Then the job builds ad hoc, uploads the DMG and stays green. Pull requests always take this path: the `unsigned` job runs the gate with no secrets at all, whenever a watched path changed ([0057](docs/decisions/0057-release-gate-always-runs.md)). Partial or blank secrets count as missing. An ad hoc build has no ZIP and no `update-<arch>.json`, and it never auto-updates.
 
 ## Release steps
 
