@@ -1,5 +1,17 @@
 # P5 and P6: stamping evidence
 
+```
+J09 passes (#16)
+   │
+   ▼
+lead stamps in Barkpark, pasting the stamp text below
+   ├─ P6 task-b3d8101c7701c38a   #22 J06 Plan ─────────── e2e
+   │                             #23 off the guerrilla board ─ test-app, test-mac
+   └─ P5 task-eb3c2c33d8f6d09a   #19 J07 Ask cites ────── e2e, test-mac
+                                 #20 J08 one-step undo ── e2e
+                                 #21 no real model ────── test-mac
+```
+
 P6 → P5 → P4 wait on J09 (#16). When J09 passes, the lead stamps these criteria in Barkpark (P5 `task-eb3c2c33d8f6d09a`, P6 `task-b3d8101c7701c38a`). The GitHub issues are mirrors (decision 0037). This page lists the test that proves each claim, the CI job that runs it, and text the lead can paste.
 
 Evidence run: nightly `ci` on main at `f96dbb8`, [run 48843380612](https://github.com/FRIKKern/barkever/actions/runs/48843380612) (2026-12-11). In that run `test-app` and `test-mac` passed. The `e2e` job is red for one J03 test (`j03-find.spec.ts:49`), not for any test below: 200 passed, 1 failed. If the lead wants a green `e2e` job, use the next nightly or a dispatch on main and check the same test names.
