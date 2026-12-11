@@ -31,9 +31,10 @@ test('rehearsal starts without Node type stripping and reaches the missing DMG c
     import childProcess from 'node:child_process'
     import fs from 'node:fs'
     import {syncBuiltinESMExports} from 'node:module'
+    import {NO_BROWSER_MARKERS} from ${JSON.stringify(new URL('../../scripts/no-browser.mjs', import.meta.url).href)}
 
     const {existsSync} = fs
-    fs.existsSync = (file) => typeof file === 'string' && file.endsWith('.dmg') ? false : existsSync(file)
+    fs.existsSync = (file) => typeof file === 'string' && (file.endsWith('.dmg') || NO_BROWSER_MARKERS.includes(file)) ? false : existsSync(file)
     childProcess.spawnSync = (cmd, args) => {
        if (cmd === 'security') assert.deepEqual(args, ['find-identity', '-v', '-p', 'codesigning'])
        else assert.deepEqual([cmd, args], ['hdiutil', ['info']])
@@ -380,10 +381,13 @@ function packagingCli(t, identity = '-', buildArgs = [], buildEnv = {}) {
   put(preload, `
     import assert from 'node:assert/strict'
     import child from 'node:child_process'
-    import {appendFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs'
+    import fs, {appendFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs'
     import {createRequire, syncBuiltinESMExports} from 'node:module'
     import {join} from 'node:path'
+    import {NO_BROWSER_MARKERS} from './scripts/no-browser.mjs'
     Object.defineProperty(process, 'platform', {value: 'darwin'})
+    const {existsSync} = fs
+    fs.existsSync = (file) => NO_BROWSER_MARKERS.includes(file) ? false : existsSync(file)
     const identity = ${JSON.stringify(identity)}
     const keychain = process.env.MOCK_KEYCHAIN ?? ${JSON.stringify(identity === '-' ? '' : listing([identity, authority]))}
     const result = (stdout = '', stderr = '', status = 0) => ({stdout, stderr, status})
