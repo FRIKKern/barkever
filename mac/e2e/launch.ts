@@ -11,6 +11,7 @@ import {childEnv} from '../src/ai/provider.ts'
 import {fakeCliDigests} from '../test/fake-bin.mjs'
 import {mergePath} from '../src/shell-path.ts'
 import {watched} from './failure-shot.ts'
+import {assertBrowserAllowed} from '../../scripts/no-browser.mjs'
 
 const ELECTRON = createRequire(import.meta.url)('electron') as string
 const MAC = fileURLToPath(new URL('..', import.meta.url))
@@ -40,6 +41,7 @@ export async function quitAll() {
 }
 
 export async function launchDriven(data: string) {
+  assertBrowserAllowed()
   const app = await electron.launch({args: [MAC], env: appEnv(data)})
   const stop = () => app.close()
   running.add(stop)
@@ -64,6 +66,7 @@ const loaded = async (http: string) =>
   ((await (await fetch(`${http}/json/list`)).json()) as {type: string; url: string}[]).some((t) => t.type === 'page' && t.url.startsWith('http://127.0.0.1:'))
 
 export async function launchPlain(data: string, keychain: Keychain, env: LaunchEnvironment = {}): Promise<Run> {
+  assertBrowserAllowed()
   const child = spawn(ELECTRON, [MAC, '--remote-debugging-port=0', ...(keychain === 'mock' ? ['--use-mock-keychain'] : [])], {env: appEnv(data, env), stdio: ['ignore', 'ignore', 'pipe']})
   const exited = new Promise((done) => child.once('exit', done))
   const stop = async () => {

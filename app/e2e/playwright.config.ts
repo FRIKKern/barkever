@@ -3,7 +3,9 @@ import {DATASET} from './fixtures-cleanup'
 import {SECRET, SESSION_FILE} from './account'
 import {ORGANIZE} from './probe'
 import {appServer, portFor} from './run'
+import {assertBrowserAllowed} from '../../scripts/no-browser.mjs'
 
+assertBrowserAllowed()
 const PORT = await portFor('E2E_PORT')
 process.env.PLAYWRIGHT_NO_COPY_PROMPT = '1'
 

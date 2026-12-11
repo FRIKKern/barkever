@@ -9,7 +9,7 @@
         "mac/scripts/build.mjs": "113eacff8cf05cf5b22acfdeabbfa5fde85793458d62733a4f5029bab30a7a43",
         "mac/scripts/signing.mjs": "461f4575636fc684d07236cf66d88b7ca9811b821addaae784fb2c80645c3b2b",
         "mac/scripts/signature.mjs": "dd1a2785c00f29a8f420b607e643ba8fe0346de01cc2394d3e0e1e7d92791f6b",
-        "mac/scripts/rehearse.mjs": "ec092875ef020590ce100fe31926aba426259d7ad351065cf68b5e6371a41633",
+        "mac/scripts/rehearse.mjs": "fdbd964fe4f92def181868810c7881a05a6b5c47a00541d2cb4e6034f0581926",
         "mac/entitlements.plist": "85d97186afc33c073b2c524f88c5f8031601c844b3e10d9c71c82f845fcc3a6f"
       }
     },

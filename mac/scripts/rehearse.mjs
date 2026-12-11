@@ -10,9 +10,11 @@ import {fakeCliDigests, installFakeBin} from '../test/fake-bin.mjs'
 import {failedRequests} from './failed-requests.mjs'
 import {adHocDmgDigest, assessApp, sha256, verifyApp, verifyDmg, verifyUnsignedDmg} from './signature.mjs'
 import {rehearsalIdentity} from './signing.mjs'
+import {assertBrowserAllowed} from '../../scripts/no-browser.mjs'
 
 const args = process.argv.slice(2)
 if (args.length && (args.length !== 1 || !['--ad-hoc', '--release'].includes(args[0]))) throw new Error('Usage: node mac/scripts/rehearse.mjs [--ad-hoc|--release]')
+assertBrowserAllowed()
 
 const MAC = fileURLToPath(new URL('..', import.meta.url))
 const {version} = JSON.parse(readFileSync(join(MAC, 'package.json'), 'utf8'))

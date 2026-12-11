@@ -8,6 +8,9 @@ import {tmpdir} from 'node:os'
 import path from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {chromium, expect} from '@playwright/test'
+import {assertBrowserAllowed} from '../../scripts/no-browser.mjs'
+
+assertBrowserAllowed()
 
 const required = (name) =>
   process.env[name] ||

@@ -2,7 +2,9 @@ import {defineConfig} from '@playwright/test'
 import {j10Dataset} from './server.ts'
 import {SECRET} from '../account.ts'
 import {appServer, portFor, runName} from '../run.ts'
+import {assertBrowserAllowed} from '../../../scripts/no-browser.mjs'
 
+assertBrowserAllowed()
 const PORT = await portFor('J10_PORT')
 process.env.J10_DATASET ||= runName('j10')
 const DATASET = j10Dataset()

@@ -1,6 +1,8 @@
 import {defineConfig} from '@playwright/test'
 import {DATASET} from '../../app/e2e/fixtures-cleanup.ts'
+import {assertBrowserAllowed} from '../../scripts/no-browser.mjs'
 
+assertBrowserAllowed()
 process.env.PLAYWRIGHT_NO_COPY_PROMPT = '1'
 
 export default defineConfig({

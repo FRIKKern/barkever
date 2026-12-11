@@ -9,6 +9,7 @@ import {blockText, type Conflict} from '../../src/lib/model.ts'
 import type {NoteDoc} from '../../src/replica/note.ts'
 import {sign, writerOf} from '../../src/replica/sign.ts'
 import {seal} from '../../src/server/seal.ts'
+import {assertBrowserAllowed} from '../../../scripts/no-browser.mjs'
 
 const PROBES = ['R3', 'R3b', 'two tabs', 'reload', 'switch note', 'body', 'tags', 'notebook', 'restore', 'R8', 'signed successor', 'late blind'] as const
 type Probe = typeof PROBES[number]
@@ -20,6 +21,7 @@ const mode = process.argv[2] ?? 'signed'
 const repeats = Number(process.argv[3] ?? 5)
 const selected = process.argv[4] as Probe | undefined
 assert.ok(mode in expected && Number.isInteger(repeats) && repeats > 0 && (!selected || PROBES.includes(selected)))
+assertBrowserAllowed()
 
 const SECRET = randomBytes(32).toString('base64url')
 const TITLE = 'My complete title'

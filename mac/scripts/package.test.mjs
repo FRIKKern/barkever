@@ -22,7 +22,9 @@ const signHook = fileURLToPath(new URL('./signing.mjs', import.meta.url))
 const builderUtil = createRequire(createRequire(import.meta.url).resolve('electron-builder/package.json')).resolve('builder-util')
 const {isEnvTrue} = createRequire(import.meta.url)(builderUtil)
 
-test('rehearsal starts without Node type stripping and reaches the missing DMG check', () => {
+test('rehearsal starts without Node type stripping and reaches the missing DMG check', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'barkever-unmarked-home-'))
+  t.after(() => rmSync(home, {recursive: true, force: true}))
   const flags = process.allowedNodeEnvironmentFlags.has('--no-experimental-strip-types') ? ['--no-experimental-strip-types'] : []
   const run = spawnSync(process.execPath, [...flags, '--input-type=module', '-e', `
     import assert from 'node:assert/strict'
@@ -39,7 +41,7 @@ test('rehearsal starts without Node type stripping and reaches the missing DMG c
     }
     syncBuiltinESMExports()
     await import(${JSON.stringify(new URL('./rehearse.mjs', import.meta.url).href)})
-  `], {env: {PATH: process.env.PATH}, encoding: 'utf8', timeout: 10_000})
+  `], {env: {PATH: process.env.PATH, HOME: home}, encoding: 'utf8', timeout: 10_000})
   assert.equal(run.status, 1, run.error ?? run.stderr)
   assert.match(run.stdout, /\| failed \| FAIL \|  \| no DMG at /, run.stderr)
   assert.match(run.stdout, /\| clean up \| pass \|/)
@@ -330,6 +332,7 @@ function packagingCli(t, identity = '-', buildArgs = [], buildEnv = {}) {
   put(join(mac, 'src/ai/messages.mjs'), `export const NONE = ${JSON.stringify(NONE)}`)
   for (const file of ['test-cli.mjs', 'model-test-env.cjs', 'model-test-network.cjs'])
     cpSync(new URL(`../src/ai/${file}`, import.meta.url), join(mac, 'src/ai', file))
+  put(join(root, 'scripts/no-browser.mjs'), readFileSync(new URL('../../scripts/no-browser.mjs', import.meta.url)))
   put(join(root, 'app/dist/client/index.html'), '')
   put(join(root, 'app/dist/server/server.js'), '')
   put(join(mac, 'node_modules/electron/package.json'), '{"version":"1.0.0"}')
@@ -435,7 +438,7 @@ function packagingCli(t, identity = '-', buildArgs = [], buildEnv = {}) {
   const build = (args = [], env) => run('build.mjs', args, env)
   const built = build(buildArgs, buildEnv)
   assert.equal(built.status, 0, built.stdout + built.stderr)
-  return {image, digest: join(mac, 'node_modules/.barkever-ad-hoc-dmg-sha256'), appleChecks, build, rehearse: (args = [], env) => run('rehearse.mjs', args, env)}
+  return {image, digest: join(mac, 'node_modules/.barkever-ad-hoc-dmg-sha256'), appleChecks, build, rehearse: (args = [], env) => run('rehearse.mjs', args, {HOME: join(root, 'unmarked-home'), ...env})}
 }
 
 test('a pull request run still signs the ad hoc build, but never lets electron-builder sign a Developer ID one', (t) => {

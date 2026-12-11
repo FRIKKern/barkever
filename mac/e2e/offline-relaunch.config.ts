@@ -1,7 +1,9 @@
 import {defineConfig} from '@playwright/test'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {assertBrowserAllowed} from '../../scripts/no-browser.mjs'
 
+assertBrowserAllowed()
 process.env.PLAYWRIGHT_NO_COPY_PROMPT = '1'
 
 export default defineConfig({
