@@ -42,3 +42,5 @@ npm run roadmap:publish    # lead, on a clean main that holds all of staging, no
 Items without a drop reason need one child task each, with the item name as its title. [P7 on Barkpark](https://github.com/FRIKKern/barkpark/issues/24658)
 
 [![The journeys and how far each one is](img/journeys.svg)](../JOURNEYS.md)
+
+release-gate no-op demo
