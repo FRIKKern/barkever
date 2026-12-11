@@ -4,6 +4,7 @@ import type {Edited} from '../lib/ai-edit'
 import type {Block} from '../lib/model'
 import type {Search} from '../lib/scope'
 import {wordDiff} from '../lib/word-diff'
+import {ErrorText} from './ErrorText'
 import {NoteDocument} from './NoteDocument'
 import type {AiEditing, Item, Run} from './use-ai-edit'
 import type {World} from './world'
@@ -80,7 +81,7 @@ export function AiBar({w, s, edit}: {w: World; s: Search; edit: Edit}) {
         {!r ? (
           <span className="muted">Rewriting the selection…</span>
         ) : 'error' in r ? (
-          <span className="ai-err" data-testid="ai-error"><b>AI Edit failed.</b> {r.error}</span>
+          <span className="ai-err" data-testid="ai-error"><b>AI Edit failed.</b> <ErrorText error={r.error} /></span>
         ) : (
           <>
             <b>{run.items.length ? `${run.items.length} changes` : 'No changes proposed'}</b>

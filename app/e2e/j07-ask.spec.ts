@@ -1,7 +1,8 @@
 import {expect, test, type Page} from '@playwright/test'
+import {CLAUDE_INSTALL, CLAUDE_SIGN_IN, CODEX_SIGN_IN, NONE} from '../../mac/src/ai/messages.mjs'
 
 type Sent = {question: string; notes: {id: string; title: string; text: string}[]}
-type Mode = 'claude' | 'codex' | 'error' | 'missing' | 'reject' | 'slow'
+type Mode = 'claude' | 'codex' | 'error' | 'missing' | 'reject' | 'slow' | {error: string}
 
 const ask = async (page: Page, question: string) => {
   await page.getByLabel('Ask about your notes').fill(question)
@@ -44,6 +45,7 @@ function stubBridge(page: Page) {
         localStorage.setItem('stub.asked', String(Number(localStorage.getItem('stub.asked') ?? 0) + 1))
         if (w.mode === 'reject') throw new Error('the Mac app went away')
         if (w.mode === 'slow') await new Promise<void>((done) => (w.release = done))
+        if (typeof w.mode === 'object') return w.mode
         if (w.mode === 'error') return {error: 'claude: fake claude: not signed in · codex: fake codex: not signed in'}
         if (w.mode === 'missing') return {found: false, answer: 'No date is written down.', citations: [], provider: 'claude', model: 'fake-sonnet', tokens: 900, costUsd: 0.001, read: req.notes.length}
         const hits = req.notes.flatMap((n) => n.text.split(/(?<=\.)\s+|\n+/).filter((s) => /carousel/i.test(s)).slice(0, 1).map((quote) => ({id: n.id, title: n.title, quote})))
@@ -153,4 +155,37 @@ test('J07 Ask answers from the notes it read, cites each one, says when nothing 
   await ask(page, 'carousel')
   await expect(page.getByTestId('ask-meta').last()).toHaveText('Read 2 notes · fake-sonnet · your login · ≈ $0.002')
   expect(await asked(page)).toBe(before + 1)
+})
+
+test('J09 Ask on a clean Mac account names the missing CLI or login and the exact command to run', async ({page, context}) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await stubBridge(page)
+  await page.goto('/?n=fx-note-10')
+  await page.getByTestId('ask-tab').click()
+  const plain = (s: string) => s.replaceAll('`', '')
+
+  await mode(page, {error: NONE})
+  await ask(page, 'carousel')
+  const none = page.getByTestId('ask-error').last()
+  await expect(none).toContainText(`Ask failed.${plain(NONE).split(CLAUDE_INSTALL)[0].trim()}`)
+  await expect(none.getByTestId('fix-command')).toHaveText([CLAUDE_INSTALL, 'codex login'])
+  const copy = none.getByRole('button', {name: `Copy ${CLAUDE_INSTALL}`})
+  await copy.focus()
+  await expect(copy).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(copy).toHaveText('Copied')
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(CLAUDE_INSTALL)
+
+  await mode(page, {error: CLAUDE_SIGN_IN})
+  await ask(page, 'carousel')
+  await expect(page.getByTestId('ask-error').last()).toHaveText(`Ask failed.${plain(CLAUDE_SIGN_IN)}`)
+  await expect(page.getByTestId('ask-error').last().locator('code')).toHaveText('claude')
+
+  await mode(page, {error: CODEX_SIGN_IN})
+  await ask(page, 'carousel')
+  const codex = page.getByTestId('ask-error').last()
+  await expect(codex).toContainText('Ask failed.Codex is installed but not signed in. Run')
+  await expect(codex.getByTestId('fix-command')).toHaveText('codex login')
+  await expect(codex).toContainText('in Terminal once and sign in.')
+  await page.screenshot({path: test.info().outputPath('j09-ask-no-cli.png'), animations: 'disabled'})
 })

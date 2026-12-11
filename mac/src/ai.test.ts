@@ -8,7 +8,8 @@ import {budget} from './ai/budget.ts'
 import {claude} from './ai/claude.ts'
 import {GRACE_MS, codex} from './ai/codex.ts'
 import {fakeBin, ownerHome, testDir, until} from './ai/fakes.ts'
-import {NONE, SPENT, firstAnswer} from './ai/first-answer.ts'
+import {CLAUDE_SIGN_IN, CODEX_SIGN_IN, NONE, SPENT, firstAnswer} from './ai/first-answer.ts'
+import {CLAUDE_INSTALL} from './ai/messages.mjs'
 import {credentialRefusal} from './ai/model-test-env.cjs'
 import {childEnv, findTool} from './ai/provider.ts'
 import {OTHER_ORIGIN, askHandler, installed, switchHandler} from './ai/serve.ts'
@@ -528,7 +529,37 @@ test('codex signs in through a link to the owner login in CODEX_HOME, else in ~/
   const bare = testDir('barkever-owner-home-')
   const only = {providers: [codex(join(fake.dir, 'codex'))], budget: roomy()}
   assert.equal((await ask(carousel, {...only, env: env(fake, {HOME: bare, CODEX_HOME: join(elsewhere, '.codex')})})).provider, 'codex')
-  await assert.rejects(ask(carousel, {...only, env: env(fake, {HOME: bare})}), /^Error: codex: fake codex: not signed in$/)
+  await assert.rejects(ask(carousel, {...only, env: env(fake, {HOME: bare})}), {message: CODEX_SIGN_IN})
+  assert.equal(fake.calls().length, 1)
+})
+
+test('with no CLI found the ask handler names both logins and the exact install command', async () => {
+  const handle = askHandler('http://127.0.0.1:4100', power(), () => ({providers: installed(testDir('barkever-empty-bin-')), budget: roomy(), env: {}}))
+  const reply = await handle({senderFrame: {url: 'http://127.0.0.1:4100/'}}, carousel)
+  assert.deepEqual(reply, {error: NONE})
+  assert.match(NONE, /^Barkever uses your own Claude Code or ChatGPT \(Codex\)\. Neither is installed for this user\./)
+  assert.ok(NONE.includes(`\`${CLAUDE_INSTALL}\``))
+  assert.equal(CLAUDE_INSTALL, 'curl -fsSL https://claude.ai/install.sh | bash')
+  assert.ok(NONE.includes('`codex login`'))
+})
+
+test('a claude that is not logged in says how to sign in, and a logged-in claude still answers', async () => {
+  const fake = fakeBin({claude: 'logged-out'})
+  const handle = askHandler('http://127.0.0.1:4100', power(), () => ({providers: [claude(join(fake.dir, 'claude'))], budget: roomy(), env: env(fake)}))
+  const from = {senderFrame: {url: 'http://127.0.0.1:4100/'}}
+  assert.deepEqual(await handle(from, carousel), {error: CLAUDE_SIGN_IN})
+  assert.equal(CLAUDE_SIGN_IN, 'Claude Code is installed but not signed in. Run `claude` in Terminal once and sign in.')
+  fake.behave({})
+  assert.equal(((await handle(from, carousel)) as {provider: string}).provider, 'claude')
+  assert.equal(fake.calls().length, 2)
+})
+
+test('a claude that is not logged in falls back to a signed-in codex, and both signed out name both fixes', async () => {
+  const fake = fakeBin({claude: 'logged-out'})
+  const providers = installed(fake.dir)
+  assert.equal((await ask(carousel, {providers, budget: roomy(), env: env(fake)})).provider, 'codex')
+  const bare = testDir('barkever-owner-home-')
+  await assert.rejects(ask(carousel, {providers, budget: roomy(), env: env(fake, {HOME: bare})}), {message: `${CLAUDE_SIGN_IN} · ${CODEX_SIGN_IN}`})
 })
 
 test('with the AI switch off the bridge refuses every ask before any binary runs, other origins and anything but true cannot flip it on, and it survives a restart', async () => {

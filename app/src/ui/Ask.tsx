@@ -3,6 +3,7 @@ import {Link} from '@tanstack/react-router'
 import {asked, bridge, parts, pickNotes, type AskReply, type Asked} from '../lib/ask'
 import type {Note} from '../lib/model'
 import type {Search} from '../lib/scope'
+import {ErrorText} from './ErrorText'
 import {useAi} from './local-prefs'
 import type {World} from './world'
 
@@ -56,7 +57,7 @@ function Reply({w, s, turn}: {w: World; s: Search; turn: Turn}) {
     return (
       <div className="a nf err" data-testid="ask-error">
         <b>Ask failed.</b>
-        {r.error}
+        <ErrorText error={r.error} />
       </div>
     )
   return <Answer w={w} s={s} turn={turn} a={r} />

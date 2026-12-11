@@ -10,8 +10,10 @@ import {verifiedCli} from './test-cli.mjs'
 type Answered<T> = Omit<Reply, 'data'> & {data: T; provider: string}
 
 export const SPENT = 'Today’s AI budget is used up. It starts again tomorrow.'
-export {NONE} from './messages.mjs'
+export {CLAUDE_SIGN_IN, CODEX_SIGN_IN, NONE} from './messages.mjs'
 export const GRACE_MS = 2000
+
+export class NotSignedIn extends Error {}
 
 export type CancellableCall = Call & {signal?: AbortSignal}
 
@@ -113,7 +115,7 @@ export async function firstAnswer<T>(providers: Provider[], budget: Budget, call
         if (!validTokens(reply.tokens)) throw new Error('invalid token usage')
       } catch (e) {
         call.signal?.throwIfAborted()
-        failed.push(`${p.name}: ${reason(e)}`)
+        failed.push(e instanceof NotSignedIn ? e.message : `${p.name}: ${reason(e)}`)
         continue
       }
       budget.spend(reply.tokens)
