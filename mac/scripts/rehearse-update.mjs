@@ -9,9 +9,11 @@ import {basename, dirname, join, resolve} from 'node:path'
 import {pipeline} from 'node:stream/promises'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {fakeCliDigests} from '../test/fake-bin.mjs'
+import {assertBrowserAllowed} from '../../scripts/no-browser.mjs'
 
 const [installedDir, updateDir, ...rest] = process.argv.slice(2).map((dir) => dir && resolve(dir))
 if (!installedDir || !updateDir || rest.length) throw new Error('Usage: node mac/scripts/rehearse-update.mjs <installed artifact folder> <update artifact folder>')
+assertBrowserAllowed()
 
 const BUNDLE = 'no.guerrilla.barkever'
 const SHIPIT = `${BUNDLE}.ShipIt`

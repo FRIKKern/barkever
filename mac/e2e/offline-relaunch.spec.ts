@@ -8,6 +8,7 @@ import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {dropProfiles, profile} from './profiles.ts'
 import {quitApp} from './quit-app.ts'
+import {assertBrowserAllowed} from '../../scripts/no-browser.mjs'
 
 const HOST = '127.0.0.1'
 const MAC = fileURLToPath(new URL('..', import.meta.url))
@@ -80,6 +81,7 @@ function groupMembers(group: number) {
 }
 
 async function withApp(home: string, upstream: string, use: (page: Page) => Promise<void>) {
+  assertBrowserAllowed()
   const child = spawn(ELECTRON, [MAC, '--use-mock-keychain', '--inspect=127.0.0.1:0', '--remote-debugging-port=0', '--disable-background-networking'], {
     detached: true,
     stdio: ['ignore', 'ignore', 'pipe'],
