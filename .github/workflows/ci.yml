@@ -213,3 +213,95 @@ jobs:
         env:
           BARKEVER_E2E_BARKPARK_TOKEN: ${{ secrets.BARKEVER_E2E_BARKPARK_TOKEN }}
         run: node --require ../mac/src/ai/model-test-network.cjs --experimental-strip-types --no-warnings e2e/drop-run.ts
+
+  mac-bridge:
+    needs: e2e-gate
+    if: needs.e2e-gate.outputs.run == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    environment: e2e
+    permissions:
+      contents: read
+    runs-on: macos-15
+    timeout-minutes: 30
+    concurrency:
+      group: e2e-mac-bridge
+      cancel-in-progress: false
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "0"
+      BARKPARK_URL: https://guerrilla.barkpark.cloud
+      BARKPARK_WORKSPACE: barkever-test
+      BARKPARK_PROJECT: default
+      BARKEVER_E2E_TRACE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+        timeout-minutes: 1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        timeout-minutes: 1
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+        timeout-minutes: 5
+      - name: Install Electron for the unsigned dev app
+        timeout-minutes: 2
+        run: pnpm --filter @barkever/mac exec install-electron
+      - name: Require the e2e environment's three secrets
+        timeout-minutes: 1
+        env:
+          HAS_BARKEVER_E2E_EMAIL: ${{ secrets.BARKEVER_E2E_EMAIL != '' }}
+          HAS_BARKEVER_E2E_PASSWORD: ${{ secrets.BARKEVER_E2E_PASSWORD != '' }}
+          HAS_BARKEVER_E2E_BARKPARK_TOKEN: ${{ secrets.BARKEVER_E2E_BARKPARK_TOKEN != '' }}
+        run: |
+          missing=$(env | sed -n 's/^HAS_\(.*\)=false$/\1/p' | sort | xargs)
+          if [[ -n "$missing" ]]; then
+            echo "::error::mac-bridge did not run: the e2e environment lacks $missing, so no dataset was made" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Name this run's dataset
+        timeout-minutes: 1
+        run: echo "E2E_DATASET=e2e-$(date -u +%Y%m%d%H%M%S)-$GITHUB_RUN_ID$(printf %02d "$GITHUB_RUN_ATTEMPT")1" | tee -a "$GITHUB_ENV"
+      - name: Refuse unless Barkpark refuses both credentials barkever/production
+        timeout-minutes: 1
+        working-directory: app
+        env:
+          BARKEVER_E2E_EMAIL: ${{ secrets.BARKEVER_E2E_EMAIL }}
+          BARKEVER_E2E_PASSWORD: ${{ secrets.BARKEVER_E2E_PASSWORD }}
+          BARKEVER_E2E_BARKPARK_TOKEN: ${{ secrets.BARKEVER_E2E_BARKPARK_TOKEN }}
+        run: node --require ../mac/src/ai/model-test-network.cjs --experimental-strip-types --no-warnings e2e/production-guard.ts
+      - name: Ask and AI Edit through the Mac bridge, on the fake CLIs
+        timeout-minutes: 10
+        env:
+          BARKEVER_E2E_EMAIL: ${{ secrets.BARKEVER_E2E_EMAIL }}
+          BARKEVER_E2E_PASSWORD: ${{ secrets.BARKEVER_E2E_PASSWORD }}
+          BARKEVER_E2E_BARKPARK_TOKEN: ${{ secrets.BARKEVER_E2E_BARKPARK_TOKEN }}
+        run: pnpm --filter @barkever/mac e2e ask.spec.ts ai-edit.spec.ts
+      - name: Keep the Playwright traces of a failed run
+        if: failure() && env.E2E_DATASET != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        timeout-minutes: 1
+        with:
+          name: mac-bridge-${{ env.E2E_DATASET }}
+          path: |
+            mac/test-results
+            mac/e2e/test-results
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Close Electron and any browser
+        if: always()
+        timeout-minutes: 1
+        run: |
+          pkill -x Electron || true
+          sleep 3
+          if pgrep -fl 'Electron|Chromium|Chrome for Testing'; then
+            pkill -9 -f 'Electron|Chromium|Chrome for Testing' || true
+            echo "::warning::Electron or a browser outlived the specs; killed it" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Delete this run's datasets
+        if: always() && env.E2E_DATASET != ''
+        timeout-minutes: 5
+        working-directory: app
+        env:
+          BARKEVER_E2E_BARKPARK_TOKEN: ${{ secrets.BARKEVER_E2E_BARKPARK_TOKEN }}
+        run: node --require ../mac/src/ai/model-test-network.cjs --experimental-strip-types --no-warnings e2e/drop-run.ts
