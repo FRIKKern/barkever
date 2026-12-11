@@ -7,10 +7,20 @@ import {pullCounts, pullDocs, pullManifest} from './remote'
 
 const TYPES: DocType[] = ['notebook', 'note']
 
+// One pull asks for at most this many documents. Each pull has its own deadline and lands before the next starts, so a
+// first sync of thousands of notes on a slow Barkpark keeps what it got and goes on from there on a retry. It never
+// asks for everything in one pull that runs out of time every attempt and leaves the replica empty.
+export const PULL_BATCH = 200
+
 const synced = (known: Map<string, string | undefined>) => [...known.values()].filter((rev) => rev !== undefined).length
 
 async function settleFresh(type: DocType, ids: string[], applied: Set<string>, parent?: AbortSignal): Promise<void> {
+  for (let i = 0; i < ids.length; i += PULL_BATCH) await settleBatch(type, ids.slice(i, i + PULL_BATCH), applied, parent)
+}
+
+async function settleBatch(type: DocType, ids: string[], applied: Set<string>, parent?: AbortSignal): Promise<void> {
   if (!ids.length) return
+  parent?.throwIfAborted()
   const known = await knownRevs(type)
   const requested = new Set(ids)
   const rows = await withSyncDeadline(parent, (signal) => pullDocs({data: {type, ids}, signal}))

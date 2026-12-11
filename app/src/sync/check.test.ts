@@ -10,7 +10,7 @@ import type {Entry} from '../replica/db.ts'
 import type {DocType, NoteDoc} from '../replica/note.ts'
 import type {ServerDoc} from '../server/sync.ts'
 
-const {check, refetch} = await import('./check.ts')
+const {check, refetch, PULL_BATCH} = await import('./check.ts')
 const row = (_type: DocType, _id: string, _rev = 'r2') => ({_type, _id, _rev})
 const idle = {mutate: async () => ({status: 200, docs: []}), manifest: async () => ({note: [], notebook: []})}
 
@@ -26,6 +26,46 @@ test('applying notebooks still notifies listeners when the note read fails', asy
   await assert.rejects(refetch(new Map([['work', 'notebook'], ['n1', 'note']])), /read failed/)
   assert.equal(d.stores.notebooks.size, 1)
   assert.deepEqual(changes, [{kind: 'remote', ids: ['work']}])
+})
+
+test('a first sync of many notes pulls them in bounded batches, and every note lands', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  const ids = Array.from({length: 2 * PULL_BATCH + 50}, (_, i) => `n${i}`)
+  const asked: number[] = []
+  answer({...idle, manifest: async () => ({note: ids.map((id) => ({id, rev: 'r2'})), notebook: []}), docs: async (type, want) => {
+    asked.push(want.length)
+    return want.map((id) => row(type as DocType, id))
+  }})
+  await check()
+  assert.deepEqual(asked, [PULL_BATCH, PULL_BATCH, 50])
+  assert.equal(d.stores.notes.size, ids.length)
+})
+
+test('a batch that times out keeps the batches before it, and the next check asks only for the rest', async (t) => {
+  const d = newDevice('dev-me')
+  use(d)
+  const changes: Change[] = []
+  t.after(onChange((c) => { changes.push(c) }))
+  const ids = Array.from({length: 2 * PULL_BATCH}, (_, i) => `n${i}`)
+  const manifest = async () => ({note: ids.map((id) => ({id, rev: 'r2'})), notebook: []})
+  let calls = 0
+  answer({...idle, manifest, docs: async (type, want) => {
+    if (++calls === 2) throw new DOMException('The operation timed out.', 'TimeoutError')
+    return want.map((id) => row(type as DocType, id))
+  }})
+  await assert.rejects(check(), /timed out/)
+  assert.equal(d.stores.notes.size, PULL_BATCH)
+  assert.deepEqual(changes, [{kind: 'remote', ids: ids.slice(0, PULL_BATCH)}])
+
+  const asked: string[][] = []
+  answer({...idle, manifest, docs: async (type, want) => {
+    asked.push(want)
+    return want.map((id) => row(type as DocType, id))
+  }})
+  await check()
+  assert.deepEqual(asked, [ids.slice(PULL_BATCH)])
+  assert.equal(d.stores.notes.size, ids.length)
 })
 
 test('a check visits both document types when their IDs match', async () => {
