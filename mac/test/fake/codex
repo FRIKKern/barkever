@@ -10,6 +10,7 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
 const fail = (why) => out({type: 'turn.failed', error: {message: why}})
 const credential = credentialRefusal(args)
 if (credential) {
+  console.error(`fake codex: refused, ${credential}. Tests never pass a model API key.`)
   fail(`fake codex: refused, ${credential}`)
   process.exitCode = 1
   return
