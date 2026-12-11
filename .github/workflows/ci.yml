@@ -111,7 +111,7 @@ jobs:
         run: node scripts/test-proof.mjs
 
   test-mac:
-    runs-on: ${{ (vars.USE_STUDIO_RUNNER == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","studio-bv"]') || 'macos-latest' }}
+    runs-on: macos-latest
     timeout-minutes: 30
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "0"
