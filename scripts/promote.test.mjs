@@ -94,7 +94,7 @@ test("ci runs the same jobs for a dispatch as for a push: no inputs, and only th
   const ci = load(text);
   assert.equal(ci.on.workflow_dispatch, null);
   assert.equal(ci.jobs["test-scripts"]["runs-on"], STUDIO);
-  assert.equal(ci.jobs["test-mac"]["runs-on"], STUDIO);
+  assert.equal(ci.jobs["test-mac"]["runs-on"], "macos-latest");
   assert.doesNotMatch(text.replaceAll(STUDIO, ""), /event_name|inputs\./);
   const conditions = Object.entries(ci.jobs).flatMap(([name, job]) => [["job", name, job.if], ...(job.steps ?? []).map((step, i) => ["step", `${name}[${i}]`, step.if])]).filter(([, , cond]) => cond !== undefined);
   assert.deepEqual(conditions, [["job", "e2e", "needs.e2e-gate.outputs.run == 'true'"], ["step", "e2e[8]", "always() && env.E2E_DATASET != ''"]]);
