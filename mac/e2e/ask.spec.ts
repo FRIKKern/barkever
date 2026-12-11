@@ -3,10 +3,12 @@ import {readFileSync, rmSync} from 'node:fs'
 import {join} from 'node:path'
 import {barkpark, DATASET} from '../../app/e2e/fixtures-cleanup.ts'
 import {fakeBin} from '../src/ai/fakes.ts'
+import {keepScreenshotOnFailure} from './failure-shot.ts'
 import {launchPlain, quitAll, signIn} from './launch.ts'
 import {dropProfilesAfter, profile} from './profiles.ts'
 
 test.afterAll(() => dropProfilesAfter(quitAll))
+test.afterEach(({}, info) => keepScreenshotOnFailure(info))
 
 const ask = async (page: Page, question: string) => {
   await page.getByLabel('Ask about your notes').fill(question)
