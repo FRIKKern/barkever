@@ -1,5 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { DATA_SECRETS, keyProblems, keyReasons, load, repo } from "./workflow-keys.mjs";
 
 const here = repo();
@@ -32,19 +36,109 @@ test("only the release sign job names a signing secret, and it deploys to the re
   const release = load(here.files["release.yml"]);
   assert.deepEqual(release.permissions, { contents: "read" });
   assert.deepEqual(Object.keys(release.on).sort(), ["pull_request", "workflow_dispatch"]);
+  assert.equal(release.on.pull_request, null);
   assert.deepEqual(release.on.workflow_dispatch.inputs.tag, { description: "Release tag on main, like v1.2.3", required: true, type: "string" });
-  assert.deepEqual(Object.keys(release.jobs), ["unsigned", "verify", "sign"]);
-  const { unsigned, verify, sign } = release.jobs;
+  assert.deepEqual(Object.keys(release.jobs), ["changes", "unsigned", "release-gate", "verify", "sign"]);
+  const { changes, unsigned, "release-gate": gate, verify, sign } = release.jobs;
   assert.equal(sign.environment, "release");
   assert.equal(sign.if, ON_MAIN);
   assert.equal(sign.needs, "verify");
   assert.deepEqual(sign.permissions, { contents: "read" });
   assert.deepEqual(keyReasons(release, sign).map((why) => why.replace(/^reads secret /, "")).sort(), [...SIGNING].sort());
-  assert.equal(unsigned.if, "github.event_name == 'pull_request'");
-  for (const job of [unsigned, verify]) {
+  assert.equal(changes.if, "github.event_name == 'pull_request'");
+  assert.equal(unsigned.needs, "changes");
+  assert.equal(unsigned.if, "github.event_name == 'pull_request' && needs.changes.outputs.watched == 'true'");
+  assert.deepEqual(gate.needs, ["changes", "unsigned"]);
+  assert.equal(gate.if, "always() && github.event_name == 'pull_request'");
+  assert.deepEqual(gate.permissions, {});
+  assert.deepEqual([changes, unsigned, gate].map((job) => job["runs-on"]), ["ubuntu-latest", "macos-latest", "ubuntu-latest"]);
+  for (const job of [changes, unsigned, gate, verify]) {
     assert.equal("environment" in job, false);
     assert.deepEqual(keyReasons(release, job), []);
   }
+});
+
+const gitIn = (dir, ...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" }).trim();
+
+function releaseDiff(files, base) {
+  const dir = mkdtempSync(join(tmpdir(), "barkever-release-diff-"));
+  try {
+    gitIn(dir, "init", "-q");
+    for (const path of [".github/workflows/release.yml", "mac/entitlements.plist", "mac/scripts/signing.mjs", "mac/scripts/rehearse.mjs", "README.md"]) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), "a\n");
+    }
+    gitIn(dir, "add", "-A");
+    gitIn(dir, "commit", "-qm", "base");
+    const sha = gitIn(dir, "rev-parse", "HEAD");
+    for (const [path, text] of Object.entries(files)) {
+      if (text === null) rmSync(join(dir, path));
+      else if (typeof text === "object") gitIn(dir, "mv", path, text.to);
+      else {
+        mkdirSync(dirname(join(dir, path)), { recursive: true });
+        writeFileSync(join(dir, path), text);
+      }
+    }
+    gitIn(dir, "add", "-A");
+    gitIn(dir, "commit", "-qm", "head", "--allow-empty");
+    const { steps } = load(here.files["release.yml"]).jobs.changes;
+    const step = steps.find((s) => s.id === "diff");
+    const out = join(dir, ".out");
+    const summary = join(dir, ".summary");
+    writeFileSync(out, "");
+    writeFileSync(summary, "");
+    const log = execFileSync("bash", ["-c", step.run], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, HOME: process.env.HOME, BASE: base ?? sha, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary } });
+    return { watched: readFileSync(out, "utf8"), summary: readFileSync(summary, "utf8"), log };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("release-gate runs the unsigned build for a watched path, a deletion or rename of one, or an unknown base, and skips it otherwise", () => {
+  for (const files of [
+    { ".github/workflows/release.yml": "b\n" },
+    { "mac/entitlements.ad-hoc.plist": "b\n" },
+    { "mac/scripts/build.mjs": "b\n" },
+    { "mac/scripts/release-gate.test.mjs": "b\n" },
+    { "mac/scripts/release-source.mjs": "b\n" },
+    { "mac/scripts/signature.mjs": "b\n" },
+    { "mac/scripts/signing.mjs": null },
+    { "mac/scripts/signing.mjs": { to: "mac/scripts/keys.mjs" } },
+  ]) {
+    const run = releaseDiff(files);
+    assert.equal(run.watched, "watched=true\n", JSON.stringify(files));
+    assert.match(run.summary, /^release-gate: the unsigned build runs for\n- /, JSON.stringify(files));
+  }
+  for (const files of [{}, { "README.md": "b\n" }, { "mac/scripts/rehearse.mjs": "b\n" }, { "mac/scripts/x/build.mjs": "b\n" }, { "docs/mac/scripts/build.mjs": "b\n" }, { ".github/workflows/release.yml.bak": "b\n" }, { ".github/workflows/ci.yml": "b\n" }]) {
+    const run = releaseDiff(files);
+    assert.equal(run.watched, "watched=false\n", JSON.stringify(files));
+    assert.equal(run.summary, "release-gate: nothing relevant changed, so the unsigned build is skipped\n");
+    assert.equal(run.log, run.summary);
+  }
+  assert.equal(releaseDiff({ "README.md": "b\n" }, "f".repeat(40)).watched, "watched=true\n");
+});
+
+function verdict(changes, watched, unsigned) {
+  const dir = mkdtempSync(join(tmpdir(), "barkever-release-verdict-"));
+  try {
+    const summary = join(dir, "summary");
+    writeFileSync(summary, "");
+    const [step] = load(here.files["release.yml"]).jobs["release-gate"].steps;
+    const r = spawnSync("bash", ["-c", step.run], { encoding: "utf8", env: { PATH: process.env.PATH, CHANGES: changes, WATCHED: watched, UNSIGNED: unsigned, GITHUB_STEP_SUMMARY: summary } });
+    return { code: r.status, summary: readFileSync(summary, "utf8"), log: r.stdout };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("release-gate passes only when nothing relevant changed or the unsigned build passed", () => {
+  const skip = verdict("success", "false", "skipped");
+  assert.equal(skip.code, 0);
+  assert.equal(skip.summary, "release-gate: nothing relevant changed, so the unsigned build did not run\n");
+  assert.match(skip.log, /nothing relevant changed/);
+  assert.equal(verdict("success", "true", "success").code, 0);
+  for (const args of [["failure", "", "skipped"], ["cancelled", "", "skipped"], ["skipped", "", "skipped"], ["success", "true", "failure"], ["success", "true", "cancelled"], ["success", "true", "skipped"], ["success", "false", "success"], ["success", "", "skipped"], ["success", "false", "failure"]])
+    assert.equal(verdict(...args).code, 1, JSON.stringify(args));
 });
 
 test("no tag push reaches the release workflow, and nothing but a dispatch on main can name a secret", () => {
