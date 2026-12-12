@@ -18,5 +18,5 @@
 .kb-act { font-size: var(--fs-xs); color: var(--c-text-2); padding: var(--sp-hair) var(--sp-2); border-radius: var(--r-s); border: 1px solid var(--c-border-soft); }
 .kb-act:hover { background: var(--c-hover); color: var(--c-text); }
 .kb-earlier > summary { font-size: var(--fs-xs); color: var(--c-muted); cursor: pointer; padding: var(--sp-1) var(--sp-1) 0; }
-.kb-earlier .kb-col { margin-top: var(--sp-1); opacity: .85; }
+.kb-earlier .kb-col { margin-top: var(--sp-1); }
 .row-clash { flex: none; font-size: var(--fs-xs); color: var(--c-warn-fg); background: var(--c-warn-bg); border-radius: var(--r-pill); padding: 0 var(--sp-1); }
