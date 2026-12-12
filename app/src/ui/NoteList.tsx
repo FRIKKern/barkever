@@ -6,6 +6,7 @@ import {scopeName, withOpenAt, type Search} from '../lib/scope'
 import {terms, type Found} from '../lib/search'
 import {groups} from '../lib/versions'
 import {when} from '../lib/when'
+import {useDay} from './day-clock'
 import {useLeave} from './history'
 import {Icon} from './icons'
 import {ImportLine, ListFiles, useDropFiles} from './ListFiles'
@@ -33,6 +34,7 @@ type Props = {w: World; s: Search; found: Found; onMenu: () => void; onNew: (() 
 
 export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, found, onMenu, onNew, onOpen}, handle) {
   const {marks: words} = found
+  useDay()
   const navigate = useNavigate()
   const searchRef = useRef<HTMLInputElement>(null)
   const menuRef = useRef<HTMLButtonElement>(null)

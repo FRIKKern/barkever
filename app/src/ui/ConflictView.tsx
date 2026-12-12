@@ -6,6 +6,7 @@ import {when} from '../lib/when'
 import {deviceId} from '../replica/db'
 import {recorded} from '../lib/saver'
 import {dismissVersion, keepVersion} from '../replica/local'
+import {useDay} from './day-clock'
 import {NoteDocument} from './NoteDocument'
 import type {World} from './world'
 
@@ -55,6 +56,7 @@ export const noRepeat = (e: {repeat: boolean; key: string; preventDefault: () =>
 
 function Copy({c, display, onAct}: {c: Conflict; display: Display; onAct: (kind: Kind, c: Conflict, button: HTMLElement) => void}) {
   const id = useId()
+  useDay()
   const v = {label: `${yours(c.by) ? 'Your version' : 'Other version'} · ${when(c.at)}`, title: c.title, tags: c.tags, notebook: c.notebook?._ref, blocks: c.body?.blocks ?? [], clash: new Set(c.clash)}
   return (
     <Column v={v} id={id} testId="conflict-other" display={display}>

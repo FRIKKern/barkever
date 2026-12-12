@@ -7,7 +7,8 @@ import {Link} from '@tanstack/react-router'
 import {UNTITLED, type Notebook} from '../lib/model'
 import type {Reach} from '../lib/online'
 import type {Search} from '../lib/scope'
-import {dayId, dayKey} from '../lib/today'
+import {dayId} from '../lib/today'
+import {useDay} from './day-clock'
 import {Icon} from './icons'
 import {MiniMap} from './MiniMap'
 import {SideTags} from './SideTags'
@@ -22,6 +23,7 @@ type Props = {w: World; s: Search; reach: Reach; localCopy: boolean; modal: bool
 
 export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}: Props) {
   const self = useRef<HTMLElement>(null)
+  const today = dayId(useDay())
   useEffect(() => {
     if (modal) self.current?.querySelector<HTMLElement>('a[href], button:not(:disabled)')?.focus()
   }, [modal])
@@ -74,7 +76,7 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
           All notes
           <span className="n">{lib.notes.length}</span>
         </Link>
-        <button className={`si${s.n === dayId(dayKey(new Date())) ? ' on' : ''}`} onClick={onToday ?? undefined} disabled={!onToday} data-testid="side-today">
+        <button className={`si${s.n === today ? ' on' : ''}`} onClick={onToday ?? undefined} disabled={!onToday} data-testid="side-today">
           <Icon name="day" />
           Today
           <kbd className="n">T</kbd>
