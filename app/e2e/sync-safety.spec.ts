@@ -377,13 +377,26 @@ for (const [pace, letters] of [[60, 2], [300, 1]] as const)
     const title = a.getByTestId('title')
     await title.focus()
     await title.press('End')
-    const typing = title.pressSequentially(' L' + 'abcdefghijklmnopqrstuvwxyz'.repeat(letters), {delay: pace})
-    for (let i = 1; i <= 6; i++) {
-      await a.waitForTimeout(400)
-      const res = await barkpark(`/v1/data/mutate/${DATASET}`, {method: 'POST', body: JSON.stringify({mutations: [{patch: {id, type: 'note', set: {title: `Remote title ${i}`}}}]})})
-      expect(res.ok).toBe(true)
+    let landed = false
+    const writes = (async () => {
+      for (let i = 1; i <= 6; i++) {
+        await a.waitForTimeout(400)
+        const res = await barkpark(`/v1/data/mutate/${DATASET}`, {method: 'POST', body: JSON.stringify({mutations: [{patch: {id, type: 'note', set: {title: `Remote title ${i}`}}}]})})
+        expect(res.ok).toBe(true)
+      }
+    })().finally(() => (landed = true))
+    writes.catch(() => {})
+    // A sixth write that lands after my last key is saved is a later edit and wins, so keep typing whole alphabets until a key follows it.
+    const abc = 'abcdefghijklmnopqrstuvwxyz'
+    await title.pressSequentially(' L', {delay: pace})
+    let keysAfter = 0
+    for (let n = 0; n < abc.length * letters || n % abc.length || !keysAfter; n++) {
+      const after = landed
+      await a.keyboard.press(abc[n % abc.length], {delay: pace})
+      if (after) keysAfter++
     }
-    await typing
+    await writes
+    test.info().annotations.push({type: 'keys after the sixth remote write', description: String(keysAfter)})
     await leave(a)
     await synced(a)
     await a.waitForTimeout(1500)
