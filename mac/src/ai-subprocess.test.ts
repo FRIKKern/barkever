@@ -29,6 +29,8 @@ function fake(t: TestContext, cli: 'claude' | 'codex', script: string, interpret
   const dir = temp(t)
   const cwd = join(dir, 'cwd')
   mkdirSync(cwd)
+  mkdirSync(join(dir, '.codex'))
+  writeFileSync(join(dir, '.codex', 'auth.json'), '{"auth_mode":"synthetic"}')
   const bin = join(dir, cli)
   writeFileSync(bin, `#!${interpreter}
 const {credentialRefusal} = require(${JSON.stringify(credentialGuard)})

@@ -1,9 +1,10 @@
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createInterface} from 'node:readline'
 import {validTokens} from './budget.ts'
-import {checkExit, startCli, withDeadline, type CancellableCall} from './first-answer.ts'
+import {checkExit, NotSignedIn, startCli, withDeadline, type CancellableCall} from './first-answer.ts'
+import {CODEX_SIGN_IN} from './messages.mjs'
 import type {Provider} from './provider.ts'
 
 const OFF = ['shell_tool', 'unified_exec', 'apps', 'plugins', 'browser_use', 'computer_use', 'image_generation', 'multi_agent', 'hooks', 'view_image', 'skill_search', 'tool_suggest', 'goals', 'sleep_tool']
@@ -42,12 +43,14 @@ export const codex = (bin: string) => ({
   run(call: CancellableCall) {
     const {system, prompt, schema, cwd, env} = call
     return withDeadline('codex', call, async ({signal}) => {
+      const login = join(env.CODEX_HOME ?? join(env.HOME, '.codex'), 'auth.json')
+      if (!existsSync(login)) throw new NotSignedIn(CODEX_SIGN_IN)
       writeFileSync(join(cwd, 'schema.json'), JSON.stringify(schema))
       const home = mkdtempSync(join(tmpdir(), 'barkever-codex-home-'))
       try {
         const codexHome = join(home, '.codex')
         mkdirSync(codexHome)
-        symlinkSync(join(env.CODEX_HOME ?? join(env.HOME, '.codex'), 'auth.json'), join(codexHome, 'auth.json'))
+        symlinkSync(login, join(codexHome, 'auth.json'))
         const {child, closed} = startCli(bin, codexArgs(system), cwd, {...env, HOME: home, CODEX_HOME: codexHome}, signal)
         const lines = createInterface({input: child.stdout, crlfDelay: Infinity})
         let completed: Event | undefined

@@ -38,6 +38,10 @@ createInterface({input: process.stdin}).on('line', (line) => {
   record('claude', {args, system, prompt})
   if (hang) return
   if (behavior('claude') === 'quiet') process.exit(0)
+  if (behavior('claude') === 'logged-out') {
+    out({...base(), type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login', total_cost_usd: 0, usage: {}})
+    process.exit(1)
+  }
   if (behavior('claude') === 'limit') {
     out({...base(), type: 'result', subtype: 'success', is_error: true, result: 'Claude AI usage limit reached', total_cost_usd: 0, usage: {}})
     process.exit(1)

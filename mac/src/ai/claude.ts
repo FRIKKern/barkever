@@ -1,7 +1,12 @@
 import {query, type SDKResultMessage} from '@anthropic-ai/claude-agent-sdk'
 import {validTokens} from './budget.ts'
-import {checkExit, startCli, withDeadline, type CancellableCall} from './first-answer.ts'
+import {checkExit, NotSignedIn, startCli, withDeadline, type CancellableCall} from './first-answer.ts'
+import {CLAUDE_SIGN_IN} from './messages.mjs'
 import type {Provider} from './provider.ts'
+
+const SIGNED_OUT = /\bnot logged in\b|\brun \/login\b|\binvalid api key\b/i
+
+const signedOut = (error: unknown) => SIGNED_OUT.test(error instanceof Error ? error.message : String(error))
 
 export const claude = (bin: string) => ({
   name: 'claude',
@@ -54,6 +59,9 @@ export const claude = (bin: string) => ({
         const tokens = counts.reduce((sum, count) => sum + count, 0)
         if (!validTokens(tokens)) throw new Error('claude reported invalid token usage')
         return {data, model, tokens, costUsd}
+      } catch (error) {
+        if (signedOut(error) && !abortController.signal.aborted) throw new NotSignedIn(CLAUDE_SIGN_IN)
+        throw error
       } finally {
         messages.close()
       }
