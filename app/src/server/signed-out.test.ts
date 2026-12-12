@@ -181,3 +181,25 @@ for (const [what, spoil] of [
     noSecrets(readFileSync(file, 'utf8') + logged.join('\n'), earlier)
   })
 }
+
+for (const when of ['at server start', 'only at the first sign-in'] as const) {
+  test(`with a corrupt signed-out list opened ${when}, a sign-in as the first request after a restart gives a cookie that is accepted next`, async (t) => {
+    const {dir, logged} = world(t, async (path) => (path === '/v1/auth/login' ? Response.json({token: TOKEN, user: {email: EMAIL}}) : new Response(null, {status: 204})))
+    const file = join(dir, FILE)
+    writeFileSync(file, '{"v":1,"before":0,"hashes":{"x":')
+    const earlier = sealed()
+    if (when !== 'at server start') delete process.env.BARKEVER_DATA_DIR
+    const s = await boot()
+    process.env.BARKEVER_DATA_DIR = dir
+    const fresh = setCookie(await run(() => s.signIn({email: EMAIL, password: 'fixture-password'})))!
+    assert.ok(fresh)
+    assert.equal((await who(s, fresh))?.email, EMAIL)
+    assert.equal(await who(s, earlier), null)
+    const restarted = await boot()
+    assert.equal((await who(restarted, fresh))?.email, EMAIL)
+    assert.equal(await who(restarted, earlier), null)
+    assert.ok(logged.some((line) => /signed-out list could not be read \(SyntaxError\)/.test(line)), logged.join('\n'))
+    assert.equal(statSync(file).mode & 0o777, 0o600)
+    noSecrets(readFileSync(file, 'utf8') + logged.join('\n'), earlier, fresh)
+  })
+}

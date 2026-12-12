@@ -7,7 +7,7 @@ export const CAP = 10_000
 const PRUNE_MS = 60 * 60 * 1000
 
 type Saved = {v: 1; before: number; hashes: Record<string, number>}
-export type SignedOut = {refuses(cookie: string, exp: number): boolean; add(cookie: string, exp: number): void; prune(): void}
+export type SignedOut = {refuses(cookie: string, exp: number): boolean; add(cookie: string, exp: number): void; prune(): void; cutoff(): number}
 
 const fingerprint = (cookie: string) => createHash('sha256').update(cookie).digest('base64url')
 const why = (e: unknown) => (e as NodeJS.ErrnoException)?.code ?? (e instanceof Error ? e.name : 'error')
@@ -81,5 +81,6 @@ export function openSignedOut(dir: string | undefined, maxAge: number, now = () 
       save()
     },
     prune: () => void (prune() && save()),
+    cutoff: () => before,
   }
 }
