@@ -25,20 +25,14 @@ import {Rail} from './Rail'
 import {Sidebar} from './Sidebar'
 import {TrashedNote, TrashList, TrashNotice, type TrashHandle} from './Trash'
 import {useWorld} from './world'
+import {capturesKey, typingIn} from './keys'
 
 const RECENT_AFTER_MS = 800
 const AWAY = {offline: 'Offline. Changes made now won’t reach Barkpark until you reconnect.', unreachable: 'Can’t reach Barkpark. Changes stay on this device until it answers.'}
 
-const typingIn = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
-
 const plainKey = (e: KeyboardEvent, key: string) => e.key === key && !e.metaKey && !e.ctrlKey && !e.altKey && !typingIn(e.target)
 
 const todayKey = (e: KeyboardEvent) => e.key.toLowerCase() === 't' && !e.shiftKey && !e.repeat && plainKey(e, e.key)
-
-function capturesKey(e: KeyboardEvent): boolean {
-  if (e.key.toLowerCase() !== 'n' || e.altKey || e.repeat) return false
-  return e.metaKey || e.ctrlKey ? !e.shiftKey : !typingIn(e.target)
-}
 
 export function Shell({s}: {s: Search}) {
   const qc = useQueryClient()
