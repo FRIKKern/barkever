@@ -103,3 +103,12 @@ test('after Keep, focus lands on the next Keep, and its name says which version 
   assert.equal(named(on), `Keep this Other version · ${when(EARLIER)}`)
   assert.equal(on.getAttribute('aria-describedby'), null, 'the version is in the name, not said twice')
 })
+
+test('the highlight bar takes no space: a changed list, code block or title keeps its own padding', async () => {
+  const {readFileSync} = await import('node:fs')
+  const css = readFileSync(new URL('../styles/conflict.css', import.meta.url), 'utf8')
+  const rule = css.split('}').find((r) => r.includes('[data-clash]'))
+  assert.ok(rule, 'conflict.css styles [data-clash]')
+  assert.match(rule, /box-shadow:\s*inset/, 'the bar is an inset shadow')
+  assert.doesNotMatch(rule, /padding/, 'no padding: it would override list, code and title padding (specificity 0,3,0)')
+})
