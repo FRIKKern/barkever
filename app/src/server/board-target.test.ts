@@ -17,8 +17,8 @@ import type {ServerDoc} from './sync.ts'
 
 const hooks = registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === './session' && context.parentURL?.endsWith('/server/barkpark.ts')) {
-      return {url: 'data:text/javascript,export const sessionToken = () => "fixture-session", sharedToken = () => false', shortCircuit: true}
+    if (specifier === './session' && /\/server\/(barkpark|sync)\.ts$/.test(context.parentURL ?? '')) {
+      return {url: 'data:text/javascript,export const sessionToken = () => "fixture-session", sharedToken = () => false, movedFrom = async () => undefined', shortCircuit: true}
     }
     return next(specifier, context)
   },
@@ -136,7 +136,7 @@ test('a guerrilla workspace or project in Barkever’s own env is refused before
       withEnv(t, {...plantGuerrilla(t), BARKPARK_URL: barkpark.origin, [key]: value})
       await assert.rejects(mutate([{create: note}]), refusal)
       await assert.rejects(docsById('note', ['trip']), refusal)
-      await assert.rejects(listen(null, new AbortController().signal), refusal)
+      await assert.rejects(listen(null, 'fixture-replica', new AbortController().signal), refusal)
     })
   }
   await t.test('BARKEVER_E2E=1 with BARKPARK_WORKSPACE=guerrilla', async (t) => {

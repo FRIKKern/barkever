@@ -11,10 +11,15 @@ import {appEnv} from './dev-standin.ts'
 
 const APP = fileURLToPath(new URL('..', import.meta.url))
 const TOKEN = 'fixture-session'
+const REPLICA = 'fixture-replica'
+const session = 'data:text/javascript,' + encodeURIComponent(`
+  export const sessionToken = () => "${TOKEN}", sharedToken = () => false
+  export const movedFrom = async (replica) => replica === "${REPLICA}" ? undefined : {moved: "${REPLICA}"}
+`)
 const hooks = registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === './session' && context.parentURL?.endsWith('/server/barkpark.ts')) {
-      return {url: `data:text/javascript,export const sessionToken = () => "${TOKEN}", sharedToken = () => false`, shortCircuit: true}
+    if (specifier === './session' && /\/server\/(barkpark|sync)\.ts$/.test(context.parentURL ?? '')) {
+      return {url: session, shortCircuit: true}
     }
     return next(/^\.\.?\/[\w/-]+$/.test(specifier) ? `${specifier}.ts` : specifier, context)
   },
@@ -91,7 +96,7 @@ test('the note list reads through the app’s own Barkpark client', async () => 
 
 test('saving creates, patches with a revision check and deletes, and the listen stream carries each write', async () => {
   const ac = new AbortController()
-  const stream = await sync.listen(String(standin.events.length), ac.signal)
+  const stream = await sync.listen(String(standin.events.length), REPLICA, ac.signal)
   const reader = stream.body!.getReader()
   const created = await sync.mutate([{create: {_id: 'standin-new', _type: 'note', title: 'New', notebook: {_ref: 'fx-nb-inbox'}}}])
   assert.equal(created.status, 200)

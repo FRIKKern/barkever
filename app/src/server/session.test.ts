@@ -11,7 +11,7 @@ const hooks = registerHooks({
     return url.endsWith('/server/session.ts') ? {...loaded, source: String(loaded.source).replaceAll('import.meta.env.DEV', 'false')} : loaded
   },
 })
-const {COOKIE, currentReplica, whoAmI} = await import('./session.ts')
+const {COOKIE, currentReplica, movedFrom, whoAmI} = await import('./session.ts')
 hooks.deregister()
 
 const SECRET = 's'.repeat(32)
@@ -52,4 +52,15 @@ test('the manifest names the account of the cookie it was read with, so a tab ca
   assert.equal(replicas[0], alice.replica)
   assert.notEqual(replicas[1], alice.replica)
   assert.equal(await (await asRequest(currentReplica)).json(), null)
+})
+
+test('a sync request passes only with the replica key of the cookie it came with', async (t) => {
+  server(t)
+  const alice = await (await asRequest(currentReplica, cookieFor('alice@example.invalid'))).json()
+  const bob = await (await asRequest(currentReplica, cookieFor('bob@example.invalid'))).json()
+  const moved = async (replica: unknown, cookie?: string) => (await asRequest(async () => (await movedFrom(replica)) ?? 'same', cookie)).json()
+  assert.equal(await moved(alice, cookieFor('alice@example.invalid')), 'same')
+  assert.deepEqual(await moved(alice, cookieFor('bob@example.invalid')), {moved: bob})
+  for (const replica of [undefined, null, '']) assert.deepEqual(await moved(replica, cookieFor('alice@example.invalid')), {moved: alice})
+  assert.deepEqual(await moved(alice), {moved: null})
 })

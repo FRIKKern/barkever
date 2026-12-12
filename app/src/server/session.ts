@@ -49,6 +49,13 @@ export async function currentReplica(): Promise<string | null> {
   return s ? replicaOf(s.email) : null
 }
 
+export type Moved = {moved: string | null}
+
+export async function movedFrom(replica: unknown): Promise<Moved | undefined> {
+  const current = await currentReplica()
+  return current !== null && replica === current ? undefined : {moved: current}
+}
+
 export async function whoAmI(): Promise<Me> {
   setResponseHeader('cache-control', 'private, no-store')
   if (sharedToken()) return {email: null, replica: await replicaOf(null)}

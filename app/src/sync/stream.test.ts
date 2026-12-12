@@ -6,7 +6,7 @@ import type {Frame} from './stream.ts'
 const hooks = registerHooks({
   resolve(specifier, context, next) {
     if (specifier === '../lib/online') return {url: 'data:text/javascript,export const reached = () => {}', shortCircuit: true}
-    return next(specifier === './cursor' ? './cursor.ts' : specifier, context)
+    return next(/^\.\.?\/[a-z/-]+$/.test(specifier) ? `${specifier}.ts` : specifier, context)
   },
 })
 const {openStream} = await import('./stream.ts')
@@ -26,7 +26,7 @@ function stream(t: TestContext, onFrame: (f: Frame) => void | Promise<void>) {
   }
   const original = Object.getOwnPropertyDescriptor(globalThis, 'EventSource')
   Object.defineProperty(globalThis, 'EventSource', {value: Source, configurable: true})
-  const connection = openStream(10, onFrame)
+  const connection = openStream(10, 'barkever-alice', onFrame)
   t.after(() => {
     connection.close()
     if (original) Object.defineProperty(globalThis, 'EventSource', original)
@@ -40,7 +40,7 @@ test('a malformed frame closes the connection before it can reach the feed', asy
   t.mock.method(console, 'warn', () => {})
   const received = t.mock.fn()
   const {connection, source, send} = stream(t, received)
-  assert.equal(source.url, '/api/listen?since=10')
+  assert.equal(source.url, '/api/listen?since=10&replica=barkever-alice')
   send('{"eventId":"11","type":"note"}')
   assert.equal(source.closed, true)
   assert.equal(received.mock.callCount(), 0)
@@ -67,4 +67,20 @@ test('a rejected frame apply closes an opened stream and lets sync reconnect', a
   assert.equal(await connection.caughtUp, false)
   send('{"eventId":12,"type":"note"}')
   assert.deepEqual(received, [11])
+})
+
+test('a stream the server names another account for closes, drops every frame after it and closes this account’s notes', async (t) => {
+  const {isClosed, onClose} = await import('../lib/local-copy.ts')
+  const closed = t.mock.fn()
+  t.after(onClose(closed))
+  const received = t.mock.fn()
+  const {connection, source, send} = stream(t, received)
+  source.dispatchEvent(new MessageEvent('moved', {data: '{"moved":"barkever-bob"}'}))
+  send('{"eventId":11,"type":"note"}')
+  assert.equal(source.closed, true)
+  assert.equal(received.mock.callCount(), 0)
+  assert.equal(await connection.closed, 'closed')
+  assert.equal(await connection.opened, false)
+  assert.equal(closed.mock.callCount(), 1)
+  assert.equal(isClosed(), true)
 })

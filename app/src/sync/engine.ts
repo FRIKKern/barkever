@@ -113,7 +113,7 @@ async function session(lost: AbortSignal, replay: ReplayRetries) {
     await feed.close()
     return
   }
-  const stream = openStream(feed.since, feed.onFrame)
+  const stream = openStream(feed.since, replicaKey(), feed.onFrame)
   void stream.closed.then(() => active.abort())
   const stop = () => stream.close()
   window.addEventListener('offline', stop)

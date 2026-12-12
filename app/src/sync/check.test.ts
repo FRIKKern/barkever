@@ -2,7 +2,7 @@ import '../chaos/hooks.ts'
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {newDevice, use} from '../chaos/fake-db.ts'
-import {answer} from '../chaos/fake-remote.ts'
+import {answer, asked, signInElsewhere} from '../chaos/fake-remote.ts'
 import {blockText, itemsOf, itemText} from '../lib/model.ts'
 import {toNote} from '../lib/note-docs.ts'
 import {onChange, type Change} from '../replica/bus.ts'
@@ -385,4 +385,14 @@ test('a manifest answered for another account applies nothing and closes this ac
   assert.equal(d.stores.notes.size + d.stores.notebooks.size, 0)
   assert.equal(closed.mock.callCount(), 1)
   assert.equal(isClosed(), true)
+})
+
+test('a refetch after another account signed in reads and writes nothing', async () => {
+  const d = newDevice('dev-me')
+  use(d)
+  answer({...idle, docs: async (type, want) => want.map((id) => row(type as DocType, id))})
+  signInElsewhere('chaos-someone-else')
+  await assert.rejects(refetch(new Map([['theirs', 'note'], ['their-book', 'notebook']])), /another account/)
+  assert.deepEqual(asked, ['docs refused'])
+  assert.equal(d.stores.notes.size + d.stores.notebooks.size, 0)
 })
