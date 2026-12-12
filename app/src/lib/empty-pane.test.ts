@@ -8,7 +8,7 @@ const shelf = shelve([
   {id: 'nb-garden', name: 'Garden', parent: null},
 ])
 const bare = shelve([])
-const pane = (over: Partial<Parameters<typeof emptyPane>[0]>) => emptyPane({s: {}, shelf, shown: 0, trash: 0, canNew: true, ...over})
+const pane = (over: Partial<Parameters<typeof emptyPane>[0]>) => emptyPane({s: {}, shelf, shown: 0, trash: 0, canNew: true, settled: true, reach: 'online', ...over})
 
 test('a new account is told it has no notes yet and offered New note, not asked to pick one', () => {
   assert.deepEqual(pane({}), {line: 'No notes yet.', make: true})
@@ -50,4 +50,52 @@ test('a note that is not here is not called gone for certain: it may still be on
 test('Trash says when there is nothing to restore', () => {
   assert.deepEqual(pane({s: {view: 'trash'}, trash: 2}), {line: 'Pick a note to restore it or delete it forever.', make: false})
   assert.deepEqual(pane({s: {view: 'trash'}, trash: 0}), {line: 'Nothing to restore.', make: false})
+})
+
+const ARRIVING = 'Notes from Barkpark are still arriving.'
+const OFFLINE = 'Notes from Barkpark will arrive when this device is online.'
+const claims = /No notebooks yet|No notes yet|Nothing in|No notes tagged|Nothing to restore|No note to open|isn’t on this device/
+
+test('before the first sync, an empty list makes no claim about the account: notes are still arriving', () => {
+  const early = (over: Partial<Parameters<typeof emptyPane>[0]>) => pane({settled: false, ...over})
+  for (const s of [{}, {nb: 'nb-garden'}, {tag: 'seeds'}, {q: 'tulips'}, {nb: 'nb-gone'}, {view: 'trash' as const}]) {
+    for (const where of [{}, {shelf: bare, canNew: false}]) {
+      const {line} = early({s, ...where})
+      assert.equal(line, ARRIVING, JSON.stringify({s, where}))
+      assert.doesNotMatch(line, claims)
+    }
+  }
+  assert.equal(early({shelf: bare, canNew: false}).make, false, 'no New note with no notebook on this device')
+  assert.equal(early({}).make, true, 'New note when a notebook is already here')
+  assert.equal(early({s: {nb: 'nb-garden'}}).make, true)
+  assert.equal(early({s: {q: 'tulips'}}).make, false)
+  assert.equal(early({s: {nb: 'nb-gone'}}).make, false)
+  assert.equal(early({s: {view: 'trash'}}).make, false)
+})
+
+test('before the first sync and offline, the pane says notes arrive once the device is online', () => {
+  for (const s of [{}, {nb: 'nb-garden'}, {tag: 'seeds'}, {view: 'trash' as const}]) {
+    for (const where of [{}, {shelf: bare, canNew: false}]) {
+      const {line} = pane({settled: false, reach: 'offline', s, ...where})
+      assert.equal(line, OFFLINE)
+      assert.doesNotMatch(line, claims)
+    }
+  }
+  assert.equal(pane({settled: false, reach: 'unreachable'}).line, 'Notes from Barkpark will arrive once Barkpark answers.')
+})
+
+test('once synced, an empty list is a fact again, online or not', () => {
+  for (const reach of ['online', 'offline', 'unreachable'] as const) {
+    assert.deepEqual(pane({reach}), {line: 'No notes yet.', make: true})
+    assert.deepEqual(pane({reach, s: {nb: 'nb-garden'}}), {line: 'Nothing in Garden yet.', make: true})
+    assert.deepEqual(pane({reach, s: {tag: 'seeds'}}), {line: 'No notes tagged #seeds yet.', make: true})
+    assert.deepEqual(pane({reach, shelf: bare, canNew: false}), {line: 'No notebooks yet, so there is nowhere to put a new note.', make: false})
+    assert.deepEqual(pane({reach, s: {view: 'trash'}}), {line: 'Nothing to restore.', make: false})
+  }
+})
+
+test('before the first sync, notes already here can still be picked, and a missing note stays hedged', () => {
+  assert.deepEqual(pane({settled: false, shown: 3}), {line: 'Pick a note, or press N for a new one.', make: false})
+  assert.deepEqual(pane({settled: false, s: {view: 'trash'}, trash: 2}).line, 'Pick a note to restore it or delete it forever.')
+  assert.match(pane({settled: false, s: {n: 'note-x'}}).line, /not arrived yet/)
 })

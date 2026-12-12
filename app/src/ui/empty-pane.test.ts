@@ -1,16 +1,41 @@
 import assert from 'node:assert/strict'
+import {registerHooks} from 'node:module'
 import {after, test} from 'node:test'
 import {createElement, type ReactNode} from 'react'
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
+import {newDevice, use} from '../chaos/fake-db.ts'
 import {Window} from 'happy-dom'
 import {register} from 'tsx/esm/api'
 import type {Search} from '../lib/scope.ts'
 import type {World} from './world.ts'
 
+const fakeDb = new URL('../chaos/fake-db.ts', import.meta.url).href
+const dbHook = registerHooks({
+  resolve: (specifier, context, next) => /\/replica\/db(\.ts)?$/.test(specifier) ? {url: fakeDb, format: 'module', shortCircuit: true} : next(specifier, context),
+})
 const unregister = register({tsconfig: new URL('../../tsconfig.json', import.meta.url).pathname})
 const win = new Window({url: 'http://localhost/', settings: {disableCSSFileLoading: true, disableJavaScriptEvaluation: true}})
 const globals = {window: win, document: win.document, navigator: win.navigator, HTMLElement: win.HTMLElement, Element: win.Element, Node: win.Node, Event: win.Event, KeyboardEvent: win.KeyboardEvent, MouseEvent: win.MouseEvent, IS_REACT_ACT_ENVIRONMENT: true}
 for (const [k, v] of Object.entries(globals)) Object.defineProperty(globalThis, k, {value: v, configurable: true, writable: true})
 after(() => win.happyDOM.close())
+
+// Tabs talk in memory here; a real BroadcastChannel would keep the test process alive.
+class Tab {
+  static open = new Set<Tab>()
+  onmessage: ((e: {data: unknown}) => void) | null = null
+  name: string
+  constructor(name: string) {
+    this.name = name
+    Tab.open.add(this)
+  }
+  postMessage(data: unknown) {
+    for (const t of Tab.open) if (t !== this && t.name === this.name) queueMicrotask(() => t.onmessage?.({data}))
+  }
+  close() {
+    Tab.open.delete(this)
+  }
+}
+Object.defineProperty(globalThis, 'BroadcastChannel', {value: Tab, configurable: true, writable: true})
 
 const {act} = await import('react')
 const {createRoot} = await import('react-dom/client')
@@ -18,7 +43,18 @@ const {EmptyPane} = await import('./EmptyPane.tsx')
 const {useMaking} = await import('./MakeFailed.tsx')
 const {attempt} = await import('./made.ts')
 const {shelve} = await import('../lib/notebooks.ts')
+const {firstSyncQuery, markSynced} = await import('../lib/first-sync')
 await unregister()
+dbHook.deregister()
+
+let online = true
+Object.defineProperty(win.navigator, 'onLine', {get: () => online, configurable: true})
+
+function provide(children: ReactNode, settled = true) {
+  const client = new QueryClient()
+  client.setQueryData(firstSyncQuery.queryKey, settled)
+  return createElement(QueryClientProvider, {client, children})
+}
 
 const world = {shelf: shelve([{id: 'nb-garden', name: 'Garden', parent: null}]), trash: []} as unknown as World
 const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)
@@ -38,7 +74,7 @@ function mount(s: Search, shown: number, onNew: (() => void) | null) {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
-  act(() => root.render(createElement(EmptyPane, {w: world, s, shown, onNew})))
+  act(() => root.render(provide(createElement(EmptyPane, {w: world, s, shown, onNew}))))
   return root
 }
 
@@ -80,7 +116,7 @@ function mountMaking(fail: () => Promise<unknown>) {
     const onNew = () => attempt(fail, making.made('note'))()
     return createElement('div', null, createElement(EmptyPane, {w: world, s: {}, shown: 0, onNew}), making.notice as ReactNode)
   }
-  act(() => root.render(createElement(Harness)))
+  act(() => root.render(provide(createElement(Harness))))
   return root
 }
 
@@ -98,6 +134,77 @@ test('after a failed New note from the pane, Dismiss puts focus back on the pane
     search.focus()
     act(() => q('make-dismiss')!.click())
     assert.ok(document.activeElement === search, 'you went to the search box; Dismiss leaves you there')
+  } finally {
+    act(() => root.unmount())
+  }
+})
+
+const line = () => q('empty-pane')!.querySelector('p')!.textContent
+// Query updates reach React on a later tick; wait for the line instead of guessing how many.
+async function becomes(want: string) {
+  for (let i = 0; i < 20 && line() !== want; i++) await settle()
+  assert.equal(line(), want)
+}
+
+function mountEarly(onNew: (() => void) | null) {
+  document.body.innerHTML = ''
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  act(() => root.render(provide(createElement(EmptyPane, {w: world, s: {}, shown: 0, onNew}), false)))
+  return root
+}
+
+test('a new device that has not caught up yet says notes are still arriving, not that there are none', async () => {
+  use(newDevice('early'))
+  const root = mountEarly(null)
+  try {
+    await settle()
+    assert.equal(q('empty-pane')!.textContent, 'Notes from Barkpark are still arriving.')
+    assert.equal(q('empty-new'), null)
+  } finally {
+    act(() => root.unmount())
+  }
+})
+
+test('a new device that is offline before its first sync says so, and changes when it comes online', async () => {
+  use(newDevice('early-offline'))
+  online = false
+  const root = mountEarly(null)
+  try {
+    await settle()
+    assert.equal(q('empty-pane')!.textContent, 'Notes from Barkpark will arrive when this device is online.')
+    online = true
+    act(() => void win.dispatchEvent(new win.Event('online')))
+    assert.equal(q('empty-pane')!.textContent, 'Notes from Barkpark are still arriving.')
+  } finally {
+    online = true
+    act(() => root.unmount())
+  }
+})
+
+test('when the first sync lands, the pane switches from “arriving” to what is really empty', async () => {
+  use(newDevice('lands'))
+  const root = mountEarly(() => {})
+  try {
+    await settle()
+    assert.equal(q('empty-pane')!.querySelector('p')!.textContent, 'Notes from Barkpark are still arriving.')
+    assert.ok(q('empty-new'), 'a notebook is already here, so New note is offered')
+    await act(() => markSynced())
+    await becomes('No notes yet.')
+    assert.ok(q('empty-new'))
+  } finally {
+    act(() => root.unmount())
+  }
+})
+
+test('a pane that mounts after another tab finished the first sync reads it from the device, not stale memory', async () => {
+  const device = newDevice('synced-elsewhere')
+  device.stores.meta.set('synced', true)
+  use(device)
+  const root = mountEarly(() => {})
+  try {
+    await becomes('No notes yet.')
   } finally {
     act(() => root.unmount())
   }
