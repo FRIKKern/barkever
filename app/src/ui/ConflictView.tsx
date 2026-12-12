@@ -17,7 +17,13 @@ type Kind = 'keep' | 'dismiss'
 // `wrote` is what the write answered: true when this press removed the version, false when it was already gone
 // (another device or tab resolved it first), undefined while it is still saving. `gone` is set once the version has
 // left the list on screen. Only both together say what happened, in either order.
-type Pending = {key: string; kind: Kind; at: number; done: string; elsewhere: string; wrote?: boolean; gone?: boolean}
+type Pending = {key: string; kind: Kind; at: number; done: string; elsewhere: string; mark: Mark; wrote?: boolean; gone?: boolean}
+// A Keep or Dismiss this device has saving, or has saved and that removed the version. It outlives the view, so a
+// press on the same version (another version pressed in between, or the note closed and reopened) follows this write
+// instead of writing again and finding its own earlier write's result as if another device had done it.
+type Mark = {kind: Kind; write: Promise<boolean | undefined>; mine?: boolean; said?: boolean}
+const marks = new Map<string, Mark>()
+const markOf = (note: string, key: string) => `${note}\n${key}`
 // true: this write removed it. false: nothing to remove, it was already gone. undefined: the write failed.
 export type Resolve = (kind: Kind, note: Note, c: Conflict) => Promise<boolean | undefined>
 
@@ -92,10 +98,15 @@ export function ConflictView({note, w, s, onKeep, onGone, act = resolve}: Props)
   const settle = (p: Pending) => {
     if (p.wrote === undefined || !p.gone) return
     pending.current = null
+    if (marks.get(markOf(note.id, p.key)) === p.mark) marks.delete(markOf(note.id, p.key))
+    if (p.mark.said) return
+    p.mark.said = true
     setSaid((x) => ({n: (x?.n ?? 0) + 1, text: `${p.wrote ? p.done : p.elsewhere} ${leftNow.current}`}))
   }
 
   useEffect(() => {
+    const here = new Set(note.conflicts.map((c) => markOf(note.id, c._key)))
+    for (const [k, m] of marks) if (m.mine && k.startsWith(`${note.id}\n`) && !here.has(k) && pending.current?.mark !== m) marks.delete(k)
     const p = pending.current
     if (!p || note.conflicts.some((c) => c._key === p.key)) return
     p.gone = true
@@ -109,11 +120,21 @@ export function ConflictView({note, w, s, onKeep, onGone, act = resolve}: Props)
 
   const onAct = (kind: Kind, c: Conflict, button: HTMLElement) => {
     if (pending.current?.key === c._key) return
-    const who = `${yours(c.by) ? 'your version' : 'the other version'} (${when(c.at)})`
-    const p: Pending = {key: c._key, kind, at: Math.max(0, shown(view.current, kind).indexOf(button)), done: kind === 'keep' ? `Kept ${who}.` : `Dismissed ${who}.`, elsewhere: `${who[0].toUpperCase()}${who.slice(1)} was already resolved elsewhere.`}
-    pending.current = p
+    const k = markOf(note.id, c._key)
+    let mark = marks.get(k)
     if (kind === 'keep') onKeep()
-    void act(kind, note, c).then((ok) => {
+    if (!mark) {
+      const m: Mark = {kind, write: act(kind, note, c)}
+      marks.set(k, (mark = m))
+      void m.write.then((ok) => {
+        if (ok) m.mine = true
+        else if (marks.get(k) === m) marks.delete(k)
+      })
+    }
+    const who = `${yours(c.by) ? 'your version' : 'the other version'} (${when(c.at)})`
+    const p: Pending = {key: c._key, kind, at: Math.max(0, shown(view.current, kind).indexOf(button)), done: mark.kind === 'keep' ? `Kept ${who}.` : `Dismissed ${who}.`, elsewhere: `${who[0].toUpperCase()}${who.slice(1)} was already resolved elsewhere.`, mark}
+    pending.current = p
+    void mark.write.then((ok) => {
       if (pending.current !== p) return
       if (ok === undefined) pending.current = null
       else {

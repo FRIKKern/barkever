@@ -30,12 +30,13 @@ type Resolve = NonNullable<Parameters<typeof ConflictView>[0]['act']>
 
 const AT = '2026-12-01T09:30:00Z'
 const copy = (key: string, by: string, words: string): Conflict => ({_key: key, by, at: AT, title: words, body: {blocks: [{id: 'b1', type: 'paragraph', text: words}]}, clash: ['title', 'body:b1']})
-const note = (conflicts: Conflict[]): Note => ({id: 'n1', title: 'Mine', notebook: null, tags: [], blocks: [{id: 'b1', type: 'paragraph', text: 'Mine.'}], links: [], updatedAt: AT, rev: 'r', conflicts, gen: 0})
+const note = (id: string, conflicts: Conflict[]): Note => ({id, title: 'Mine', notebook: null, tags: [], blocks: [{id: 'b1', type: 'paragraph', text: 'Mine.'}], links: [], updatedAt: AT, rev: 'r', conflicts, gen: 0})
 const lib = {notes: [], notebooks: []}
 const w = {lib, links: indexLinks(lib), shelf: shelve([]), trash: [], prefs: {shortcuts: [], recents: []}, tasks: {columns: [], open: 0, done: 0, lists: 0}, perNotebook: new Map(), tags: []} as unknown as World
 const other = `the other version (${when(AT)})`
 
-function mount(conflicts: Conflict[]) {
+let notes = 0
+function mount(conflicts: Conflict[], id = `n${++notes}`) {
   const host = document.createElement('div')
   const away = document.createElement('textarea')
   document.body.replaceChildren(host, away)
@@ -49,7 +50,7 @@ function mount(conflicts: Conflict[]) {
     calls.push([kind, c._key])
     return new Promise((done) => writes.push(done))
   }
-  const show = (list: Conflict[]) => act(() => root.render(createElement(RouterContextProvider, {router, children: createElement(ConflictView, {note: note(list), w, s: {}, onKeep: () => keeps++, onGone: () => gone++, act: act_})})))
+  const show = (list: Conflict[]) => act(() => root.render(createElement(RouterContextProvider, {router, children: createElement(ConflictView, {note: note(id, list), w, s: {}, onKeep: () => keeps++, onGone: () => gone++, act: act_})})))
   return {
     show, calls, writes, away,
     gone: () => gone,
@@ -77,8 +78,8 @@ const focused = () => {
   return `${kind} ${[...document.querySelectorAll(`[data-testid="${on.dataset.testid}"]`)].indexOf(on as never)}`
 }
 
-const start = async (t: {after: (fn: () => Promise<void>) => void}, conflicts: Conflict[]) => {
-  const v = mount(conflicts)
+const start = async (t: {after: (fn: () => Promise<void>) => void}, conflicts: Conflict[], id?: string) => {
+  const v = mount(conflicts, id)
   t.after(() => v.done())
   await v.show(conflicts)
   await v.open()
@@ -228,6 +229,43 @@ test('a failed earlier press does not clear a newer one: no second write, and th
   await act(async () => v.writes[1](true))
   await v.show([a, c])
   assert.equal(v.said().textContent, `Kept ${other}. 3 versions kept.`)
+})
+
+// Answers every write as the replica would: the first write for a version removes it, a later one finds it gone.
+const land = async (v: ReturnType<typeof mount>, first: Conflict[]) => {
+  const removed = new Set<string>()
+  for (const [i, [, key]] of v.calls.entries()) {
+    await act(async () => v.writes[i](!removed.has(key)))
+    removed.add(key)
+  }
+  await v.show(first.filter((c) => !removed.has(c._key)))
+}
+
+test('Keep A, Keep B, Keep A again while the first is saving says Kept, not resolved elsewhere, and writes A once', async (t) => {
+  const [a, b, c] = [copy('a', 'dev-x', 'From the phone'), copy('b', 'dev-y', 'From the laptop'), copy('c', 'dev-z', 'From the tablet')]
+  const v = await start(t, [a, b, c])
+  await v.press(v.of('keep', 'From the phone'))
+  await v.press(v.of('keep', 'From the laptop'))
+  await v.press(v.of('keep', 'From the phone'))
+  await land(v, [a, b, c])
+  assert.equal(v.said().textContent, `Kept ${other}. 2 versions kept.`)
+  assert.deepEqual(v.calls, [['keep', 'a'], ['keep', 'b']])
+})
+
+test('closing and reopening the note while Keep is saving, then pressing Keep again, says Kept once and writes once', async (t) => {
+  const [a, b] = [copy('a', 'dev-x', 'From the phone'), copy('b', 'dev-y', 'From the laptop')]
+  const before = mount([a, b], 'reopened')
+  await before.show([a, b])
+  await before.open()
+  await before.press(before.of('keep', 'From the phone'))
+  await before.done()
+  const v = await start(t, [a, b], 'reopened')
+  await v.press(v.of('keep', 'From the phone'))
+  v.calls.unshift(...before.calls)
+  v.writes.unshift(...before.writes)
+  await land(v, [a, b])
+  assert.equal(v.said().textContent, `Kept ${other}. 2 versions kept.`)
+  assert.equal(v.calls.length, 1)
 })
 
 test('a write that answers after the note closed moves nothing and says nothing', async (t) => {
