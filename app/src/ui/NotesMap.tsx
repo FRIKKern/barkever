@@ -1,6 +1,6 @@
 import {useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent} from 'react'
 import {useLocation, useNavigate} from '@tanstack/react-router'
-import {layoutNotesMap, mapLabels, ZOOMS, type NotesMap as Layout} from '../lib/map-layout'
+import {layoutNotesMap, mapLabels, readingOrder, ZOOMS, type NotesMap as Layout} from '../lib/map-layout'
 import {curve} from '../lib/mini-map'
 import type {Search} from '../lib/scope'
 import {sizePx} from '../styles/tokens'
@@ -20,7 +20,14 @@ const WIDE = 900
 // At phone width the card sits over the bottom of the map (map.css @media 700px); a focused dot must stay above it.
 const NARROW = 700
 const CARD_TALL = 180
-const ARROWS: Record<string, [number, number]> = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}
+// Up and Down go to the nearest dot that way; Left, Right, Home and End walk the reading order, which reaches every dot.
+const ARROWS: Record<string, [number, number]> = {ArrowUp: [0, -1], ArrowDown: [0, 1]}
+const WALK: Record<string, (order: string[], i: number) => string | undefined> = {
+  ArrowLeft: (o, i) => o[i - 1],
+  ArrowRight: (o, i) => o[i + 1],
+  Home: (o) => o[0],
+  End: (o) => o.at(-1),
+}
 const kept = new Map<number, View>()
 
 const typingIn = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
@@ -56,6 +63,7 @@ export function NotesMap({w, onLeave, from}: Props) {
   const at = useLocation({select: (l) => l.state.__TSR_index})
   const svg = useRef<SVGSVGElement>(null)
   const map = useMemo(() => layoutNotesMap(w.lib, w.links), [w.lib, w.links])
+  const order = useMemo(() => readingOrder(map), [map])
   const [size, setSize] = useState<Size | null>(null)
   const [view, setView] = useState<View | null>(null)
   const [hover, setHover] = useState<string | null>(null)
@@ -126,8 +134,8 @@ export function NotesMap({w, onLeave, from}: Props) {
     const id = idOf(e.target)
     if (!id) return
     if (e.key === 'Enter' || e.key === ' ') return (e.preventDefault(), open(id))
-    const next = ARROWS[e.key] && nearest(map, id, ARROWS[e.key])
-    if (ARROWS[e.key]) e.preventDefault()
+    const next = WALK[e.key] ? WALK[e.key](order, order.indexOf(id)) : ARROWS[e.key] && nearest(map, id, ARROWS[e.key])
+    if (WALK[e.key] || ARROWS[e.key]) e.preventDefault()
     if (next) svg.current?.querySelector<SVGGElement>(`[data-id="${CSS.escape(next)}"]`)?.focus({preventScroll: true})
   }
   const cardTall = () => svg.current?.parentElement?.querySelector<HTMLElement>('.map-card')?.offsetHeight ?? 0
@@ -252,7 +260,7 @@ export function NotesMap({w, onLeave, from}: Props) {
       </svg>
       {empty && <div className="map-empty">No notes yet. Press N for a new one.</div>}
       {litNote && <MapCard w={w} note={litNote} />}
-      <div className="map-hint" id="map-keys">Scroll or pinch to zoom · drag to pan · arrows move · Enter opens</div>
+      <div className="map-hint" id="map-keys">Scroll or pinch to zoom · drag to pan · arrows move · Enter opens · Home and End go to the first and last note</div>
     </section>
   )
 }

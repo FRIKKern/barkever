@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {indexLinks} from './links.ts'
 import {overlaps, type LabelBox} from './labels.ts'
-import {layoutNotesMap, mapLabels, MAP, ZOOMS, type NotesMap} from './map-layout.ts'
+import {layoutNotesMap, mapLabels, MAP, readingOrder, ZOOMS, type NotesMap} from './map-layout.ts'
 import {layoutMap} from './mini-map.ts'
 import type {Library, Note} from './model.ts'
 
@@ -93,4 +93,19 @@ test('empty maps have zero width and height', () => {
 test('labels have no geometry at invalid scales', () => {
   const map = build(library(3, 1))
   for (const scale of [NaN, 0, -1, Infinity, Number.MAX_VALUE]) assert.deepEqual(mapLabels(map, scale), [], String(scale))
+})
+
+test('the reading order lists every dot once: notebook by notebook from the top left, then row by row, left to right', () => {
+  const map = build(library(400, 9))
+  const order = readingOrder(map)
+  assert.deepEqual([...order].sort(), map.nodes.map((n) => n.id).sort())
+  const area = new Map(map.areas.map((a) => [a.id, a]))
+  for (let i = 1; i < order.length; i++) {
+    const p = map.at.get(order[i - 1])!
+    const n = map.at.get(order[i])!
+    const [a, b] = [area.get(p.area)!, area.get(n.area)!]
+    if (a === b) assert.ok(n.y > p.y || (n.y === p.y && n.x > p.x), `${p.id} → ${n.id} within ${a.title}`)
+    else assert.ok(b.y > a.y || (b.y === a.y && b.x > a.x), `${a.title} → ${b.title}`)
+  }
+  assert.deepEqual(readingOrder(build(library(400, 9))), order, 'the same library gives the same order')
 })

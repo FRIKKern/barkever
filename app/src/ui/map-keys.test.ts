@@ -208,3 +208,75 @@ test('a map that has closed does not answer Escape, + or 0 any more', async (t) 
   assert.equal(left, 1, 'Escape after the map closed does not leave a second time')
   assert.deepEqual(errors, [])
 })
+
+// Every dot the keys can reach from the Tab stop: focus each dot reached so far and try every key on it.
+const WALK_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']
+async function reachable(): Promise<Set<string>> {
+  const start = focused()
+  const seen = new Set([start])
+  const todo = [start]
+  while (todo.length) {
+    const id = todo.pop()!
+    for (const k of WALK_KEYS) {
+      await focus(node(id))
+      await key(node(id), k)
+      const to = focused()
+      if (!seen.has(to)) (seen.add(to), todo.push(to))
+    }
+  }
+  return seen
+}
+
+// A small seeded random number source, so a failing layout can be found again.
+const seeded = (seed: number) => () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648)
+
+test('from the Tab stop the arrow keys, Home and End reach every dot (Harbor 4, Garden 3, no links)', async (t) => {
+  // Harbor's notes sort first, so the Tab stop is in Harbor; n10 is Garden's lower middle dot, which no arrow used to pick.
+  const notes = [...['h1', 'h2', 'h3', 'h4'].map((id) => note(id, id, 'nb1')), ...['n10', 'n11', 'n12'].map((id) => note(id, id, 'nb2'))]
+  await mount(t, {notes})
+  assert.equal(node('n10').getAttribute('transform'), 'translate(180 116)')
+  assert.notEqual(focused(), 'n10')
+  assert.deepEqual([...(await reachable())].sort(), notes.map((n) => n.id).sort())
+})
+
+test('from the Tab stop the arrow keys, Home and End reach every dot in 200 random libraries', async (t) => {
+  const rand = seeded(179)
+  const missed: string[] = []
+  for (let i = 0; i < 200; i++) {
+    const count = 1 + Math.floor(rand() * 14)
+    const books = 1 + Math.floor(rand() * 3)
+    const notes = Array.from({length: count}, (_, j) => note(`n${j}`, `Note ${j}`, rand() < 0.15 ? null : `nb${1 + Math.floor(rand() * books)}`))
+    for (const n of notes) if (rand() < 0.3) n.links.push(notes[Math.floor(rand() * count)].id)
+    const ui = await mount(t, {notes})
+    const got = await reachable()
+    const lost = notes.map((n) => n.id).filter((id) => !got.has(id))
+    if (lost.length) missed.push(`layout ${i} (${count} notes): ${lost.join(' ')}`)
+    await ui.unmount()
+  }
+  assert.deepEqual(missed, [])
+})
+
+test('Home and End go to the first and last dot in reading order, and the arrows stop at the ends', async (t) => {
+  const notes = [...['h1', 'h2', 'h3', 'h4'].map((id) => note(id, id, 'nb1')), ...['n10', 'n11', 'n12'].map((id) => note(id, id, 'nb2'))]
+  await mount(t, {notes})
+  const order: string[] = []
+  await key(node(focused()), 'Home')
+  for (let i = 0; i < notes.length; i++) (order.push(focused()), await key(node(focused()), 'ArrowRight'))
+  assert.equal(new Set(order).size, notes.length, `ArrowRight from Home visits every dot once: ${order.join(' ')}`)
+  assert.equal(focused(), order.at(-1), 'ArrowRight on the last dot stays put')
+  await key(node(focused()), 'Home')
+  assert.equal(focused(), order[0])
+  await key(node(focused()), 'ArrowLeft')
+  assert.equal(focused(), order[0], 'ArrowLeft on the first dot stays put')
+  await key(node(focused()), 'End')
+  assert.equal(focused(), order.at(-1))
+  // Reading order: the notebook nearer the top-left first, then each row left to right.
+  const at = (id: string) => node(id).getAttribute('transform')!.match(/translate\(([-\d.]+) ([-\d.]+)\)/)!.slice(1).map(Number)
+  for (let i = 1; i < order.length; i++) {
+    const [px, py] = at(order[i - 1])
+    const [x, y] = at(order[i])
+    const sameBook = notes.find((n) => n.id === order[i])!.notebook === notes.find((n) => n.id === order[i - 1])!.notebook
+    if (sameBook) assert.ok(y > py || (y === py && x > px), `${order[i - 1]} → ${order[i]} reads left to right, top to bottom`)
+  }
+  assert.match(q('#map-keys').textContent!, /Home and End/)
+})
