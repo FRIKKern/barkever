@@ -1,4 +1,11 @@
+import type {refresh} from '../lib/library'
+import type {createNote, makeDay} from '../replica/local'
+
 export type Made = {done: () => void; fail: (e: unknown, retry: () => void) => void}
+
+// What New note and Today write, read back and take as the time. The app passes nothing and gets the real ones; the
+// wiring test passes writes that fail, so it can see the failure reach the screen.
+export type Io = {createNote: typeof createNote; makeDay: typeof makeDay; refresh: typeof refresh; now: () => Date}
 
 export function attempt(steps: () => Promise<unknown>, on: Made): () => void {
   const run = () => void steps().then(on.done, (e: unknown) => on.fail(e, run))

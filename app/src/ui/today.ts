@@ -1,10 +1,11 @@
+import {useEffect, useRef} from 'react'
 import {useQueryClient} from '@tanstack/react-query'
 import {useNavigate} from '@tanstack/react-router'
 import {refresh} from '../lib/library'
 import {recorded} from '../lib/saver'
 import {today, type Day} from '../lib/today'
 import {makeDay} from '../replica/local'
-import {attempt, type Made} from './made'
+import {attempt, type Io, type Made} from './made'
 import type {World} from './world'
 
 export function madeDay(day: Day, there: boolean, make: (day: Day) => Promise<void> = makeDay): Promise<void> {
@@ -21,19 +22,21 @@ export function madeDay(day: Day, there: boolean, make: (day: Day) => Promise<vo
   })
 }
 
-export function useToday(w: World, onOpen: (id: string) => void, on: Made) {
+export function useToday(w: World, onOpen: (id: string) => void, on: Made, io: Pick<Io, 'makeDay' | 'refresh' | 'now'> = {makeDay, refresh, now: () => new Date()}) {
   const qc = useQueryClient()
   const navigate = useNavigate()
-  if (!today(new Date(), w.shelf)) return null
-  return () => {
-    const day = today(new Date(), w.shelf)!
-    attempt(
-      () =>
-        madeDay(day, w.links.byId.has(day.id))
-          .then(() => refresh(qc, [day.id]))
-          .then(() => navigate({to: '/', search: {n: day.id}}))
-          .then(() => onOpen(day.id)),
-      on,
-    )()
-  }
+  const seen = useRef(w)
+  useEffect(() => void (seen.current = w))
+  if (!today(io.now(), w.shelf)) return null
+  // The day is worked out again on every try. Try again after midnight opens the new day, as T would then, and so
+  // matches the notice, which says today's note; keeping the first day would open yesterday under that word.
+  return () =>
+    attempt(() => {
+      const day = today(io.now(), seen.current.shelf)
+      if (!day) return Promise.reject(new Error('there is no notebook for today’s note'))
+      return madeDay(day, seen.current.links.byId.has(day.id), io.makeDay)
+        .then(() => io.refresh(qc, [day.id]))
+        .then(() => navigate({to: '/', search: {n: day.id}}))
+        .then(() => onOpen(day.id))
+    }, on)()
 }
