@@ -1,5 +1,4 @@
 import {useSyncExternalStore} from 'react'
-import {dayKey} from '../lib/today'
 import {when} from '../lib/when'
 
 export const CHECK_MS = 60_000
@@ -7,24 +6,24 @@ const PAST_MIDNIGHT_MS = 50
 
 type Events = {addEventListener: (type: string, fn: () => void) => void; removeEventListener: (type: string, fn: () => void) => void}
 export type ClockEnv = {now: () => number; set: (fn: () => void, ms: number) => unknown; clear: (timer: unknown) => void; win?: Events; doc?: Events & {visibilityState?: string}}
-export type DayClock = {subscribe: (fn: () => void) => () => void; get: () => string}
+export type DayClock = {subscribe: (fn: () => void) => () => void; get: () => Date}
 
-const keyAt = (ms: number) => dayKey(new Date(ms))
-
-function untilMidnight(ms: number): number {
+const startOf = (ms: number, days = 0) => {
   const d = new Date(ms)
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime() - ms
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days)
 }
+
+const untilMidnight = (ms: number) => startOf(ms, 1).getTime() - ms
 
 export function dayClock(env: ClockEnv): DayClock {
   const listeners = new Set<() => void>()
-  let key = keyAt(env.now())
+  let start = startOf(env.now())
   let timer: unknown = null
 
   const check = () => {
-    const now = keyAt(env.now())
-    if (now === key) return
-    key = now
+    const now = startOf(env.now())
+    if (+now === +start) return
+    start = now
     for (const fn of [...listeners]) fn()
   }
   const arm = () => {
@@ -51,7 +50,7 @@ export function dayClock(env: ClockEnv): DayClock {
   return {
     subscribe(fn) {
       if (!listeners.size) {
-        key = keyAt(env.now())
+        start = startOf(env.now())
         env.win?.addEventListener('focus', back)
         env.doc?.addEventListener('visibilitychange', shown)
       }
@@ -64,7 +63,7 @@ export function dayClock(env: ClockEnv): DayClock {
         env.doc?.removeEventListener('visibilitychange', shown)
       }
     },
-    get: () => key,
+    get: () => start,
   }
 }
 
@@ -88,7 +87,7 @@ export function swapDayClock(c: DayClock): () => void {
 const subscribe = (fn: () => void) => clock().subscribe(fn)
 const get = () => clock().get()
 
-export const useDay = (): string => useSyncExternalStore(subscribe, get, get)
+export const useDay = (): Date => useSyncExternalStore(subscribe, get, get)
 
 export function When({at}: {at: string}) {
   useDay()
