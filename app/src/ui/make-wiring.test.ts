@@ -128,15 +128,15 @@ for (const close of ['Dismiss', 'Escape'] as const) {
     await settle()
     assert.equal(io.notes.length, 2)
     assert.ok(m.q('make-failed'), 'the notice stays up after the second failure')
-    assert.notEqual(document.getElementById('heard')!.firstChild, first, 'the second failure is said again')
-    assert.equal(document.activeElement, m.q('make-retry'))
+    assert.ok(document.getElementById('heard')!.firstChild !== first, 'the second failure is said again')
+    assert.ok(document.activeElement === m.q('make-retry'))
 
     if (close === 'Dismiss') {
       m.q('make-dismiss')!.focus()
       act(() => m.q('make-dismiss')!.click())
     } else act(() => void m.q('make-retry')!.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})))
     assert.equal(m.q('make-failed'), null)
-    assert.equal(document.activeElement, before)
+    assert.ok(document.activeElement === before)
     assert.deepEqual(m.elsewhere, [])
     await m.done()
   })
@@ -160,6 +160,109 @@ test('Today that cannot be written shows the notice; Try again after midnight op
   assert.deepEqual(m.went, [{to: '/', search: {n: 'note-day-2026-12-13'}}])
   assert.deepEqual(m.opened, ['note-day-2026-12-13'])
   assert.equal(m.q('make-failed'), null)
+  await m.done()
+})
+
+// Writes the test answers by hand: each call waits for the next answer in `answers`, true to land, false to fail.
+function gated(io: Fake) {
+  const answers: ((ok: boolean) => void)[] = []
+  io.createNote = async (n) => {
+    io.notes.push(n.id)
+    if (!(await new Promise<boolean>((r) => answers.push(r)))) throw quota()
+  }
+  // `which` picks a write still waiting, oldest first; the default answers the oldest.
+  return async (ok: boolean, which = 0) => {
+    act(() => answers.splice(which, 1)[0](ok))
+    await settle()
+  }
+}
+
+test('Try again pressed twice while the first is still writing writes once and says the failure once', async () => {
+  hush()
+  const io = fake()
+  const answer = gated(io)
+  const m = mount(io)
+  act(() => m.seen.capture!())
+  await settle()
+  await answer(false)
+  const first = document.getElementById('heard')!.firstChild
+  act(() => m.q('make-retry')!.click())
+  act(() => m.q('make-retry')!.click())
+  await settle()
+  assert.equal(io.notes.length, 2, 'the second press while writing does nothing')
+  await answer(false)
+  const second = document.getElementById('heard')!.firstChild
+  assert.ok(second !== first, 'the failed retry is said')
+  await settle()
+  assert.ok(document.getElementById('heard')!.firstChild === second, 'and said once')
+  act(() => m.q('make-retry')!.click())
+  await settle()
+  assert.equal(io.notes.length, 3, 'once the retry has answered, Try again works again')
+  await answer(true)
+  assert.equal(m.q('make-failed'), null)
+  await m.done()
+})
+
+test('an older New note that lands late does not hide a newer one that failed', async () => {
+  hush()
+  const io = fake()
+  const answer = gated(io)
+  const m = mount(io)
+  act(() => m.seen.capture!())
+  act(() => m.seen.capture!())
+  await settle()
+  assert.equal(io.notes.length, 2)
+  await answer(false, 1)
+  assert.ok(m.q('make-failed'), 'the newer note failed')
+  await answer(true)
+  assert.ok(m.q('make-failed'), 'the older note landing late does not take the newer failure off the screen')
+  assert.equal(m.at(), io.notes[0], 'the older note still opens')
+  act(() => m.q('make-retry')!.click())
+  await settle()
+  assert.deepEqual(io.notes.slice(2), [io.notes[1]], 'Try again is for the newer note')
+  await answer(true)
+  assert.equal(m.q('make-failed'), null, 'the newer note landing clears it')
+  await m.done()
+})
+
+test('Today that lands after you moved focus elsewhere opens the note but leaves focus where you put it', async () => {
+  const io = fake()
+  const answers: (() => void)[] = []
+  io.makeDay = async (day: Day) => {
+    io.days.push(day.id)
+    await new Promise<void>((r) => answers.push(r))
+  }
+  const m = mount(io)
+  document.getElementById('new')!.focus()
+  act(() => m.seen.openToday!())
+  await settle()
+  const search = document.getElementById('search')!
+  search.focus()
+  act(() => answers.shift()!())
+  await settle()
+  assert.equal(m.at(), 'note-day-2026-12-12', 'the note still opens')
+  assert.deepEqual(m.opened, [], 'but the note body does not take focus')
+  assert.ok(document.activeElement === search)
+
+  act(() => m.seen.openToday!())
+  await settle()
+  act(() => answers.shift()!())
+  await settle()
+  assert.deepEqual(m.opened, ['note-day-2026-12-12'], 'with focus left where T was pressed, the body takes it as before')
+  await m.done()
+})
+
+test('Dismiss pressed with the mouse while focus is elsewhere leaves focus there', async () => {
+  hush()
+  const m = mount(fake({notes: [false]}))
+  document.getElementById('new')!.focus()
+  act(() => m.seen.capture!())
+  await settle()
+  const search = document.getElementById('search')!
+  search.focus()
+  act(() => m.q('make-dismiss')!.click())
+  assert.equal(m.q('make-failed'), null)
+  assert.ok(document.activeElement === search)
   await m.done()
 })
 

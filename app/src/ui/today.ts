@@ -22,6 +22,13 @@ export function madeDay(day: Day, there: boolean, make: (day: Day) => Promise<vo
   })
 }
 
+// The write can take a while. If the reader put focus somewhere else meanwhile (typing in search, say), the note
+// still opens but focus stays where they put it.
+const stayed = (from: Element | null) => {
+  const now = document.activeElement
+  return !now || now === document.body || now === from
+}
+
 export function useToday(w: World, onOpen: (id: string) => void, on: Made, io: Pick<Io, 'makeDay' | 'refresh' | 'now'> = {makeDay, refresh, now: () => new Date()}) {
   const qc = useQueryClient()
   const navigate = useNavigate()
@@ -34,9 +41,10 @@ export function useToday(w: World, onOpen: (id: string) => void, on: Made, io: P
     attempt(() => {
       const day = today(io.now(), seen.current.shelf)
       if (!day) return Promise.reject(new Error('there is no notebook for today’s note'))
+      const from = document.activeElement
       return madeDay(day, seen.current.links.byId.has(day.id), io.makeDay)
         .then(() => io.refresh(qc, [day.id]))
         .then(() => navigate({to: '/', search: {n: day.id}}))
-        .then(() => onOpen(day.id))
+        .then(() => stayed(from) && onOpen(day.id))
     }, on)()
 }

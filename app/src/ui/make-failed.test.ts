@@ -99,9 +99,9 @@ test('a failed new note says so on screen with Try again, and the single body re
   assert.equal(retried, 1)
   quiet(() => act(() => made('note').fail(quota(), () => retried++)))
   assert.equal(region().length, 1)
-  assert.notEqual(region()[0].firstChild, first, 'a second failure is a second message, even with the same words')
+  assert.ok(region()[0].firstChild !== first, 'a second failure is a second message, even with the same words')
   assert.equal(region()[0].textContent, 'Couldn’t make a new note: this device is out of storage. Free some space, then try again.')
-  assert.equal(document.activeElement, q('make-retry'), 'focus stays on Try again while it fails again')
+  assert.ok(document.activeElement === q('make-retry'), 'focus stays on Try again while it fails again')
 
   act(() => made('note').done())
   assert.equal(q('make-failed'), null)
@@ -118,7 +118,7 @@ test('Dismiss and Escape put focus back where it was before the failure', async 
   q('make-dismiss')!.focus()
   act(() => q('make-dismiss')!.click())
   assert.equal(q('make-failed'), null)
-  assert.equal(document.activeElement, before)
+  assert.ok(document.activeElement === before)
 
   quiet(() => act(() => made('today').fail(new Error('blocked'), () => {})))
   before.remove()
