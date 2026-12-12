@@ -83,7 +83,7 @@ test(`with ${HISTORY_EVENTS} events of history, a save typed right after a reloa
 
 test(`a replica last in sync before all ${HISTORY_EVENTS} events still saves in under ${BUDGET_MS} ms while it replays them`, async ({context}) => {
   const page = await context.newPage()
-  const replays = page.waitForRequest((r) => r.url().endsWith('/api/listen?since=0'))
+  const replays = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/listen' && new URL(r.url()).searchParams.get('since') === '0')
   expect(await firstSaveAfterReload(page, () => rewindTo(page, 0))).toBeLessThan(BUDGET_MS)
   await replays
 })

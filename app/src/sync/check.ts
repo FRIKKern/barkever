@@ -1,4 +1,5 @@
 import {accountMoved} from '../lib/local-copy'
+import type {Moved} from '../server/session'
 import {replicaKey} from '../replica/db'
 import {casOn, knownRevs, settle} from '../replica/settle'
 import {notify} from '../replica/bus'
@@ -14,6 +15,18 @@ const TYPES: DocType[] = ['notebook', 'note']
 // asks for everything in one pull that runs out of time every attempt and leaves the replica empty.
 export const PULL_BATCH = 200
 
+function elsewhere(replica: string | null): never {
+  accountMoved(replica)
+  throw new Error('Barkpark answered for another account')
+}
+
+const isMoved = (reply: unknown): reply is Moved => !!reply && typeof reply === 'object' && 'moved' in reply
+
+export function forThisAccount<T>(reply: T | Moved): T {
+  if (isMoved(reply)) elsewhere(reply.moved)
+  return reply as T
+}
+
 const synced = (known: Map<string, string | undefined>) => [...known.values()].filter((rev) => rev !== undefined).length
 
 async function settleFresh(type: DocType, ids: string[], applied: Set<string>, parent?: AbortSignal): Promise<void> {
@@ -25,7 +38,7 @@ async function settleBatch(type: DocType, ids: string[], applied: Set<string>, p
   parent?.throwIfAborted()
   const known = await knownRevs(type)
   const requested = new Set(ids)
-  const rows = await withSyncDeadline(parent, (signal) => pullDocs({data: {type, ids}, signal}))
+  const rows = forThisAccount(await withSyncDeadline(parent, (signal) => pullDocs({data: {type, ids, replica: replicaKey()}, signal})))
   if (!Array.isArray(rows)) throw new Error('Barkpark returned unexpected documents')
   const docs = new Map<string, Doc>()
   for (const row of rows) {
@@ -56,10 +69,7 @@ export async function check({onlyIfCountsDiffer = false, signal}: {onlyIfCountsD
     if (local.every(Boolean)) return
   }
   const manifest = await withSyncDeadline(signal, (signal) => pullManifest({signal}))
-  if (manifest.replica !== replicaKey()) {
-    accountMoved(manifest.replica)
-    throw new Error('Barkpark answered for another account')
-  }
+  if (manifest.replica !== replicaKey()) elsewhere(manifest.replica)
   const wanted: [string, DocType][] = []
   for (const type of TYPES) {
     const known = await knownRevs(type)
