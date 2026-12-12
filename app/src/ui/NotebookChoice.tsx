@@ -6,7 +6,8 @@ import type {World} from './world'
 
 export type MoveWrite = (from: string | null, to: string) => Promise<true | undefined>
 
-type Run = {busy: boolean; want?: string; passed: Set<string | null>}
+// `at` is the last move this device confirmed. Until the note is drawn again, the note shown is older than that.
+type Run = {busy: boolean; want?: string; passed: Set<string | null>; at?: string}
 
 // A closed select changes on every arrow key or typed letter, so a keyboard pass through the list is many picks.
 // One move is written at a time and the newest pick follows it; picks in between are never written.
@@ -37,19 +38,19 @@ export function NotebookChoice({w, note, write}: {w: World; note: Note; write: M
 
   useEffect(() => {
     const r = run.current
+    if (!r.passed.has(at)) r.at = undefined
     if (!r.busy && r.want !== undefined && (at === r.want || !r.passed.has(at))) settle()
   }, [at])
 
   async function follow() {
     const r = run.current
     r.busy = true
-    let from = live.current.at
     let to: string
     let ok: true | undefined
     do {
       to = r.want!
-      ok = await live.current.write(from, to).catch(() => undefined)
-      if (ok) r.passed.add((from = to))
+      ok = await live.current.write(r.at ?? live.current.at, to).catch(() => undefined)
+      if (ok) r.passed.add((r.at = to))
     } while (r.want !== to)
     r.busy = false
     if (!alive.current) return

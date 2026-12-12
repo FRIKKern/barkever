@@ -7,6 +7,7 @@ import {Window} from 'happy-dom'
 import {register} from 'tsx/esm/api'
 import type {Note} from '../lib/model.ts'
 import {shelve} from '../lib/notebooks.ts'
+import type {NoteDoc} from '../replica/note.ts'
 import type {World} from './world.ts'
 
 class Quiet extends BroadcastChannel {
@@ -21,6 +22,8 @@ const unregister = register()
 const {createRoot} = await import('react-dom/client')
 const {NotebookPick} = await import('./Organize.tsx')
 const {nameReplica} = await import('../replica/db.ts')
+const {mergeLocal} = await import('../replica/merge.ts')
+const {move} = await import('../replica/organize.ts')
 await unregister()
 nameReplica('barkever-notebook-pick-test')
 const router = createRouter({routeTree: createRootRoute(), history: createMemoryHistory()})
@@ -93,6 +96,63 @@ test('a keyboard pass through the list writes one move at a time, skips the note
   assert.equal(v.spoken(), 1)
   assert.equal(v.select().value, 'd')
   assert.equal(v.calls.length, 2)
+})
+
+test('a pick right after a saved move, before the note is drawn again, moves from where the note now is', async (t) => {
+  const v = await start(t, 'a')
+  await v.pick('b')
+  await v.answer(0, true)
+  await v.pick('c')
+  assert.deepEqual(v.calls, [['a', 'b'], ['b', 'c']])
+  await v.answer(1, true)
+  assert.equal(v.said(), 'Moved to Ideas.')
+
+  await v.show('b')
+  assert.equal(v.select().value, 'c', 'the late redraw of the first move does not undo the newer one')
+  await v.pick('d')
+  assert.deepEqual(v.calls.at(-1), ['c', 'd'])
+})
+
+test('a quick second pick, saved through the replica merge, makes no conflict copy of the user’s own move', async (t) => {
+  const v = await start(t, 'a')
+  await v.pick('b')
+  await v.answer(0, true)
+  await v.pick('c')
+  await v.answer(1, true)
+  const AT = '2026-12-12T22:00:00.000Z'
+  const synced: NoteDoc = {_id: 'n1', _type: 'note', _rev: 'r0', title: 'A note', notebook: {_type: 'reference', _ref: 'a'}, tags: [], links: [], body: {blocks: []}}
+  const saved = v.calls.reduce((n, [from, to], i) => mergeLocal(n, ...move(n, from, to), AT, `local-${i}`, 'A', synced), synced)
+  assert.equal(saved.notebook?._ref, 'c')
+  assert.deepEqual(saved.conflicts ?? [], [])
+})
+
+test('a move made elsewhere after a saved move takes over: the next pick moves from there', async (t) => {
+  const v = await start(t, 'a')
+  await v.pick('b')
+  await v.answer(0, true)
+  await v.show('c')
+  assert.equal(v.select().value, 'c')
+  await v.pick('d')
+  assert.deepEqual(v.calls, [['a', 'b'], ['c', 'd']])
+})
+
+test('a move made elsewhere while a pass saves is newer than the last saved move: after a failed step the pass moves from there', async (t) => {
+  const v = await start(t, 'a')
+  await v.pick('b')
+  await v.pick('c')
+  await v.answer(0, true)
+  await v.show('d')
+  await v.pick('d1')
+  await v.answer(1, undefined)
+  assert.deepEqual(v.calls, [['a', 'b'], ['b', 'c'], ['d', 'd1']])
+})
+
+test('a move back to the old notebook made elsewhere, between a saved move and its redraw, shows after the next change to the note', {todo: 'the notebook never changes from where it was drawn, so nothing tells the picker; needs an ordering signal on the note that a stale snapshot cannot fake'}, async (t) => {
+  const v = await start(t, 'a')
+  await v.pick('b')
+  await v.answer(0, true)
+  await v.show('a')
+  assert.equal(v.select().value, 'a')
 })
 
 test('choosing the notebook already shown writes nothing', async (t) => {
