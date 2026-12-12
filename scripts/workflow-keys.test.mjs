@@ -241,8 +241,8 @@ const e2eReaders = (files) =>
   }).sort();
 const fromMain = (github) => Function("github", `return ${GATE.slice(3, -2).replaceAll("==", "===")}`)(github);
 
-test("only ci's e2e and mac-bridge jobs name an e2e credential, and they reach them through the e2e environment", () => {
-  assert.deepEqual(e2eReaders(here.files), ["ci.yml e2e", "ci.yml mac-bridge", "j10.yml j10"]);
+test("only ci's e2e, j10 and the mac-bridge workflow's mac-bridge jobs name an e2e credential, and they reach them through the e2e environment", () => {
+  assert.deepEqual(e2eReaders(here.files), ["ci.yml e2e", "j10.yml j10", "mac-bridge.yml mac-bridge"]);
   const ci = load(here.files["ci.yml"]);
   const { "e2e-gate": gate, e2e } = ci.jobs;
   assert.equal(e2e.environment, "e2e");
@@ -304,16 +304,28 @@ test("e2e fails on a missing secret, names a unique dataset, refuses unless prod
 
 test("mac-bridge runs the Mac Ask and AI Edit specs only nightly or on a dispatch from main, unsigned on hosted macos-15, then closes Electron and deletes its dataset whatever happened", () => {
   const ci = load(here.files["ci.yml"]);
-  const job = ci.jobs["mac-bridge"];
+  const text = here.files["mac-bridge.yml"];
+  const bridge = load(text);
+  assert.equal("mac-bridge" in ci.jobs, false, "mac-bridge lives in mac-bridge.yml, not ci.yml");
+  assert.deepEqual(bridge.on, { schedule: [{ cron: "17 2 * * *" }], workflow_dispatch: null });
+  assert.deepEqual(bridge.permissions, { contents: "read" });
+  assert.deepEqual(Object.keys(bridge.jobs), ["e2e-gate", "mac-bridge"]);
+  assert.doesNotMatch(text, /event_name|inputs\.|ref_name|secrets: inherit/);
+  const [gateStep] = bridge.jobs["e2e-gate"].steps;
+  assert.equal(bridge.jobs["e2e-gate"].outputs.run, `\${{ steps.${gateStep.id}.outputs.run }}`);
+  assert.equal(gateStep.env.FROM_MAIN, GATE);
+  assert.equal(gateStep.run.split("run=true").length, 2);
+  assert.equal(JSON.stringify(bridge.jobs["e2e-gate"]).includes("secrets"), false);
+  const job = bridge.jobs["mac-bridge"];
   assert.equal(job.environment, "e2e");
   assert.equal(job.needs, "e2e-gate");
-  assert.equal(job.if, "needs.e2e-gate.outputs.run == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')");
+  assert.equal(job.if, "needs.e2e-gate.outputs.run == 'true'");
   assert.deepEqual(job.permissions, { contents: "read" });
   assert.equal(job["runs-on"], "macos-15");
   assert.ok(job["timeout-minutes"] <= 30, String(job["timeout-minutes"]));
   assert.deepEqual(job.concurrency, { group: "e2e-mac-bridge", "cancel-in-progress": false });
   assert.deepEqual(job.env, { ELECTRON_SKIP_BINARY_DOWNLOAD: "0", BARKPARK_URL: "https://guerrilla.barkpark.cloud", BARKPARK_WORKSPACE: "barkever-test", BARKPARK_PROJECT: "default", BARKEVER_E2E_TRACE: "1" });
-  assert.deepEqual(keyReasons(ci, job), []);
+  assert.deepEqual(keyReasons(bridge, job), []);
   assert.doesNotMatch(JSON.stringify(job), /release|electron-builder|mac\/scripts\/(?:build|sign|rehearse)|keychain|CSC_|cache/i);
   const { steps } = job;
   const at = (run) => steps.findIndex((step) => step.run === run);
@@ -390,6 +402,6 @@ test("a pull request job that reaches an e2e credential any way is caught", () =
     "    steps:\n      - env: { K: '${{ secrets.BARKEVER_E2E_PASSWORD }}' }\n        run: echo\n",
     "    steps:\n      - env: { K: \"${{ secrets['BARKEVER_E2E_BARKPARK_TOKEN'] }}\" }\n        run: echo\n",
     "    steps:\n      - env: { K: '${{ toJSON(secrets) }}' }\n        run: echo\n",
-  ]) assert.deepEqual(e2eReaders(pr(body)), ["ci.yml e2e", "ci.yml mac-bridge", "j10.yml j10", "pr.yml leak"], body);
-  assert.deepEqual(e2eReaders(withFile("pr.yml", "on: pull_request\njobs:\n  leak:\n    uses: ./.github/workflows/ci.yml\n    secrets: inherit\n")), ["ci.yml e2e", "ci.yml mac-bridge", "j10.yml j10", "pr.yml leak"]);
+  ]) assert.deepEqual(e2eReaders(pr(body)), ["ci.yml e2e", "j10.yml j10", "mac-bridge.yml mac-bridge", "pr.yml leak"], body);
+  assert.deepEqual(e2eReaders(withFile("pr.yml", "on: pull_request\njobs:\n  leak:\n    uses: ./.github/workflows/ci.yml\n    secrets: inherit\n")), ["ci.yml e2e", "j10.yml j10", "mac-bridge.yml mac-bridge", "pr.yml leak"]);
 });
