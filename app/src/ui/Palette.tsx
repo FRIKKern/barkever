@@ -2,6 +2,7 @@ import {useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as React
 import {hitLine, snippet, UNTITLED} from '../lib/model'
 import {rank, type Pick} from '../lib/palette'
 import type {Search} from '../lib/scope'
+import {terms} from '../lib/search'
 import {Icon} from './icons'
 import {highlight, marker} from './NoteList'
 import type {World} from './world'
@@ -54,6 +55,20 @@ const ICONS = {new: 'plus', today: 'day', tasks: 'tasks', map: 'map', all: 'note
 const KIND = {command: 'Command', notebook: 'Notebook', tag: 'Tag', note: 'Note'}
 const STEP: Record<string, number> = {ArrowDown: 1, ArrowUp: -1}
 const CTRL_STEP: Record<string, number> = {n: 1, p: -1}
+const ANNOUNCE_AFTER_MS = 300
+
+const nothing = (q: string) => `Nothing matches “${q}”.`
+const heard = (q: string, count: number) => (count ? `${count} result${count === 1 ? '' : 's'} for “${q}”.` : nothing(q))
+
+function useSettled(text: string) {
+  const [said, setSaid] = useState({text: '', alternate: false})
+  useEffect(() => {
+    if (!text) return setSaid((was) => (was.text ? {...was, text: ''} : was))
+    const timer = setTimeout(() => setSaid((was) => ({text, alternate: !was.alternate})), ANNOUNCE_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [text])
+  return said
+}
 
 type Props = {w: World; s: Search; canNew: boolean; onPick: (p: Pick) => void; onClose: () => void}
 
@@ -65,17 +80,20 @@ export function Palette({w, s, canNew, onPick, onClose}: Props) {
   const re = useMemo(() => marker(marks), [marks])
   const i = Math.min(at, picks.length - 1)
   const active = picks[i]
-  const opt = (k: number) => `${id}-${k}`
-  const recent = !q.trim()
+  const opt = (p: Pick) => `${id}-${encodeURIComponent(p.key)}`
+  const typed = q.trim()
+  const recent = !terms(q).length
+  const empty = !picks.length
+  const said = useSettled(recent ? '' : heard(typed, picks.length))
 
-  useEffect(() => void document.getElementById(opt(i))?.scrollIntoView({block: 'nearest'}), [i, picks])
+  useEffect(() => void (active && document.getElementById(opt(active))?.scrollIntoView({block: 'nearest'})), [active])
 
   const onKey = (e: ReactKey<HTMLInputElement>) => {
     e.stopPropagation()
     if (e.nativeEvent.isComposing) return
     const step = STEP[e.key] ?? (e.ctrlKey && !e.metaKey ? CTRL_STEP[e.key] : undefined)
-    if (step) (e.preventDefault(), setAt((i + step + picks.length) % picks.length))
-    else if (e.key === 'Enter' && active) (e.preventDefault(), onPick(active))
+    if (step) (e.preventDefault(), empty || setAt((i + step + picks.length) % picks.length))
+    else if (e.key === 'Enter') (e.preventDefault(), active && onPick(active))
     else if (e.key === 'Escape') (e.preventDefault(), onClose())
     else if (e.key === 'Tab') e.preventDefault()
   }
@@ -89,9 +107,9 @@ export function Palette({w, s, canNew, onPick, onClose}: Props) {
           <input
             autoFocus
             role="combobox"
-            aria-expanded="true"
+            aria-expanded={!empty}
             aria-controls={`${id}-list`}
-            aria-activedescendant={active && opt(i)}
+            aria-activedescendant={active && opt(active)}
             aria-autocomplete="list"
             aria-label="Go to a note, notebook, tag or command"
             placeholder="Notes, notebooks, tags, commands"
@@ -104,11 +122,14 @@ export function Palette({w, s, canNew, onPick, onClose}: Props) {
           />
           <kbd aria-hidden>esc</kbd>
         </label>
-        <div className="pal-list" role="listbox" id={`${id}-list`} aria-label="Results">
+        <div className="search-status" role="status" aria-atomic="true">{said.alternate ? '' : said.text}</div>
+        <div className="search-status" role="status" aria-atomic="true">{said.alternate ? said.text : ''}</div>
+        {empty && <div className="empty pal-empty" data-testid="palette-empty">{nothing(typed)}</div>}
+        <div className="pal-list" role="listbox" id={`${id}-list`} aria-label="Results" hidden={empty}>
           {picks.map((p, k) => (
             <div
               key={p.key}
-              id={opt(k)}
+              id={opt(p)}
               role="option"
               aria-selected={k === i}
               className={`pal-row${k === i ? ' on' : ''}`}
