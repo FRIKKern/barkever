@@ -6,7 +6,7 @@ import {register} from 'tsx/esm/api'
 import type {Made} from './made.ts'
 import type {Making} from './MakeFailed.tsx'
 
-const unregister = register()
+const unregister = register({tsconfig: new URL('../../tsconfig.json', import.meta.url).pathname})
 const {madeDay} = await import('./today.ts')
 
 const win = new Window({url: 'http://localhost/', settings: {disableCSSFileLoading: true, disableJavaScriptEvaluation: true}})
