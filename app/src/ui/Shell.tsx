@@ -8,9 +8,7 @@ import type {Pick} from '../lib/palette'
 import {useReach} from '../lib/online'
 import {scopeName, visibleNotes, type Search} from '../lib/scope'
 import {prepare} from '../lib/search'
-import {useCapture} from './capture'
-import {useToday} from './today'
-import {useMaking} from './MakeFailed'
+import {useMakers} from './makers'
 import {dropBlankDrafts, dropIfBlank} from '../replica/drop'
 import {restoreNote} from '../replica/local'
 import {recorded} from '../lib/saver'
@@ -53,9 +51,8 @@ export function Shell({s}: {s: Search}) {
   const boardRef = useRef<BoardHandle>(null)
   const trashRef = useRef<TrashHandle>(null)
   const [moved, setMoved] = useState<string>()
-  const making = useMaking(() => list.current?.search())
-  const capture = useCapture(w, s, making.made('note'))
-  const openToday = useToday(w, (id) => setFocusBody({id}), making.made('today'))
+  const making = useMakers(w, s, {onToday: (id) => setFocusBody({id}), elsewhere: () => list.current?.search()})
+  const {capture, openToday} = making
   const back = useBackStep(s)
   const navigate = useNavigate()
   const leaveMap = useLeaveView(s)
