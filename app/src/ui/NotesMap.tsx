@@ -6,6 +6,7 @@ import type {Search} from '../lib/scope'
 import {sizePx} from '../styles/tokens'
 import {Icon} from './icons'
 import {MapCard} from './MapCard'
+import {nodeName, zoomWords} from './map-words'
 import {clampStep, useGestures, zoomAt, type View} from './map-gestures'
 import type {World} from './world'
 
@@ -16,6 +17,9 @@ const ONE = ZOOMS.indexOf(1)
 const MARGIN = 48
 const CARD_ROOM = sizePx('w-tip') + 2 * MARGIN
 const WIDE = 900
+// At phone width the card sits over the bottom of the map (map.css @media 700px); a focused dot must stay above it.
+const NARROW = 700
+const CARD_TALL = 180
 const ARROWS: Record<string, [number, number]> = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}
 const kept = new Map<number, View>()
 
@@ -56,6 +60,9 @@ export function NotesMap({w, onLeave, from}: Props) {
   const [view, setView] = useState<View | null>(null)
   const [hover, setHover] = useState<string | null>(null)
   const [focus, setFocus] = useState<string | null>(from ?? null)
+  const [home, setHome] = useState<string | null>(from ?? null)
+  const [asked, setAsked] = useState<{fit: boolean} | null>(null)
+  const [said, setSaid] = useState('')
   const {onPointerDown, dragged} = useGestures(svg, view, setView)
   const lit = hover ?? focus
   const k = ZOOMS[view?.step ?? ONE]
@@ -76,12 +83,18 @@ export function NotesMap({w, onLeave, from}: Props) {
     if (size) placedEmpty.current = empty
   }, [size, empty])
   useEffect(() => void (view && !empty && kept.set(at, view)), [view, at])
+  const tabStop = home && map.at.has(home) ? home : (map.nodes[0]?.id ?? null)
   useEffect(() => {
-    if (view && focus) svg.current?.querySelector<SVGGElement>(`[data-id="${CSS.escape(focus)}"]`)?.focus({preventScroll: true})
+    // Notes can arrive after the map opens (first sync). Only bring focus in if it is still nowhere or already on a dot: never take it from the bar.
+    const on = document.activeElement
+    const free = !on || on === document.body || !!(on instanceof Element && svg.current?.contains(on))
+    const to = focus && map.at.has(focus) ? focus : tabStop
+    if (view && to && free) svg.current?.querySelector<SVGGElement>(`[data-id="${CSS.escape(to)}"]`)?.focus({preventScroll: true})
   }, [!view, empty])
+  useEffect(() => void (asked && view && setSaid(zoomWords(view.step, asked.fit))), [asked])
 
-  const zoomBy = (d: number) => size && setView((v) => v && zoomAt(v, v.step + d, {x: size.w / 2, y: size.h / 2}))
-  const fitAll = () => size && setView(fit(map, size))
+  const zoomBy = (d: number) => size && (setView((v) => v && zoomAt(v, v.step + d, {x: size.w / 2, y: size.h / 2})), setAsked({fit: false}))
+  const fitAll = () => size && (setView(fit(map, size)), setAsked({fit: true}))
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (typingIn(e.target) || e.metaKey || e.ctrlKey || e.altKey) return
@@ -102,8 +115,11 @@ export function NotesMap({w, onLeave, from}: Props) {
       if (!v) return v
       const x = n.x * ZOOMS[v.step] + v.x
       const y = n.y * ZOOMS[v.step] + v.y
-      const inside = x > MARGIN && x < size.w - MARGIN && y > MARGIN && y < size.h - MARGIN
-      return inside ? v : centreOn(map, size, id, v.step)
+      const below = size.w <= NARROW ? Math.max(cardTall(), CARD_TALL) + MARGIN : MARGIN
+      const inside = x > MARGIN && x < size.w - MARGIN && y > MARGIN && y < size.h - below
+      if (inside) return v
+      const c = centreOn(map, size, id, v.step)
+      return c && {...c, y: c.y + (MARGIN - below) / 2}
     })
   }
   const onKey = (e: KeyboardEvent) => {
@@ -114,10 +130,13 @@ export function NotesMap({w, onLeave, from}: Props) {
     if (ARROWS[e.key]) e.preventDefault()
     if (next) svg.current?.querySelector<SVGGElement>(`[data-id="${CSS.escape(next)}"]`)?.focus({preventScroll: true})
   }
+  const cardTall = () => svg.current?.parentElement?.querySelector<HTMLElement>('.map-card')?.offsetHeight ?? 0
   const onFocus = (e: SyntheticEvent) => {
     const id = idOf(e.target)
     setFocus(id)
-    if (id) reveal(id)
+    // The last thing you did wins: a keyboard move takes the card and ring from wherever the pointer happens to rest.
+    setHover(null)
+    if (id) (setHome(id), reveal(id))
   }
 
   const areas = useMemo(
@@ -133,11 +152,11 @@ export function NotesMap({w, onLeave, from}: Props) {
   const nodes = useMemo(
     () =>
       map.nodes.map((n) => (
-        <g key={n.id} className="mp-node" data-id={n.id} transform={`translate(${n.x} ${n.y})`} role="button" tabIndex={0} aria-label={w.links.title(n.id)} data-testid="map-node">
+        <g key={n.id} className="mp-node" data-id={n.id} transform={`translate(${n.x} ${n.y})`} role="button" tabIndex={n.id === tabStop ? 0 : -1} aria-label={nodeName(w, n.id)} data-testid="map-node">
           <circle r={radius(n.r)} style={{fill: w.shelf.colour(n.area || null)}} />
         </g>
       )),
-    [map, k, w.shelf],
+    [map, k, w.shelf, w.links, tabStop],
   )
   const litEdges = useMemo(() => (lit ? map.edges.filter(([a, b]) => a === lit || b === lit) : []), [map, lit])
   const labels = useMemo(() => mapLabels(map, k, lit ? [lit] : []), [map, k, lit])
@@ -162,18 +181,21 @@ export function NotesMap({w, onLeave, from}: Props) {
           {map.nodes.length} notes · {map.areas.length} notebooks · {w.links.total} links
         </span>
         <div className="map-zoom">
-          <button className="icon-btn" onClick={() => zoomBy(-1)} aria-label="Zoom out" disabled={view?.step === 0}>
+          <button className="icon-btn" onClick={() => zoomBy(-1)} aria-label="Zoom out" aria-disabled={view?.step === 0} data-testid="map-zoom-out">
             −
           </button>
           <span className="pct" data-testid="map-zoom">
             {Math.round(k * 100)}%
           </span>
-          <button className="icon-btn" onClick={() => zoomBy(1)} aria-label="Zoom in" disabled={view?.step === ZOOMS.length - 1}>
+          <button className="icon-btn" onClick={() => zoomBy(1)} aria-label="Zoom in" aria-disabled={view?.step === ZOOMS.length - 1} data-testid="map-zoom-in">
             +
           </button>
-          <button className="btn" onClick={fitAll}>
+          <button className="btn" onClick={fitAll} aria-label="Fit all notes" data-testid="map-fit">
             Fit
           </button>
+          <span className="heard" role="status" data-testid="map-said">
+            {said}
+          </span>
         </div>
       </div>
       <svg
@@ -181,6 +203,7 @@ export function NotesMap({w, onLeave, from}: Props) {
         className={`map-svg${lit ? ' lit' : ''}`}
         role="group"
         aria-label="All notes by notebook"
+        aria-describedby="map-keys"
         onPointerDown={onPointerDown}
         onPointerOver={(e) => setHover(idOf(e.target))}
         onPointerLeave={() => setHover(null)}
@@ -229,7 +252,7 @@ export function NotesMap({w, onLeave, from}: Props) {
       </svg>
       {empty && <div className="map-empty">No notes yet. Press N for a new one.</div>}
       {litNote && <MapCard w={w} note={litNote} />}
-      <div className="map-hint">Scroll or pinch to zoom · drag to pan · arrows move · Enter opens</div>
+      <div className="map-hint" id="map-keys">Scroll or pinch to zoom · drag to pan · arrows move · Enter opens</div>
     </section>
   )
 }

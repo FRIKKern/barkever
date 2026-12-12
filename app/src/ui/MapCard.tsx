@@ -5,7 +5,8 @@ import type {World} from './world'
 export function MapCard({w, note}: {w: World; note: Note}) {
   const path = w.shelf.path(note.notebook)
   return (
-    <div className="map-card" data-testid="map-card" aria-live="polite">
+    // The card is for the eye. The focused dot's name already says all of it, so a screen reader hears it once, not twice.
+    <div className="map-card" data-testid="map-card" aria-hidden="true">
       <span className="nbline">
         <span className="dot" style={{background: w.shelf.colour(note.notebook)}} />
         {path.length ? path.join(' › ') : 'No notebook'} · {when(note.updatedAt)}
