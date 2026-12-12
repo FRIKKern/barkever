@@ -209,6 +209,24 @@ test('a pane that mounts after another tab finished the first sync reads it from
   }
 })
 
+test('a pane already open switches when another tab finishes the first sync, without a remount', async () => {
+  const device = newDevice('other-tab')
+  use(device)
+  const root = mountEarly(() => {})
+  try {
+    await settle()
+    assert.equal(line(), 'Notes from Barkpark are still arriving.')
+    // The other tab writes the mark to the shared IndexedDB and tells every tab; nothing in this tab calls markSynced.
+    device.stores.meta.set('synced', true)
+    const other = new BroadcastChannel('barkever-first-sync')
+    other.postMessage(true)
+    other.close()
+    await becomes('No notes yet.')
+  } finally {
+    act(() => root.unmount())
+  }
+})
+
 test('a cursor saved a minute into the first catch-up does not settle a pane that remounts in the same tab', async () => {
   const device = newDevice('remount-mid-pull')
   use(device)
