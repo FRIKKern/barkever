@@ -7,6 +7,8 @@
   },
   "scripts": {
     "dev": "vite dev --port 3000 --strictPort",
+    "dev:standin": "BARKEVER_STANDIN=1 node --experimental-strip-types --no-warnings scripts/dev-standin.ts",
+    "standin": "BARKEVER_STANDIN=1 node --experimental-strip-types --no-warnings scripts/dev-standin.ts --no-app",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 3000 --strictPort",
     "test": "node ../scripts/own-tmp.mjs --deadline=1200000 node --test --test-timeout=300000 --experimental-strip-types src/*/*.test.ts scripts/*.test.ts e2e/*.test.ts",

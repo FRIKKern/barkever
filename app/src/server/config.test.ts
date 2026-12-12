@@ -23,3 +23,14 @@ test('Barkpark Cloud defaults to its https origin and refuses plain http outside
   const test = barkparkConfig({...e2e, BARKPARK_CLOUD_URL: 'http://127.0.0.1:8124'})
   assert.deepEqual([test.cloud, test.workspace], ['http://127.0.0.1:8124', 'barkever-test'])
 })
+
+test('the stand-in Barkpark needs its dev flag, its own dataset and a loopback origin, and never runs in production', () => {
+  const standin = {BARKEVER_STANDIN: '1', BARKPARK_DATASET: 'standin', BARKPARK_URL: 'http://127.0.0.1:18300'}
+  assert.equal(barkparkConfig(standin).base, 'http://127.0.0.1:18300/w/barkever/p/default')
+  assert.throws(() => barkparkConfig({...standin, BARKEVER_STANDIN: undefined}), /BARKEVER_STANDIN=1/)
+  assert.throws(() => barkparkConfig({...standin, BARKPARK_DATASET: 'fixtures'}), /standin dataset/)
+  assert.throws(() => barkparkConfig({...standin, BARKPARK_URL: 'https://barkpark.invalid'}), /on this machine/)
+  for (const flag of [{NODE_ENV: 'production'}, {VERCEL: '1'}]) assert.throws(() => barkparkConfig({...standin, ...flag}), /local dev only/, JSON.stringify(flag))
+  const e2e = {BARKEVER_E2E: '1', BARKPARK_WORKSPACE: 'barkever-test', BARKPARK_PROJECT: 'default', BARKPARK_DATASET: 'e2e-20261210-01', BARKPARK_URL: 'http://127.0.0.1:18300'}
+  assert.throws(() => barkparkConfig({...e2e, BARKEVER_STANDIN: '1'}), /local dev only/)
+})
