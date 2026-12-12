@@ -117,13 +117,17 @@ export function TagEdit({w, note}: {w: World; note: Note}) {
   }
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' || e.key === ',') (e.preventDefault(), add())
-    else if (e.key === 'Backspace' && !draft && note.tags.length && !locked) (e.preventDefault(), button(note.tags[note.tags.length - 1])?.focus())
+    // A held Backspace empties the box by repeat and must stop there: only a fresh press steps to the last tag.
+    else if (e.key === 'Backspace' && !e.repeat && !draft && note.tags.length && !locked) (e.preventDefault(), button(note.tags[note.tags.length - 1])?.focus())
   }
+  // Removing takes a fresh press on each tag; a held key would otherwise walk left removing every one.
   const onChipKey = (t: string) => (e: KeyboardEvent<HTMLButtonElement>) => {
-    if (e.key === 'Delete' || e.key === 'Backspace') (e.preventDefault(), run({remove: t}, e.currentTarget))
+    if (e.key !== 'Delete' && e.key !== 'Backspace') return
+    e.preventDefault()
+    if (!e.repeat) run({remove: t}, e.currentTarget)
   }
   return (
-    <span className="tags" role="group" aria-label="Tags" ref={row} data-testid="tags">
+    <span className="note-tags" role="group" aria-label="Tags" ref={row} data-testid="tags">
       {note.tags.map((t) => (
         <span key={t} className="tag chip" data-testid="note-tag">
           <Link to="/" search={{tag: t, n: note.id}}>#{t}</Link>

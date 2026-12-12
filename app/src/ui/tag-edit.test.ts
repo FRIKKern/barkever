@@ -1,6 +1,8 @@
 import {Window} from 'happy-dom'
 import '../chaos/hooks.ts'
 import assert from 'node:assert/strict'
+import {readdirSync, readFileSync} from 'node:fs'
+import {join} from 'node:path'
 import {after, test} from 'node:test'
 import {register} from 'tsx/esm/api'
 import type {NoteDoc} from '../replica/note.ts'
@@ -82,10 +84,17 @@ async function mount(t: {after: (fn: () => void) => void}, d: Device, lag = {on:
   const heard: string[] = []
   const region = document.getElementById('heard')!
   new window.MutationObserver(() => region.textContent && heard.push(region.textContent)).observe(region, {childList: true})
+  const press = async (el: HTMLElement, k: string, repeat = false) => {
+    await act(async () => void el.dispatchEvent(new window.KeyboardEvent('keydown', {key: k, repeat, bubbles: true, cancelable: true}) as unknown as Event))
+    await settle()
+  }
   const key = async (el: HTMLElement, k: string) => {
     el.focus()
-    await act(async () => void el.dispatchEvent(new window.KeyboardEvent('keydown', {key: k, bubbles: true, cancelable: true}) as unknown as Event))
-    await settle()
+    await press(el, k)
+  }
+  // A held key: one fresh press, then repeats, each landing wherever focus is by then.
+  const hold = async (k: string, repeats: number) => {
+    for (let i = 0; i <= repeats; i++) await press(document.activeElement as unknown as HTMLElement, k, i > 0)
   }
   const type = async (text: string) => {
     const box = input()
@@ -103,7 +112,7 @@ async function mount(t: {after: (fn: () => void) => void}, d: Device, lag = {on:
   }
   const chips = () => [...document.querySelectorAll('[data-testid="note-tag"]')].map((c) => c.textContent!.replace('×', ''))
   const leave = () => render(true)
-  return {q, untag, input, key, type, focused, chips, heard, leave}
+  return {q, untag, input, press, key, hold, type, focused, chips, heard, leave}
 }
 
 test('Delete on a tag’s Remove removes it, says so once, and keeps focus on the next tag, then the one before, then Add tag', async (t) => {
@@ -138,6 +147,31 @@ test('Backspace in an empty Add tag box goes to the last tag’s Remove and remo
   assert.deepEqual(stored(d).tags, ['harbor', 'design'])
   assert.equal(ui.focused(), 'untag design')
   assert.deepEqual(ui.heard, [])
+})
+
+test('holding Backspace in the Add tag box stops at the last tag, and a held key on a Remove removes only that one', async (t) => {
+  const d = device(['harbor', 'design', 'p3'])
+  const ui = await mount(t, d)
+
+  // The fresh press lands while there is text; the repeats empty the box, and the ones after neither step out nor remove.
+  await ui.type('ab')
+  await ui.press(ui.input(), 'Backspace')
+  await ui.type('')
+  for (let i = 0; i < 6; i++) await ui.press(document.activeElement as unknown as HTMLElement, 'Backspace', true)
+  assert.equal(ui.focused(), 'tag-add')
+  assert.deepEqual(stored(d).tags, ['harbor', 'design', 'p3'])
+  assert.deepEqual(ui.heard, [])
+
+  // A fresh press steps to the last tag's Remove; holding it removes that tag once, then the repeats do nothing.
+  await ui.key(ui.input(), 'Backspace')
+  assert.equal(ui.focused(), 'untag p3')
+  await ui.hold('Backspace', 6)
+  assert.deepEqual(stored(d).tags, ['harbor', 'design'])
+  assert.equal(ui.focused(), 'untag design')
+  await ui.hold('Delete', 6)
+  assert.deepEqual(stored(d).tags, ['harbor'])
+  assert.deepEqual(ui.chips(), ['#harbor'])
+  assert.deepEqual(ui.heard, ['Removed #p3.', 'Removed #design.'])
 })
 
 test('Enter adds a typed tag once in the known spelling and says it; an existing tag is said, not added again', async (t) => {
@@ -257,4 +291,34 @@ test('(c) a tag write that lands after the note was left says nothing and moves 
   assert.deepEqual(stored(d).tags, ['harbor'])
   assert.deepEqual(ui.heard, [])
   assert.equal(ui.focused(), 'nothing')
+})
+
+// Every stylesheet loads into one page, so a class two features both style leaks between them (the sidebar's tag
+// cloud and this row both once used .tags). The row's own classes are styled in editor.css and used nowhere else.
+const SRC = new URL('..', import.meta.url).pathname
+const sources = (readdirSync(SRC, {recursive: true}) as string[]).filter((f) => /\.(css|tsx)$/.test(f))
+const read = (f: string) => readFileSync(join(SRC, f), 'utf8')
+const styledIn = (cls: string) => sources.filter((f) => f.endsWith('.css') && new RegExp(`\\.${cls}(?![\\w-])`).test(read(f)))
+const usedIn = (cls: string) => sources.filter((f) => f.endsWith('.tsx') && new RegExp(`className=\\{?["'\`][^"'\`]*(?<![\\w-])${cls}(?![\\w-])`).test(read(f)))
+
+test('the tag row’s classes are its own: styled only in editor.css, used only by Organize, never the sidebar’s .tags', async (t) => {
+  const ui = await mount(t, device(['harbor']))
+  assert.equal(ui.q('[data-testid="tags"]')!.className, 'note-tags')
+  for (const cls of ['note-tags', 'tag-add', 'tag-failed']) {
+    assert.deepEqual(styledIn(cls), ['styles/editor.css'], cls)
+    assert.deepEqual(usedIn(cls), ['ui/Organize.tsx'], cls)
+  }
+  assert.deepEqual(styledIn('tags'), ['styles/sidebar.css'])
+  assert.deepEqual(usedIn('tags'), ['ui/SideTags.tsx'])
+})
+
+test('WCAG 2.5.8: the × has a 24×24 hit area that grows right and up/down, never left over the #tag link', () => {
+  const css = read('styles/editor.css')
+  const rule = (sel: string) => css.match(new RegExp(`^${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`, 'm'))?.[1] ?? ''
+  assert.match(rule('.tag.chip button'), /position: relative/)
+  const hit = rule('.tag.chip button::after')
+  for (const want of ['content: ""', 'position: absolute', 'left: 0', 'width: var(--sp-5)', 'height: var(--sp-5)', 'top: 50%', 'transform: translateY(-50%)']) assert.ok(hit.includes(want), want)
+  assert.doesNotMatch(hit, /right:|inset|left: -|margin/)
+  // Neighbours stay clear: 12 px between chips, 6 px between rows.
+  assert.match(rule('.note-tags'), /gap: var\(--sp-half\) var\(--sp-3\)/)
 })

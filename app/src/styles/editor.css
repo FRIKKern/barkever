@@ -74,11 +74,13 @@ bp-paper-canvas [data-wikilink][data-missing], .wl.missing { color: var(--c-mute
 .nbchip.pick:hover, .nbchip.pick:focus-within { background: var(--c-hover); }
 .nbchip select { appearance: none; field-sizing: content; border: 0; outline: 0; background: none; color: inherit; font: inherit; padding: 0; cursor: pointer; }
 .tag.chip { display: inline-flex; align-items: center; gap: var(--sp-hair); padding-right: var(--sp-1); }
-.tag.chip button { color: var(--c-muted); line-height: 1; padding: 0 var(--sp-hair); border-radius: var(--r-pill); }
+.tag.chip button { position: relative; color: var(--c-muted); line-height: 1; padding: 0 var(--sp-hair); border-radius: var(--r-pill); }
 .tag.chip button:hover { color: var(--c-text); background: var(--c-border); }
+/* WCAG 2.5.8: a 24×24 hit area for ×, grown right and up/down only, never left over the #tag link; the row gaps keep it off its neighbours. */
+.tag.chip button::after { content: ""; position: absolute; left: 0; top: 50%; width: var(--sp-5); height: var(--sp-5); transform: translateY(-50%); }
 .tag-add { width: calc(var(--sp-7) + var(--sp-4)); border: 0; outline: 0; background: none; font: inherit; color: var(--c-text); padding: 1px var(--sp-1); border-radius: var(--r-pill); }
 .tag-add::placeholder { color: var(--c-muted); }
 .tag-add:focus { background: var(--c-hover); width: calc(2 * var(--sp-7)); }
 .tag-add:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 1px; }
-.tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-half) var(--sp-3); min-width: 0; }
+.note-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-half) var(--sp-3); min-width: 0; }
 .tag-failed { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); color: var(--c-del-fg); }
