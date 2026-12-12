@@ -20,13 +20,13 @@ export function SignOut({flow = leaving}: {flow?: Leaver}) {
   const step = useSyncExternalStore(flow.subscribe, flow.step, flow.step)
   const busy = step === 'checking' || step === 'leaving'
   return (
-    <div className="sign-out">
-      <button type="button" className="icon-btn" title="Sign out" aria-label="Sign out" aria-disabled={busy || undefined} onClick={() => void flow.press()} data-testid="sign-out">
+    <form className="sign-out" method="post" action="/sign-out" onSubmit={(e) => (e.preventDefault(), void flow.press())}>
+      <button className="icon-btn" title="Sign out" aria-label="Sign out" aria-disabled={busy || undefined} data-testid="sign-out">
         <Icon name="out" />
       </button>
       <span className="sign-out-said" role="status" data-testid="sign-out-said">
         {SAID[step]}
       </span>
-    </div>
+    </form>
   )
 }
