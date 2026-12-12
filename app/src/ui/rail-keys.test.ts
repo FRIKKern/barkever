@@ -173,3 +173,19 @@ test('Escape hides the graph tip and keeps focus and the lit dot; the tip descri
   assert.ok(boats.classList.contains('on'))
   assert.equal(key(boats, 'Escape'), false, 'with no tip, Escape is left for the page')
 })
+
+test('the rail, its first tab and that tab’s panel each have their own name, and each starts with what you see', async (t) => {
+  const v = mount(t)
+  await v.show('a')
+  const rail = $('aside.rail')!
+  const [first] = $$('[role=tab]')
+  const panel = $('[data-testid=links-panel]')!
+  const names = {rail: rail.getAttribute('aria-label'), tab: heard(first), panel: panel.getAttribute('aria-label')}
+  assert.deepEqual(names, {rail: 'Connections panel', tab: 'Connections', panel: 'Connections of Harbor'})
+  assert.equal(first.getAttribute('aria-label'), null, 'the tab is named by its visible text')
+  assert.equal(new Set(Object.values(names)).size, 3)
+  const toolbarToggle = 'Connections'
+  assert.notEqual(names.rail, toolbarToggle, 'the rail is not named like the note toolbar’s Connections button')
+  const inside = $$('aside.rail button').map((b) => b.getAttribute('aria-label') ?? heard(b))
+  assert.ok(!inside.includes(names.rail!), 'no button in the rail shares the rail’s name')
+})

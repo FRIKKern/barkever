@@ -97,7 +97,7 @@ export function Rail({w, s, note, onRail}: Props) {
   )
 
   return (
-    <aside className="rail" aria-label="Connections">
+    <aside className="rail" aria-label="Connections panel">
       <div className="bar rail-bar">
         <div className="seg" role="tablist">
           {TABS.map((t) => (
