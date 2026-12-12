@@ -228,6 +228,29 @@ test('(b) a restore of the note still open opens it and is heard once, from outs
   assert.deepEqual(ui.lines.filter((l) => l === 'Restored “Alpha”.'), ['Restored “Alpha”.'])
 })
 
+test('(b) a restore of the open trashed note keeps a search typed while it wrote', async (t) => {
+  const dev = device(['Alpha', 'Beta'])
+  const ui = await mount(t, dev, '/?n=alpha', true)
+  const release = hold(dev)
+  await ui.press(ui.q('[data-testid="trashed-restore"]')!)
+  await act(() => void ui.router.navigate({to: '/', search: (prev: object) => ({...prev, q: 'harbour'})}))
+  await settle()
+  await release()
+  assert.deepEqual(ui.where(), {n: 'alpha', q: 'harbour'})
+  assert.equal(ui.heard(), 'Restored “Alpha”.')
+})
+
+test('(b) a restore of the open trashed note keeps a notebook and tag scope and leaves the Trash view', async (t) => {
+  const dev = device(['Alpha', 'Beta'])
+  const ui = await mount(t, dev, '/?view=trash&n=alpha', true)
+  const release = hold(dev)
+  await ui.press(ui.q('[data-testid="trashed-restore"]')!)
+  await act(() => void ui.router.navigate({to: '/', search: (prev: object) => ({...prev, nb: 'work', tag: 'ships'})}))
+  await settle()
+  await release()
+  assert.deepEqual(ui.where(), {n: 'alpha', nb: 'work', tag: 'ships'})
+})
+
 test('(b) a delete that found the note already out of Trash drops only its own stale line, not another note’s', async (t) => {
   const dev = device(['Alpha', 'Beta'])
   quiet(t)
@@ -338,7 +361,7 @@ test('(e) a restore that lands after the user moved focus out of Trash leaves fo
   await act(async () => outside.focus())
   await release()
   assert.ok(!ui.q('[data-note-id="alpha"]'))
-  assert.equal(document.activeElement, outside)
+  assert.ok(document.activeElement === outside, 'focus stays on the control outside Trash')
 })
 
 test('(e) a restore that lands after the user moved focus to another row leaves focus there', async (t) => {
@@ -350,7 +373,38 @@ test('(e) a restore that lands after the user moved focus to another row leaves 
   await act(async () => elsewhere.focus())
   await release()
   assert.ok(!ui.q('[data-note-id="alpha"]'))
-  assert.equal(document.activeElement, elsewhere)
+  assert.ok((document.activeElement as unknown) === elsewhere, 'focus stays on the row the user moved to')
+})
+
+test('(e) a restore that lands after focus left Trash to nothing and then went outside leaves focus outside', async (t) => {
+  const dev = device(['Alpha', 'Beta'])
+  const ui = await mount(t, dev)
+  const outside = document.createElement('button')
+  outside.textContent = 'Elsewhere'
+  document.body.append(outside)
+  const release = hold(dev)
+  const button = ui.control('alpha', 'trash-restore')
+  await ui.press(button)
+  await act(async () => button.blur())
+  await act(async () => outside.focus())
+  await release()
+  assert.ok(!ui.q('[data-note-id="alpha"]'))
+  assert.ok(document.activeElement === outside, 'focus was not lost, so it is not moved back into Trash')
+})
+
+test('(e) a restore that lands after focus went outside Trash and was then lost does not pull focus back into Trash', async (t) => {
+  const dev = device(['Alpha', 'Beta'])
+  const ui = await mount(t, dev)
+  const outside = document.createElement('button')
+  outside.textContent = 'Elsewhere'
+  document.body.append(outside)
+  const release = hold(dev)
+  await ui.press(ui.control('alpha', 'trash-restore'))
+  await act(async () => outside.focus())
+  await act(async () => outside.remove())
+  await release()
+  assert.ok(!ui.q('[data-note-id="alpha"]'))
+  assert.ok(!ui.q('section[aria-label="Trash"]')!.contains(document.activeElement as unknown as Node), 'the user left Trash, so its place is forgotten')
 })
 
 test('the empty Trash is not an empty list, and each row’s buttons are described by its note’s title', async (t) => {

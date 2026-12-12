@@ -59,7 +59,7 @@ function useTrashActions(say: Say = () => {}, unsay: (id: string) => void = () =
       if (!done) return failed(n, notRestoredLine(n), unsureRestoredLine(n), () => restore(n), 'trash-restore')
       if (!viewing(n.id)) return say({text: restoredLine(n)})
       hear(restoredLine(n))
-      void navigate({to: '/', search: {n: n.id}})
+      void navigate({to: '/', search: (prev: Search) => ({...prev, view: undefined, n: n.id})})
     })
   const erase = (n: Note) =>
     once(n.id, async () => {
