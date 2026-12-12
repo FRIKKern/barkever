@@ -19,8 +19,9 @@
   .offline { height: auto; padding: var(--sp-1) var(--sp-4); }
   .mhead { display: flex; position: sticky; top: 0; z-index: 10; align-items: center; gap: var(--sp-2); height: var(--h-mhead); padding: 0 var(--sp-3); background: var(--c-surface); border-bottom: 1px solid var(--c-border); }
   .mhead .back { display: flex; align-items: center; gap: var(--sp-hair); color: var(--c-accent); font-size: var(--fs-body); min-width: 0; white-space: nowrap; }
+  .mhead .back-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .mhead .mt { flex: 1; font-weight: var(--fw-bold); font-size: var(--fs-l); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .mhead .saved { margin-left: auto; }
+  .mhead .saved { margin-left: auto; flex: none; white-space: nowrap; }
   .list .bar { border-bottom: 0; padding: var(--sp-2) var(--sp-3) 0; }
   .list .search { height: var(--h-tap); }
   .list .search-clear { width: var(--h-tap); }
