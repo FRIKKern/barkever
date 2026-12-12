@@ -36,8 +36,8 @@ Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
 })
 const unregister = register()
-const {keepPlace, placeOf, remember, forgetPlaces, useNotePlace} = await import('./note-place.ts')
-const {act, createElement, useRef} = await import('react')
+const {byApp, keepPlace, placeOf, remember, forgetPlaces, useNotePlace} = await import('./note-place.ts')
+const {act, createElement, useEffect, useRef} = await import('react')
 const {createRoot} = await import('react-dom/client')
 await unregister()
 after(() => window.happyDOM.close())
@@ -217,6 +217,8 @@ test('a keyboard open that puts the caret in the title keeps the old place for n
   remember('long', 800)
   const p = page(3000)
   const kept = keepPlace(p.editor, 'long', false)
+  byApp(() => p.title.focus())
+  assert.equal(document.activeElement, p.title, 'the focus really happened, and fired focusin on the note')
   assert.equal(p.view.top, 0)
   kept.stop()
   assert.equal(placeOf('long'), 800)
@@ -288,4 +290,89 @@ test('switching notes in React: the old place is read while the old note is stil
   await show('a')
   assert.equal(port().scrollTop, 900)
   await act(async () => root.unmount())
+})
+
+// The Editor's own shape: the place in a layout effect, the app's title focus in a passive effect after it, real focus events.
+function reactPage() {
+  document.body.innerHTML = '<div class="app"><input class="search"><div id="root"></div></div>'
+  const tops = new WeakMap<object, number>()
+  const proto = window.HTMLElement.prototype
+  const before = Object.getOwnPropertyDescriptor(proto, 'scrollTop')
+  Object.defineProperty(proto, 'scrollTop', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.isConnected ? (tops.get(this) ?? 0) : 0
+    },
+    set(this: HTMLElement, v: number) {
+      tops.set(this, Math.max(0, Math.min(v, 2500)))
+    },
+  })
+  type Props = {id: string; focusTitle?: boolean}
+  function Note({id, focusTitle}: Props) {
+    const main = useRef<HTMLElement>(null)
+    const title = useRef<HTMLTextAreaElement>(null)
+    useNotePlace(main, id, !focusTitle)
+    useEffect(() => void (focusTitle && byApp(() => title.current?.focus())), [focusTitle])
+    return createElement(
+      'main',
+      {ref: main, className: 'editor'},
+      createElement('div', {className: 'ed-scroll'}, createElement('article', {className: 'doc'}, createElement('textarea', {ref: title, className: 'doc-title'}), createElement('div', {className: 'doc-body live'}, createElement('div', {className: 'blocks', tabIndex: 0})))),
+    )
+  }
+  const root = createRoot(document.getElementById('root') as unknown as HTMLElement)
+  const port = () => document.querySelector('.ed-scroll') as unknown as HTMLElement
+  const show = (props: Props) => act(async () => root.render(createElement(Note, {key: props.id, ...props})))
+  const close = async () => {
+    await act(async () => root.unmount())
+    if (before) Object.defineProperty(proto, 'scrollTop', before)
+  }
+  return {port, show, close, title: () => document.querySelector('.doc-title') as unknown as HTMLTextAreaElement, blocks: () => document.querySelector('.blocks') as unknown as HTMLElement}
+}
+
+test('React: a keyboard open puts the caret in the title, and leaving keeps the old place', async () => {
+  remember('a', 900)
+  const r = reactPage()
+  await r.show({id: 'a', focusTitle: true})
+  assert.equal(document.activeElement, r.title(), 'the title focus fired focusin inside the note')
+  assert.equal(r.port().scrollTop, 0, 'a keyboard open is at the top')
+  await r.show({id: 'b'})
+  assert.equal(placeOf('a'), 900)
+  await r.close()
+})
+
+test('React: a Go to open (the title focus a frame late) and leaving keeps the old place', async () => {
+  remember('a', 900)
+  const r = reactPage()
+  await r.show({id: 'a'})
+  assert.equal(r.port().scrollTop, 900, 'put back before Go to reaches the title')
+  await r.show({id: 'a', focusTitle: true})
+  assert.equal(document.activeElement, r.title())
+  r.port().scrollTop = 0
+  await r.show({id: 'b'})
+  assert.equal(placeOf('a'), 900)
+  await r.close()
+})
+
+test('React: you scroll after a keyboard open, and that new place is kept', async () => {
+  remember('a', 900)
+  const r = reactPage()
+  await r.show({id: 'a', focusTitle: true})
+  const article = document.querySelector('article') as unknown as HTMLElement
+  article.dispatchEvent(new window.WheelEvent('wheel', {bubbles: true}) as unknown as Event)
+  r.port().scrollTop = 400
+  await r.show({id: 'b'})
+  assert.equal(placeOf('a'), 400)
+  await r.close()
+})
+
+test('React: you move focus into the body yourself, and that counts as yours', async () => {
+  remember('a', 900)
+  const r = reactPage()
+  await r.show({id: 'a', focusTitle: true})
+  r.blocks().focus()
+  assert.equal(document.activeElement, r.blocks())
+  r.port().scrollTop = 300
+  await r.show({id: 'b'})
+  assert.equal(placeOf('a'), 300)
+  await r.close()
 })

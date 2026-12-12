@@ -2,6 +2,7 @@
 // The place is put back before the first paint, and again while the editor loads and the page changes height under it,
 // until it has landed with the editor live, or until you scroll, press, type or move focus into the note yourself.
 // Nothing here moves focus or announces anything. A keyboard open that puts the caret in the title wins: the note opens at the top.
+// The app's own focus on open (the title on a keyboard open or Go to) goes through byApp, so it is not taken for yours.
 // A place is written only when you leave a note you scrolled, pressed or typed in yourself; an open that never reached its place
 // (the editor still loading, the page still short) leaves the old place standing.
 import {useLayoutEffect, useRef, type RefObject} from 'react'
@@ -18,6 +19,17 @@ export function remember(id: string, top: number) {
 }
 
 export const forgetPlaces = () => places.clear()
+
+// Focus the app moves itself, not the user. focusin fires inside focus(), so anything that lands while run() is on the stack is the app's.
+let appFocus = 0
+export function byApp(run: () => void) {
+  appFocus++
+  try {
+    run()
+  } finally {
+    appFocus--
+  }
+}
 
 export type Place = {cancel: () => void; stop: () => void}
 
@@ -42,7 +54,7 @@ export function keepPlace(editor: HTMLElement, id: string, restore: boolean): Pl
   }
   const yours = (target: EventTarget | null) => target instanceof Node && (editor.contains(target) || target === viewport())
   const takeOver = (event: Event) => {
-    if (yours(event.target)) touched = true
+    if (yours(event.target) && !(event.type === 'focusin' && appFocus)) touched = true
   }
 
   const listeners = new AbortController()
