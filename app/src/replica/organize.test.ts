@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {mergeLocal, mergeNote, same, sameContent} from './merge.ts'
-import {move, tagsTo, tickAt, withTag} from './organize.ts'
+import {move, stepTags, tagsTo, tickAt, withTag} from './organize.ts'
 import {lineKey} from '../lib/board.ts'
 import {NOTE_FIELDS, type NoteDoc} from './note.ts'
 
@@ -48,6 +48,15 @@ test('a typed tag matches an existing one in any case, keeps its stored spelling
   assert.equal(withTag(tags, [], '  '), tags)
   assert.equal(withTag(tags, [], '## \t '), tags)
   assert.deepEqual(withTag([], ['Field-Notes'], '# Field Notes'), ['Field-Notes'])
+})
+
+test('one tag press names the tag it acted on: the stored spelling for an add, and leaves the tags alone when there is nothing to do', () => {
+  const tags = ['design', 'Harbor']
+  assert.deepEqual(stepTags(tags, ['Harbor', 'design'], {add: '#p3'}), {tags: ['design', 'Harbor', 'p3'], tag: 'p3'})
+  assert.deepEqual(stepTags(tags, ['Harbor', 'design'], {add: 'harbor'}), {tags, tag: 'Harbor'})
+  assert.deepEqual(stepTags(['design'], ['Field-Notes'], {add: 'field notes'}), {tags: ['design', 'Field-Notes'], tag: 'Field-Notes'})
+  assert.deepEqual(stepTags(tags, [], {remove: 'design'}), {tags: ['Harbor'], tag: 'design'})
+  assert.equal(stepTags(tags, [], {remove: 'p3'}).tags, tags)
 })
 
 test('choosing the shown notebook again preserves its reference and does not undo a concurrent move', () => {
