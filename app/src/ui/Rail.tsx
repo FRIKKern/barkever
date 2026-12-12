@@ -5,6 +5,7 @@ import type {Search} from '../lib/scope'
 import {AskPanel} from './Ask'
 import {Cluster} from './Cluster'
 import {Icon} from './icons'
+import {hideRail, RAIL_ID} from './NoteTools'
 import {LinkGraph} from './LinkGraph'
 import type {World} from './world'
 
@@ -39,7 +40,7 @@ export function Rail({w, s, note, onRail}: Props) {
   }
 
   return (
-    <aside className="rail" aria-label="Connections">
+    <aside className="rail" id={RAIL_ID} aria-label="Connections">
       <div className="bar rail-bar">
         <div className="seg" role="tablist">
           <button role="tab" aria-selected={tab === 'links'} onClick={() => setTab('links')}>
@@ -52,7 +53,7 @@ export function Rail({w, s, note, onRail}: Props) {
             ✨ Ask
           </button>
         </div>
-        <button className="icon-btn" onClick={onRail} title="Hide connections" aria-label="Hide connections">
+        <button className="icon-btn" onClick={() => hideRail(onRail)} title="Hide connections" aria-label="Hide connections">
           <Icon name="rail" />
         </button>
       </div>
