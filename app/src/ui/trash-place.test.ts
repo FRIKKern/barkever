@@ -169,3 +169,42 @@ test('a row that leaves Trash while nothing in the list has focus does not pull 
   assert.ok(ui.gone('alpha'))
   assert.equal(ui.focused(), 'nothing')
 })
+
+test('Try again that fails again is said again: the line is a new node, not the same text left in place', async (t) => {
+  const d = device(['Alpha', 'Beta'])
+  const ui = await mount(t, d)
+
+  use(undefined as never)
+  t.mock.method(console, 'warn', () => {})
+  await ui.press(ui.control('alpha', 'trash-restore'))
+  const first = ui.said().firstElementChild
+  assert.equal(first?.textContent, 'Couldn’t restore “Alpha” on this device.')
+
+  await ui.press(ui.q('[data-testid="trash-retry"]')!)
+  const again = ui.said().firstElementChild
+  assert.equal(again?.textContent, 'Couldn’t restore “Alpha” on this device.')
+  assert.notEqual(again, first)
+  assert.equal(first?.isConnected, false)
+  use(d)
+})
+
+test('Try again on Delete forever after the note was restored elsewhere deletes nothing and drops the stale error', async (t) => {
+  const d = device(['Alpha', 'Beta'])
+  Object.assign(globalThis, {confirm: () => true})
+  const ui = await mount(t, d)
+
+  use(undefined as never)
+  t.mock.method(console, 'warn', () => {})
+  await ui.press(ui.control('alpha', 'trash-forever'))
+  assert.equal(ui.said().textContent, 'Couldn’t delete “Alpha” on this device.Try again')
+
+  use(d)
+  const {restoreNote} = await import('../replica/local.ts')
+  await act(() => restoreNote('alpha'))
+  await settle()
+  await ui.press(ui.q('[data-testid="trash-retry"]')!)
+  assert.ok(d.stores.notes.has('alpha'))
+  assert.equal((d.stores.notes.get('alpha') as NoteDoc).trashed, undefined)
+  assert.ok(!ui.q('[data-testid="trash-retry"]'))
+  assert.equal(ui.said().textContent, '')
+})

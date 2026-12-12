@@ -18,7 +18,7 @@ type ListProps = {w: World; s: Search; onMenu: () => void}
 type Said = {text: string; retry?: () => void; id?: string; control?: string}
 type Spot = {el: HTMLElement; id?: string; control?: string}
 
-function useTrashActions(w: World, s: Search, say: (said: Said) => void = () => {}) {
+function useTrashActions(w: World, s: Search, say: (said: Said | null) => void = () => {}) {
   const navigate = useNavigate()
   const restore = (n: Note) =>
     void recorded(n.id, restoreNote(n.id).then(() => true)).then((done) => {
@@ -28,7 +28,7 @@ function useTrashActions(w: World, s: Search, say: (said: Said) => void = () => 
   const erase = (n: Note) =>
     void recorded(n.id, deleteForever(n.id)).then((done) => {
       if (done === undefined) return say({text: notDeletedLine(n), retry: () => erase(n), id: n.id, control: 'trash-forever'})
-      if (done) say({text: deletedLine(n)})
+      say(done ? {text: deletedLine(n)} : null)
       if (done && s.n === n.id) void navigate({to: '/', search: {...s, n: undefined}})
     })
   const forever = (n: Note) => {
@@ -71,13 +71,14 @@ function useKeptPlace(trash: Note[], said: Said | null) {
 }
 
 function useSaid() {
-  const [said, setSaid] = useState<Said | null>(null)
+  const [said, setSaid] = useState<(Said & {n: number}) | null>(null)
+  const told = useRef(0)
   useEffect(() => {
     if (!said || said.retry) return
     const t = setTimeout(() => setSaid(null), NOTICE_MS)
     return () => clearTimeout(t)
   }, [said])
-  return [said, setSaid] as const
+  return [said, (next: Said | null) => setSaid(next && {...next, n: ++told.current})] as const
 }
 
 export const TrashList = forwardRef<TrashHandle, ListProps>(function TrashList({w, s, onMenu}, handle) {
@@ -96,7 +97,7 @@ export const TrashList = forwardRef<TrashHandle, ListProps>(function TrashList({
       if (done) gone.push(id)
       else if (done === undefined) failed.push(id)
     }
-    say(failed.length ? {text: emptiedLine(gone.length, failed.length), retry: () => void sweep(failed), control: 'trash-empty'} : {text: emptiedLine(gone.length, 0)})
+    say(failed.length ? {text: emptiedLine(gone.length, failed.length), retry: () => void sweep(failed), control: 'trash-empty'} : gone.length ? {text: emptiedLine(gone.length, 0)} : null)
     if (s.n && gone.includes(s.n)) void navigate({to: '/', search: {view: 'trash'}})
   }
   const empty = () => {
@@ -121,7 +122,7 @@ export const TrashList = forwardRef<TrashHandle, ListProps>(function TrashList({
         </button>
       </div>
       <p className={`trash-said${said?.retry ? ' failed' : ''}`} role="status" data-testid="trash-said">
-        {said?.text}
+        {said && <span key={said.n}>{said.text}</span>}
         {said?.retry && (
           <button className="btn sm" onClick={said.retry} data-for-note={said.id} data-for-control={said.control} data-testid="trash-retry">
             Try again
