@@ -59,22 +59,21 @@ async function activate() {
   await fill()
 }
 
-async function page(e: Fetching, url: URL) {
-  try {
-    const res = await fetch(e.request)
-    if (url.pathname === SHELL && usable(res)) keep(e, SHELL, res.clone())
-    return res
-  } catch {
-    return (await caches.match(SHELL, FOUND)) ?? Response.error()
-  }
+async function page(e: Fetching) {
+  const res = await fetch(e.request).catch(() => undefined)
+  if (!res || res.status >= 500) return cachedOrError(SHELL, res)
+  if (usable(res)) keep(e, SHELL, res.clone())
+  return res
+}
+
+async function cachedOrError(path: string, res?: Response) {
+  const hit = await caches.match(path, FOUND).catch(() => undefined)
+  return hit ?? res ?? Response.error()
 }
 
 async function freshEditor(e: Fetching) {
   const res = await fetch(e.request).catch(() => undefined)
-  if (!res || res.status >= 500) {
-    const hit = await caches.match(EDITOR, FOUND).catch(() => undefined)
-    return hit ?? res ?? Response.error()
-  }
+  if (!res || res.status >= 500) return cachedOrError(EDITOR, res)
   if (usable(res)) {
     const copy = res.clone()
     e.waitUntil(caches.open(CACHE).then((c) => keepEditor(c, copy)).catch(() => undefined))
@@ -97,7 +96,8 @@ addEventListener('fetch', (event) => {
   const e = event as Fetching
   const url = new URL(e.request.url)
   if (e.request.method !== 'GET' || url.origin !== location.origin) return
-  if (e.request.mode === 'navigate') e.respondWith(page(e, url))
-  else if (url.pathname === EDITOR) e.respondWith(freshEditor(e))
+  if (e.request.mode === 'navigate') {
+    if (url.pathname === SHELL) e.respondWith(page(e))
+  } else if (url.pathname === EDITOR) e.respondWith(freshEditor(e))
   else if (url.pathname.startsWith('/assets/') || url.pathname.startsWith(EDITOR_ASSETS)) e.respondWith(stored(e))
 })

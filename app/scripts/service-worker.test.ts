@@ -46,13 +46,13 @@ function worker() {
   }
   type FetchEvent = {request: Request; respondWith(promise: Promise<Response>): void; waitUntil(promise: Promise<unknown>): void}
   const handlers = new Map<string, (event: FetchEvent) => void>()
+  const caches = {
+    open: async (name: string) => (assert.equal(name, cacheName), cache),
+    match: (request: string | Request, options: CacheQueryOptions & {cacheName: string}) => (assert.equal(options.cacheName, cacheName), match(request)),
+  }
   runInNewContext(source, {
     PRECACHE: {build: 'test', files: []}, Request, Response, URL,
-    location: {origin}, fetch,
-    caches: {
-      open: async (name: string) => (assert.equal(name, cacheName), cache),
-      match: (request: Request, options: CacheQueryOptions & {cacheName: string}) => (assert.equal(options.cacheName, cacheName), match(request)),
-    },
+    location: {origin}, fetch, caches,
     self: {},
     addEventListener: (type: string, handler: (event: FetchEvent) => void) => handlers.set(type, handler),
   })
@@ -62,11 +62,11 @@ function worker() {
     const waits: Promise<unknown>[] = []
     let response: Promise<Response> | undefined
     handlers.get('fetch')!({request, respondWith: (promise) => { response = promise }, waitUntil: (promise) => waits.push(promise)})
-    const result = await response!
+    const result = await (response ?? fetch(request).catch(() => Response.error()))
     await Promise.all(waits)
     return result
   }
-  return {routes, entries, requests, request, match}
+  return {routes, entries, requests, request, match, caches}
 }
 
 test('an editor update is cached only after its assets are ready, then serves them offline', async () => {
@@ -126,7 +126,10 @@ test('editor requests use the cached manifest on a server error and keep other H
   sw.routes.set(editor, () => new Response('unavailable', {status: 503}))
   assert.equal((await sw.request(editor)).status, 503)
   sw.entries.set(editor, Response.json(old))
-  assert.deepEqual(await (await sw.request(`${editor}?retry=1`)).json(), old)
+  for (const status of [500, 503]) {
+    sw.routes.set(editor, () => new Response('unavailable', {status}))
+    assert.deepEqual(await (await sw.request(`${editor}?retry=1`)).json(), old)
+  }
   sw.routes.set(editor, () => new Response('not found', {status: 404}))
   assert.equal((await sw.request(editor)).status, 404)
 })
@@ -139,6 +142,68 @@ test('a followed navigation redirect cannot overwrite the cached root shell', as
   assert.equal(await (await sw.request('/', 'navigate')).text(), 'sign-in page')
   sw.routes.clear()
   assert.equal(await (await sw.request('/', 'navigate')).text(), 'app shell')
+})
+
+test('a note URL reopens the last good shell during server outages and picks up the fresh shell on recovery', async () => {
+  const sw = worker()
+  const note = '/?n=offline-note'
+  sw.routes.set('/', () => new Response('first shell'))
+  assert.equal(await (await sw.request(note, 'navigate')).text(), 'first shell')
+
+  for (const status of [500, 502, 503, 504]) {
+    sw.routes.set('/', () => new Response('outage', {status}))
+    const response = await sw.request(note, 'navigate')
+    assert.equal(response.status, 200)
+    assert.equal(await response.text(), 'first shell')
+  }
+  sw.routes.delete('/')
+  assert.equal(await (await sw.request(note, 'navigate')).text(), 'first shell')
+
+  sw.routes.set('/', () => new Response('fresh shell'))
+  assert.equal(await (await sw.request(note, 'navigate')).text(), 'fresh shell')
+  sw.routes.delete('/')
+  assert.equal(await (await sw.request('/', 'navigate')).text(), 'fresh shell')
+})
+
+test('4xx navigation errors reach the user even when the root shell is cached', async () => {
+  const sw = worker()
+  sw.entries.set('/', new Response('cached shell'))
+  for (const status of [401, 403, 404, 499]) {
+    sw.routes.set('/', () => new Response(`HTTP ${status}`, {status}))
+    const response = await sw.request('/?n=offline-note', 'navigate')
+    assert.equal(response.status, status)
+    assert.equal(await response.text(), `HTTP ${status}`)
+  }
+})
+
+test('a first visit receives the original outage response when no root shell is cached', async () => {
+  const sw = worker()
+  sw.routes.set('/', () => new Response('try again later', {status: 503, headers: {'retry-after': '60'}}))
+  const response = await sw.request('/', 'navigate')
+  assert.equal(response.status, 503)
+  assert.equal(response.headers.get('retry-after'), '60')
+  assert.equal(await response.text(), 'try again later')
+  assert.equal(sw.entries.size, 0)
+  sw.routes.delete('/')
+  assert.equal((await sw.request('/', 'navigate')).type, 'error')
+})
+
+test('a failed cache lookup leaves the server outage response available', async (t) => {
+  const sw = worker()
+  sw.routes.set('/', () => new Response('outage', {status: 503}))
+  t.mock.method(sw.caches, 'match', async () => { throw new Error('cache unavailable') })
+  assert.equal((await sw.request('/', 'navigate')).status, 503)
+})
+
+test('other navigations and non-navigation requests never receive the cached root shell', async () => {
+  const sw = worker()
+  sw.entries.set('/', new Response('cached shell'))
+  for (const [path, mode] of [['/sign-in', 'navigate'], ['/missing', 'navigate'], ['/', 'cors']] as const) {
+    sw.routes.set(path, () => new Response('outage', {status: 503}))
+    assert.equal((await sw.request(path, mode)).status, 503)
+    sw.routes.delete(path)
+    assert.equal((await sw.request(path, mode)).type, 'error')
+  }
 })
 
 test('followed redirects are served without caching uncached assets', async () => {
