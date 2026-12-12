@@ -1,29 +1,37 @@
 import '../chaos/hooks.ts'
 import {registerHooks} from 'node:module'
 import {setImmediate} from 'node:timers/promises'
-import {test} from 'node:test'
+import {test, type TestContext} from 'node:test'
 import assert from 'node:assert/strict'
 import {QueryClient} from '@tanstack/react-query'
-import {newDevice, use} from '../chaos/fake-db.ts'
+import {newDevice, replicaKey, use} from '../chaos/fake-db.ts'
 import type {Prefs} from './model.ts'
 
+// The cookie's account: this device's replica unless a test signs another account in.
+let cookie: string | null | undefined
+const account = () => (cookie === undefined ? replicaKey() : cookie)
 const prefsServer = {
   read: async (): Promise<Prefs> => ({shortcuts: [], recents: []}),
   star: async (id: string) => ({shortcuts: [id]}),
   recent: async (id: string) => [id],
+  movedFrom: async (replica: unknown) => (replica === account() && account() !== null ? undefined : {moved: account()}),
 }
-Object.assign(globalThis, {prefsServer})
+const serverFns: ((input: {data: unknown}) => Promise<unknown>)[] = []
+Object.assign(globalThis, {prefsServer, serverFns})
 
 const stubs: Record<string, string> = {
   '@tanstack/react-start': `
     export function createServerFn() {
-      return { validator: createServerFn, handler: (run) => async (input) => run(input) }
+      return { validator: createServerFn, handler: (run) => { const fn = async (input) => run(input); globalThis.serverFns.push(fn); return fn } }
     }
   `,
   '../server/prefs': `
     export const readPrefs = () => globalThis.prefsServer.read()
     export const setShortcut = (id) => globalThis.prefsServer.star(id)
     export const pushRecent = (id) => globalThis.prefsServer.recent(id)
+  `,
+  '../server/session': `
+    export const movedFrom = (replica) => globalThis.prefsServer.movedFrom(replica)
   `,
 }
 const hook = registerHooks({
@@ -34,17 +42,25 @@ const hook = registerHooks({
 })
 const {libraryQuery, prefsQuery, rememberRecent, sendStarsWhenOnline} = await import('./library.ts')
 hook.deregister()
+const {isClosed} = await import('./local-copy.ts')
+const [fetchPrefs, pushRecentFn, starFn] = serverFns
 
 const page = new EventTarget()
 Object.assign(globalThis, {addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page)})
 let lock = Promise.resolve<unknown>(undefined)
-Object.defineProperty(navigator, 'locks', {configurable: true, get: () => ({request: (_name: string, run: () => Promise<unknown>) => (lock = lock.then(run))})})
+const request = (_name: string, run: () => Promise<unknown>) => {
+  const held = lock.then(run)
+  lock = held.catch(() => undefined)
+  return held
+}
+Object.defineProperty(navigator, 'locks', {configurable: true, get: () => ({request})})
 
 const offline = async (): Promise<Prefs> => {
   throw new Error('offline')
 }
 
 test('an offline recent stays local even when an earlier online write answers', async (t) => {
+  use(newDevice('recent-offline'))
   let online = true
   Object.defineProperty(navigator, 'onLine', {configurable: true, get: () => online})
   t.after(() => Reflect.deleteProperty(navigator, 'onLine'))
@@ -163,4 +179,66 @@ test('a note whose queued edit waits on a field Barkpark sent malformed reads as
   device.stores.notes.set('flagged', {...flagged, _id: 'flagged'})
   const {notes} = await new QueryClient().fetchQuery(libraryQuery)
   assert.deepEqual(notes.map((n) => [n.id, n.unreadable, n.held]).sort(), [['flagged', ['title'], undefined], ['held', ['title'], true]])
+})
+
+test('a prefs call without a replica key, or with an empty one, never reaches Barkpark', async (t) => {
+  use(newDevice('prefs-no-key'))
+  const reads = t.mock.method(prefsServer, 'read')
+  const stars = t.mock.method(prefsServer, 'star')
+  const recents = t.mock.method(prefsServer, 'recent')
+  const calls = (replica: unknown) => [
+    fetchPrefs({data: {replica}}),
+    pushRecentFn({data: {id: 'n1', replica}}),
+    starFn({data: {id: 'n1', on: true, replica}}),
+  ]
+  for (const replica of [undefined, null, '']) {
+    for (const reply of await Promise.all(calls(replica))) assert.deepEqual(reply, {moved: replicaKey()})
+  }
+  assert.equal(reads.mock.callCount() + stars.mock.callCount() + recents.mock.callCount(), 0)
+  await Promise.all(calls(replicaKey()))
+  assert.deepEqual([reads.mock.callCount(), stars.mock.callCount(), recents.mock.callCount()], [1, 1, 1])
+})
+
+// Signing another account in closes this tab for good, so these run last.
+const signInElsewhere = (t: TestContext, replica: string) => {
+  cookie = replica
+  t.after(() => void (cookie = undefined))
+}
+
+test('a prefs read after another account signed in caches nothing and closes the tab', async (t) => {
+  const device = newDevice('prefs-mine')
+  use(device)
+  const mine = {shortcuts: ['pier'], recents: ['quay']}
+  device.stores.meta.set('prefs', mine)
+  const reads = t.mock.method(prefsServer, 'read', async () => ({shortcuts: ['theirs'], recents: ['theirs']}))
+  signInElsewhere(t, 'chaos-someone-else')
+  assert.deepEqual(await new QueryClient().fetchQuery(prefsQuery), mine)
+  assert.equal(reads.mock.callCount(), 0)
+  assert.deepEqual(device.stores.meta.get('prefs'), mine)
+  assert.equal(isClosed(), true)
+})
+
+test('a star or a recent after another account signed in sends nothing to Barkpark and keeps the star queued here', async (t) => {
+  Object.defineProperty(navigator, 'onLine', {configurable: true, get: () => true})
+  t.after(() => Reflect.deleteProperty(navigator, 'onLine'))
+  t.mock.method(console, 'warn', () => {})
+  const device = newDevice('stars-mine')
+  use(device)
+  device.stores.meta.set('stars', {pier: true})
+  const stars = t.mock.method(prefsServer, 'star')
+  const recents = t.mock.method(prefsServer, 'recent')
+  signInElsewhere(t, 'chaos-someone-else')
+  const qc = new QueryClient()
+  qc.setQueryData(prefsQuery.queryKey, {shortcuts: [], recents: []})
+  t.after(sendStarsWhenOnline(qc))
+  rememberRecent(qc, 'quay')
+  await setImmediate()
+  await lock
+  await setImmediate()
+  assert.equal(stars.mock.callCount(), 0)
+  assert.equal(recents.mock.callCount(), 0)
+  assert.deepEqual(device.stores.meta.get('stars'), {pier: true})
+  assert.equal(device.stores.meta.get('prefs'), undefined)
+  assert.deepEqual(qc.getQueryData(prefsQuery.queryKey), {shortcuts: [], recents: ['quay']})
+  assert.equal(isClosed(), true)
 })

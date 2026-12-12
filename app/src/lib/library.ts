@@ -1,6 +1,8 @@
 import {queryOptions, type QueryClient} from '@tanstack/react-query'
 import {createServerFn} from '@tanstack/react-start'
-import {pushRecent, readPrefs, setShortcut} from '../server/prefs'
+import {pushRecent, readPrefs, setShortcut, type Starred} from '../server/prefs'
+import {movedFrom, type Moved} from '../server/session'
+import {forThisAccount} from '../sync/check'
 import {db, replicaKey, stored, type Entry, type LocalNote} from '../replica/db'
 import {holds} from '../replica/malformed'
 import {onChange} from '../replica/bus'
@@ -9,17 +11,22 @@ import {toNote, toNotebook} from './note-docs'
 import {split, withFresh, type Shelved} from './trash'
 import type {Note, Prefs} from './model'
 
-const fetchPrefs = createServerFn({method: 'GET'}).handler(() => readPrefs())
+// Every preference call names the replica the tab opened, and the server answers it only for the
+// account of the cookie it came with: a tab still open for one account never caches another
+// account's recents and stars, nor sends its own to them.
+const fetchPrefs = createServerFn({method: 'GET'})
+  .validator((d: {replica: string}) => d)
+  .handler(async ({data}): Promise<Prefs | Moved> => (await movedFrom(data?.replica)) ?? readPrefs())
 
 const pushRecentFn = createServerFn({method: 'POST'})
-  .validator((id: string) => id)
-  .handler(({data}) => pushRecent(data))
+  .validator((d: {id: string; replica: string}) => d)
+  .handler(async ({data}): Promise<string[] | Moved> => (await movedFrom(data?.replica)) ?? pushRecent(data.id))
 const starFn = createServerFn({method: 'POST'})
-  .validator((d: {id: string; on: boolean}) => {
+  .validator((d: {id: string; on: boolean; replica: string}) => {
     if (typeof d?.id !== 'string' || !d.id || typeof d.on !== 'boolean') throw new Error('a star is {id: string, on: boolean}')
-    return {id: d.id, on: d.on}
+    return {id: d.id, on: d.on, replica: d.replica}
   })
-  .handler(({data}) => setShortcut(data.id, data.on))
+  .handler(async ({data}): Promise<Starred | Moved> => (await movedFrom(data?.replica)) ?? setShortcut(data.id, data.on))
 
 const local = {staleTime: Infinity, networkMode: 'always'} as const
 const keepLocal = () => undefined
@@ -77,8 +84,17 @@ async function sendAll(): Promise<{shortcuts?: string[]; failed: boolean; droppe
     if (!id) break
     tried.add(id)
     const on = stars[id]
+    let reply: Starred | Moved
     try {
-      const answer = await starFn({data: {id, on}})
+      reply = await starFn({data: {id, on, replica: replicaKey()}})
+    } catch (e) {
+      failed = true
+      console.warn(`stars: ${id} did not reach Barkpark; kept to retry`, e)
+      continue
+    }
+    // Another account signed in: close this tab and keep every queued star for this account.
+    const answer = forThisAccount(reply)
+    try {
       await editStars((s) => s[id] === on && delete s[id], answer.shortcuts)
       shortcuts = answer.shortcuts
       if (answer.refused) {
@@ -87,7 +103,7 @@ async function sendAll(): Promise<{shortcuts?: string[]; failed: boolean; droppe
       }
     } catch (e) {
       failed = true
-      console.warn(`stars: ${id} did not reach Barkpark; kept to retry`, e)
+      console.warn(`stars: ${id} was not cached; kept to retry`, e)
     }
   }
   return {shortcuts, failed, dropped}
@@ -117,7 +133,7 @@ async function sendStars(qc: QueryClient) {
 async function loadPrefs(): Promise<Prefs> {
   const d = await db()
   const ackedBefore = await d.get('meta', STARS_ACKED)
-  const read = await fetchPrefs().catch(keepLocal)
+  const read = await fetchPrefs({data: {replica: replicaKey()}}).then(forThisAccount).catch(keepLocal)
   const tx = d.transaction('meta', 'readwrite')
   const cached = (await tx.store.get('prefs')) as Prefs | undefined
   const ackedDuringRead = (await tx.store.get(STARS_ACKED)) !== ackedBefore
@@ -154,7 +170,7 @@ export function rememberRecent(qc: QueryClient, id: string) {
   if (p) setPrefs(qc, {recents: [id, ...p.recents.filter((x) => x !== id)]})
   const queued = recentWrites.then(async () => {
     if (!navigator.onLine) return
-    const recents = await pushRecentFn({data: id})
+    const recents = forThisAccount(await pushRecentFn({data: {id, replica: replicaKey()}}))
     if (recentWrites === queued) setPrefs(qc, {recents})
   }).catch(keepLocal)
   recentWrites = queued
