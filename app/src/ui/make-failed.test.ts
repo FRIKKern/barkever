@@ -16,7 +16,7 @@ after(() => win.happyDOM.close())
 
 const {act} = await import('react')
 const {createRoot} = await import('react-dom/client')
-const {attempt, outOfRoom} = await import('./made.ts')
+const {attempt, once, outOfRoom} = await import('./made.ts')
 const {useMaking, failText} = await import('./MakeFailed.tsx')
 const {hear} = await import('./heard.ts')
 await unregister()
@@ -141,4 +141,33 @@ test('hear keeps one region on body and replaces its line each time', () => {
   assert.equal(document.querySelectorAll('#heard').length, 1)
   assert.equal(document.querySelector('#heard')!.children.length, 1)
   assert.equal(failText({what: 'note', full: false}), 'Couldn’t make a new note on this device.')
+})
+
+test('a retry after the note was written does not write it again (refresh failed, then Try again)', async () => {
+  let writes = 0
+  let refreshes = 0
+  const write = once(async () => void writes++)
+  let retry: (() => void) | undefined
+  const fails: unknown[] = []
+  const run = attempt(
+    () => write().then(() => (++refreshes === 1 ? Promise.reject(new Error('refresh failed')) : undefined)),
+    {done: () => {}, fail: (e, again) => { fails.push(e); retry = again }},
+  )
+  quiet(run)
+  await settle()
+  assert.equal(writes, 1)
+  assert.equal(fails.length, 1)
+  retry?.()
+  await settle()
+  assert.equal(writes, 1, 'Try again must not write a blank note over the one already written')
+  assert.equal(refreshes, 2)
+})
+
+test('a write that failed is tried again on Try again', async () => {
+  let writes = 0
+  const write = once(async () => { if (++writes === 1) throw quota() })
+  await assert.rejects(write())
+  await write()
+  await write()
+  assert.equal(writes, 2)
 })

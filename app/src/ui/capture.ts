@@ -3,7 +3,7 @@ import {useNavigate} from '@tanstack/react-router'
 import {refresh} from '../lib/library'
 import {landing, type Search} from '../lib/scope'
 import {createNote} from '../replica/local'
-import {attempt, type Made} from './made'
+import {attempt, once, type Made} from './made'
 import type {World} from './world'
 
 export function useCapture(w: World, s: Search, on: Made) {
@@ -13,9 +13,10 @@ export function useCapture(w: World, s: Search, on: Made) {
   if (!spot) return null
   return () => {
     const id = `note-${crypto.randomUUID()}`
+    const write = once(() => createNote({id, notebook: spot.notebook, tags: spot.tags, blockId: `${id}-p0`}))
     attempt(
       () =>
-        createNote({id, notebook: spot.notebook, tags: spot.tags, blockId: `${id}-p0`})
+        write()
           .then(() => refresh(qc, [id]))
           .then(() => navigate({to: '/', search: {...spot.search, n: id}})),
       on,
