@@ -190,6 +190,7 @@ for (const when of ['at server start', 'only at the first sign-in'] as const) {
     const earlier = sealed()
     if (when !== 'at server start') delete process.env.BARKEVER_DATA_DIR
     const s = await boot()
+    assert.equal(logged.some((l) => /could not be read/.test(l)), when === 'at server start', 'the list is opened at server start only when the data dir is set then')
     process.env.BARKEVER_DATA_DIR = dir
     const fresh = setCookie(await run(() => s.signIn({email: EMAIL, password: 'fixture-password'})))!
     assert.ok(fresh)
