@@ -42,3 +42,5 @@ svg.hov .g-edge.on { stroke: var(--c-accent); }
 .cluster svg.hov .cl-labels text:not(.on):not(.c) { opacity: .4; }
 .cl-foot { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-4); font-size: var(--fs-s); color: var(--c-muted); }
 .cl-foot .btn { margin-left: auto; }
+.rel-list { list-style: none; margin: 0; padding: 0; }
+.rail-body[role="tabpanel"]:focus-visible { outline-offset: -2px; }
