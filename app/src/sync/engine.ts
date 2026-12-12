@@ -1,4 +1,4 @@
-import {confirmCopyCheck, onCopyCheckRequest} from '../lib/local-copy'
+import {confirmedSince, contactSince, isClosed, onClose} from '../lib/local-copy'
 import {onChange} from '../replica/bus'
 import {db, replicaKey} from '../replica/db'
 import type {DocType} from '../replica/note'
@@ -43,7 +43,7 @@ async function forever(lost: AbortSignal): Promise<void> {
   const replay: ReplayRetries = {since: null, failures: 0}
   for (;;) {
     await online()
-    if (lost.aborted) return
+    if (lost.aborted || isClosed()) return
     await session(lost, replay).catch((e) => console.warn('sync session', e))
     await sleep(RETRY_MS)
   }
@@ -82,9 +82,10 @@ async function session(lost: AbortSignal, replay: ReplayRetries) {
   const suspects = {note: new Set<string>(), notebook: new Set<string>()}
   const {run, drained} = lane(() => !signal.aborted)
   const verify = async () => {
+    const since = contactSince()
     await check({signal})
     signal.throwIfAborted()
-    confirmCopyCheck()
+    confirmedSince(since)
   }
   const refetchSuspects = async () => {
     const all: [string, DocType][] = []
@@ -117,21 +118,20 @@ async function session(lost: AbortSignal, replay: ReplayRetries) {
   const stop = () => stream.close()
   window.addEventListener('offline', stop)
   lost.addEventListener('abort', stop)
+  const offClosed = onClose(stop)
   const offLocal = onChange((c) => (c.kind === 'local' || c.queued) && answered && run('push', pushing))
-  const offChecks = onCopyCheckRequest(() => {
-    if (answered) run('catch-up', verify)
-  })
   const timer = setInterval(() => {
     if (recoveryFinished) run('check', () => check({onlyIfCountsDiffer: true, signal}))
   }, CHECK_EVERY_MS)
   try {
     if (!(await stream.opened)) return
     if (recover) {
+      const since = contactSince()
       await check({signal})
       signal.throwIfAborted()
       await feed.commitRecovery()
       recoveryFinished = true
-      confirmCopyCheck()
+      confirmedSince(since)
     }
     answered = true
     run('push', pushing)
@@ -150,8 +150,8 @@ async function session(lost: AbortSignal, replay: ReplayRetries) {
     clearTimeout(retry)
     window.removeEventListener('offline', stop)
     lost.removeEventListener('abort', stop)
+    offClosed()
     offLocal()
-    offChecks()
     clearInterval(timer)
     stream.close()
     const frameFailed = (await stream.closed) === 'frame'

@@ -45,7 +45,7 @@ export function Shell({s}: {s: Search}) {
   const palette = usePalette()
   const w = useWorld()
   const reach = useReach()
-  const localCopy = useLocalCopy()
+  const localCopy = useLocalCopy() && reach === 'online'
   const [rail, toggleRail] = useRail()
   const [drawer, setDrawer] = useState(false)
   const [focusTitle, setFocusTitle] = useState<{id: string}>()
@@ -125,7 +125,7 @@ export function Shell({s}: {s: Search}) {
   const notice = (localCopy || reach !== 'online') && (
     <div className="offline" role="status" data-testid={localCopy ? 'local-copy' : 'offline'}>
       <span className="dot" />
-      {localCopy ? LOCAL_COPY : reach !== 'online' && AWAY[reach]}
+      {reach !== 'online' ? AWAY[reach] : LOCAL_COPY}
     </div>
   )
 

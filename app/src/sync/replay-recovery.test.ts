@@ -4,7 +4,7 @@ import {test} from 'node:test'
 import {setImmediate} from 'node:timers/promises'
 import {newDevice, use} from '../chaos/fake-db.ts'
 import {answer} from '../chaos/fake-remote.ts'
-import {isLocalCopy, syncStatus} from '../lib/local-copy.ts'
+import {isLocalCopy, lostContact, syncStatus} from '../lib/local-copy.ts'
 import type {Manifest} from '../server/sync.ts'
 
 const {startSync} = await import('./engine.ts')
@@ -30,8 +30,7 @@ test('repeated malformed replay recovers through a full manifest and keeps recei
   }
   const page = new EventTarget()
   const originals = new Map<string, PropertyDescriptor | undefined>()
-  const document = {querySelector: (selector: string) => selector === 'meta[name="barkever-local-copy"][content="1"]' ? {} : null}
-  for (const [name, value] of Object.entries({window: page, document, dispatchEvent: page.dispatchEvent.bind(page), EventSource: Source, BroadcastChannel: class { postMessage() {} }})) {
+  for (const [name, value] of Object.entries({window: page, dispatchEvent: page.dispatchEvent.bind(page), EventSource: Source, BroadcastChannel: class { postMessage() {} }})) {
     originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
     Object.defineProperty(globalThis, name, {value, configurable: true})
   }
@@ -78,6 +77,7 @@ test('repeated malformed replay recovers through a full manifest and keeps recei
     assert.deepEqual(meta.get('seen'), [12])
   }
   const status = () => syncStatus('online', 0, isLocalCopy())
+  lostContact()
   startSync()
   await setImmediate()
   assert.equal(status(), 'Local copy — not synced')

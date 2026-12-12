@@ -40,7 +40,7 @@ test('session secret whitespace is trimmed before fallback and length validation
   const hooks = registerHooks({
     resolve(specifier, context, next) {
       if (specifier === 'node:crypto' && context.parentURL?.includes('/server/session.ts?secret=')) {
-        return {url: 'data:text/javascript,export {createHash} from "node:crypto"; export const randomBytes = (size) => Buffer.alloc(size, 7)', shortCircuit: true}
+        return {url: 'data:text/javascript,export const randomBytes = (size) => Buffer.alloc(size, 7)', shortCircuit: true}
       }
       return next(specifier === './seal' ? './seal.ts' : specifier, context)
     },

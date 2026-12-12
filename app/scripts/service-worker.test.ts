@@ -3,10 +3,10 @@ import {readFileSync} from 'node:fs'
 import {stripTypeScriptTypes} from 'node:module'
 import test from 'node:test'
 import {runInNewContext} from 'node:vm'
-import {offlineSession as offline} from '../src/lib/offline-session.ts'
+import {OFFLINE_TEXT, OFFLINE_TITLE, TRY_AGAIN, offlinePage} from '../src/worker/offline-page.ts'
 
 const origin = 'https://offline.example'
-const cacheName = 'barkever-test'
+const cacheName = 'barkever-static-test'
 const editor = '/editor-files'
 const old = {script: '/editor-assets/v/old/editor.js', styles: ['/editor-assets/v/old/editor.css']}
 const next = {script: '/editor-assets/v/next/editor.js', styles: ['/editor-assets/v/next/editor.css']}
@@ -17,19 +17,13 @@ const keyOf = (request: string | Request) => {
   return pathname + search
 }
 const redirected = (res: Response) => Object.defineProperty(res, 'redirected', {value: true})
-const expires = Math.floor(Date.now() / 1000) + 60
-const alice = `${'a'.repeat(64)}.${'a'.repeat(64)}.${expires}`
-const bob = `${'b'.repeat(64)}.${'b'.repeat(64)}.${expires}`
-const shell = (owner: string, body: string) => new Response(`<html><head></head><body>${body}</body></html>`, {
-  headers: {[offline.header]: owner, 'content-type': 'text/html'},
-})
-const proof = (owner: string) => new Response(null, {status: 204, headers: {[offline.header]: owner}})
+const NOTES = 'Alice’s private note: harbor redesign'
+const appPage = () => new Response(`<html><head></head><body>${NOTES}</body></html>`, {headers: {'content-type': 'text/html'}})
 
-function worker() {
+function worker({files = [] as string[]} = {}) {
   const routes = new Map<string, () => Response | Promise<Response>>()
   const entries = new Map<string, Response>()
   const storage = new Map([[cacheName, entries]])
-  const cookies = new Map<string, string>()
   const requests: string[] = []
   const fetch = async (request: string | Request) => {
     const {pathname: path} = urlOf(request)
@@ -42,7 +36,11 @@ function worker() {
   }
   const cache = (stored: Map<string, Response>) => ({
     match: async (request: string | Request) => stored.get(keyOf(request))?.clone(),
-    delete: async (request: string | Request) => stored.delete(keyOf(request)),
+    delete: async (request: string | Request, options?: CacheQueryOptions) => {
+      const {pathname} = urlOf(request)
+      const keys = options?.ignoreSearch ? [...stored.keys()].filter((key) => urlOf(key).pathname === pathname) : [keyOf(request)]
+      return keys.map((key) => stored.delete(key)).includes(true)
+    },
     put: async (request: string | Request, response: Response) => { stored.set(keyOf(request), response.clone()) },
     addAll: async (assets: (string | Request)[]) => {
       const keys = assets.map(keyOf)
@@ -52,8 +50,8 @@ function worker() {
       keys.forEach((key, index) => stored.set(key, responses[index]))
     },
   })
-  type FetchEvent = {request: Request; respondWith(promise: Promise<Response>): void; waitUntil(promise: Promise<unknown>): void}
-  const handlers = new Map<string, (event: FetchEvent) => void>()
+  type Event = {request: Request; respondWith(promise: Promise<Response>): void; waitUntil(promise: Promise<unknown>): void}
+  const handlers = new Map<string, (event: Event) => void>()
   const caches = {
     open: async (name: string) => {
       if (!storage.has(name)) storage.set(name, new Map())
@@ -64,10 +62,10 @@ function worker() {
     match: async (request: string | Request, {cacheName}: MultiCacheQueryOptions) => storage.get(cacheName!)?.get(keyOf(request))?.clone(),
   }
   runInNewContext(source, {
-    PRECACHE: {build: 'test', files: []}, OFFLINE: offline, AbortSignal, Request, Response, Headers, URL,
+    PRECACHE: {build: 'test', files}, OFFLINE_PAGE: offlinePage, Request, Response, Headers, URL,
     location: {origin}, fetch, caches,
-    self: {cookieStore: {get: async (name: string) => cookies.has(name) ? {value: cookies.get(name)} : null}},
-    addEventListener: (type: string, handler: (event: FetchEvent) => void) => handlers.set(type, handler),
+    self: {skipWaiting: async () => {}, clients: {claim: async () => {}}},
+    addEventListener: (type: string, handler: (event: Event) => void) => handlers.set(type, handler),
   })
   async function request(path: string, mode: RequestMode = 'cors', method = 'GET') {
     const request = new Request(new URL(path, origin), {method})
@@ -79,11 +77,22 @@ function worker() {
     await Promise.all(waits)
     return result
   }
-  const session = (owner: string) => {
-    cookies.set(offline.cookie, owner)
-    routes.set(offline.probe, () => proof(owner))
+  async function lifecycle(type: 'install' | 'activate') {
+    const waits: Promise<unknown>[] = []
+    handlers.get(type)!({waitUntil: (promise: Promise<unknown>) => waits.push(promise)} as unknown as Event)
+    await Promise.all(waits)
   }
-  return {routes, entries, storage, requests, request, match: cache(entries).match, caches, session}
+  const stored = () => [...storage].flatMap(([name, cached]) => [...cached.keys()].map((key) => `${name} ${key}`))
+  return {routes, entries, storage, requests, request, lifecycle, stored, match: cache(entries).match, caches}
+}
+
+async function isOfflinePage(response: Response) {
+  assert.equal(response.status, 503)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  assert.match(response.headers.get('content-type') ?? '', /^text\/html/)
+  const html = await response.text()
+  assert.equal(html, offlinePage)
+  assert.ok(!html.includes(NOTES))
 }
 
 test('an editor update is cached only after its assets are ready, then serves them offline', async () => {
@@ -151,182 +160,83 @@ test('editor requests use the cached manifest on a server error and keep other H
   assert.equal((await sw.request(editor)).status, 404)
 })
 
-test('a navigation redirect to sign-in invalidates the cached shell', async () => {
+
+test('a server error or a network failure on a GET navigation gets the static offline page, never someone’s notes', async () => {
   const sw = worker()
-  sw.session(alice)
-  sw.routes.set('/', () => shell(alice, 'app shell'))
-  assert.match(await (await sw.request('/', 'navigate')).text(), /app shell/)
-  sw.routes.set('/', () => Object.defineProperties(new Response('sign-in page'), {
-    redirected: {value: true}, url: {value: origin + '/sign-in'},
-  }))
-  assert.equal(await (await sw.request('/', 'navigate')).text(), 'sign-in page')
-  sw.routes.clear()
-  assert.equal((await sw.request('/', 'navigate')).type, 'error')
-})
-
-test('a note URL reopens the last good shell during server outages and picks up the fresh shell on recovery', async () => {
-  const sw = worker()
-  const note = '/?n=offline-note'
-  sw.session(alice)
-  sw.routes.set('/', () => shell(alice, 'first shell'))
-  const online = await sw.request(note, 'navigate')
-  assert.match(await online.text(), /first shell/)
-  assert.equal(online.headers.get(offline.localCopy), null)
-
-  for (const status of [500, 502, 503, 504]) {
-    sw.routes.set('/', () => new Response('outage', {status}))
-    const response = await sw.request(note, 'navigate')
-    assert.equal(response.status, 200)
-    assert.equal(response.headers.get(offline.localCopy), '1')
-    const html = await response.text()
-    assert.match(html, /first shell/)
-    assert.match(html, /<meta name="barkever-local-copy" content="1">/)
-  }
-  sw.routes.delete('/')
-  assert.match(await (await sw.request(note, 'navigate')).text(), /first shell/)
-
-  sw.routes.set('/', () => shell(alice, 'fresh shell'))
-  assert.match(await (await sw.request(note, 'navigate')).text(), /fresh shell/)
-  sw.routes.delete('/')
-  assert.match(await (await sw.request('/', 'navigate')).text(), /fresh shell/)
-})
-
-test('a different signed-in account, workspace or session cannot use the previous shell', async () => {
-  const note = '/?n=alice-note'
-  for (const replacement of [bob, alice.replace(/^a{64}/, 'c'.repeat(64)), alice.replace(/\.a{64}\./, `.${'d'.repeat(64)}.`)]) {
-    const sw = worker()
-    sw.session(alice)
-    sw.routes.set('/', () => shell(alice, 'Alice’s replica'))
-    await sw.request(note, 'navigate')
-    sw.routes.set(offline.probe, () => proof(replacement))
-    sw.routes.set('/', () => new Response('try again later', {status: 503}))
-    const response = await sw.request(note, 'navigate')
-    assert.equal(response.status, 503)
-    assert.equal(await response.text(), 'try again later')
-    assert.deepEqual([...sw.storage.keys()], [cacheName])
+  for (const name of [cacheName, 'barkever-test', 'barkever-shell-test:alice']) (await sw.caches.open(name)).put('/', appPage())
+  for (const path of ['/', '/?n=fx-note-01', '/sign-in', '/missing']) {
+    for (const status of [500, 502, 503, 599]) {
+      sw.routes.set(urlOf(path).pathname, () => new Response('outage', {status, headers: {'retry-after': '60'}}))
+      await isOfflinePage(await sw.request(path, 'navigate'))
+    }
+    sw.routes.delete(urlOf(path).pathname)
+    await isOfflinePage(await sw.request(path, 'navigate'))
   }
 })
 
-test('a successful account switch removes the old shell before the new account opens a note', async () => {
-  const sw = worker()
-  let finish!: (response: Response) => void
-  sw.routes.set('/_serverFn/sign-in', () => new Promise((resolve) => { finish = resolve }))
-  const signingIn = sw.request('/_serverFn/sign-in', 'cors', 'POST')
-  sw.session(alice)
-  sw.routes.set('/', () => shell(alice, 'Alice’s replica'))
-  await sw.request('/', 'navigate')
-  assert.equal(sw.storage.size, 2)
-  finish(proof(bob))
-  await signingIn
-  assert.deepEqual([...sw.storage.keys()], [cacheName])
-  sw.session(bob)
-  sw.routes.set('/', () => shell(bob, 'Bob’s replica'))
-  await sw.request('/', 'navigate')
-  sw.routes.set('/', () => new Response('outage', {status: 503}))
-  assert.match(await (await sw.request('/', 'navigate')).text(), /Bob’s replica/)
+test('the offline page names no one, explains the outage in one line and offers Try again', () => {
+  for (const words of [OFFLINE_TITLE, OFFLINE_TEXT, `onclick="location.reload()" data-testid="try-again">${TRY_AGAIN}</button>`]) assert.ok(offlinePage.includes(words), words)
+  assert.ok(!/[\w.+-]+@[\w-]+\.\w|replica|barkever-owner|note-row|<link|src=/.test(offlinePage))
+  assert.match(offlinePage, /prefers-color-scheme: dark/)
 })
 
-test('a network failure cannot use a shell after its browser session expires', async () => {
+test('successful and 4xx navigations reach the page unchanged, and the worker stores none of them', async () => {
   const sw = worker()
-  sw.session(alice)
-  sw.routes.set('/', () => shell(alice, 'Alice’s replica'))
-  await sw.request('/', 'navigate')
-  sw.session(alice.replace(/\d+$/, '1'))
-  sw.routes.clear()
-  assert.equal((await sw.request('/', 'navigate')).type, 'error')
-})
-
-test('a known access denial clears every private shell, including one still in flight', async () => {
-  for (const status of [401, 403]) {
-    const sw = worker()
-    sw.session(alice)
-    sw.routes.set('/', () => shell(alice, 'Alice’s replica'))
-    await sw.request('/', 'navigate')
-    let finish!: (response: Response) => void
-    sw.routes.set('/', () => new Promise((resolve) => { finish = resolve }))
-    const inFlight = sw.request('/?n=alice-note', 'navigate')
-    sw.routes.set('/api/listen', () => new Response('denied', {status}))
-    assert.equal((await sw.request('/api/listen')).status, status)
-    finish(shell(alice, 'obsolete Alice replica'))
-    await inFlight
-    assert.deepEqual([...sw.storage.keys()], [cacheName])
-    sw.routes.set('/', () => new Response('outage', {status: 503}))
-    assert.equal((await sw.request('/', 'navigate')).status, 503)
-  }
-})
-
-test('sign-out invalidates the private cache even when its request fails', async () => {
-  const sw = worker()
-  sw.session(alice)
-  sw.routes.set('/', () => shell(alice, 'Alice’s replica'))
-  await sw.request('/', 'navigate')
-  sw.routes.set('/sign-out', () => new Response('outage', {status: 503}))
-  assert.equal((await sw.request('/sign-out', 'navigate', 'POST')).status, 503)
-  assert.deepEqual([...sw.storage.keys()], [cacheName])
-  sw.routes.delete('/')
-  assert.equal((await sw.request('/', 'navigate')).type, 'error')
-})
-
-test('a 5xx keeps the original response unless the server can still identify the account', async () => {
-  const sw = worker()
-  sw.session(alice)
-  sw.routes.set('/', () => shell(alice, 'Alice’s replica'))
-  await sw.request('/', 'navigate')
-  sw.routes.set('/', () => new Response('outage', {status: 503, headers: {'retry-after': '60'}}))
-  for (const status of [503, 401]) {
-    sw.routes.set(offline.probe, () => new Response(null, {status}))
-    const response = await sw.request('/', 'navigate')
-    assert.equal(response.status, 503)
-    assert.equal(response.headers.get('retry-after'), '60')
-  }
-  assert.deepEqual([...sw.storage.keys()], [cacheName])
-})
-
-test('4xx navigation errors reach the user even when the root shell is cached', async () => {
-  const sw = worker()
-  sw.session(alice)
-  for (const status of [404, 499, 401, 403]) {
-    sw.routes.set('/', () => shell(alice, 'cached shell'))
-    await sw.request('/', 'navigate')
+  sw.routes.set('/', appPage)
+  const page = await sw.request('/', 'navigate')
+  assert.equal(page.status, 200)
+  assert.equal(await page.text(), `<html><head></head><body>${NOTES}</body></html>`)
+  for (const status of [401, 403, 404, 499]) {
     sw.routes.set('/', () => new Response(`HTTP ${status}`, {status}))
-    const response = await sw.request('/?n=offline-note', 'navigate')
+    const response = await sw.request('/?n=fx-note-01', 'navigate')
     assert.equal(response.status, status)
     assert.equal(await response.text(), `HTTP ${status}`)
-    assert.equal(sw.storage.size, status === 401 || status === 403 ? 1 : 2)
   }
+  sw.routes.set('/', () => redirected(new Response('sign-in page')))
+  assert.equal(await (await sw.request('/', 'navigate')).text(), 'sign-in page')
+  assert.deepEqual(sw.stored(), [])
 })
 
-test('a first visit receives the original outage response when no root shell is cached', async () => {
+test('signed-in HTML and API answers pass through without the worker storing them', async () => {
   const sw = worker()
-  sw.routes.set('/', () => new Response('try again later', {status: 503, headers: {'retry-after': '60'}}))
-  const response = await sw.request('/', 'navigate')
-  assert.equal(response.status, 503)
-  assert.equal(response.headers.get('retry-after'), '60')
-  assert.equal(await response.text(), 'try again later')
-  assert.equal(sw.entries.size, 0)
-  sw.routes.delete('/')
-  assert.equal((await sw.request('/', 'navigate')).type, 'error')
-})
-
-test('a failed cache lookup leaves the server outage response available', async (t) => {
-  const sw = worker()
-  sw.session(alice)
-  sw.routes.set('/', () => shell(alice, 'cached shell'))
-  await sw.request('/', 'navigate')
-  sw.routes.set('/', () => new Response('outage', {status: 503}))
-  t.mock.method(sw.caches, 'match', async () => { throw new Error('cache unavailable') })
-  assert.equal((await sw.request('/', 'navigate')).status, 503)
-})
-
-test('other navigations and non-navigation requests never receive the cached root shell', async () => {
-  const sw = worker()
-  sw.entries.set('/', new Response('cached shell'))
-  for (const [path, mode] of [['/sign-in', 'navigate'], ['/missing', 'navigate'], ['/', 'cors']] as const) {
-    sw.routes.set(path, () => new Response('outage', {status: 503}))
-    assert.equal((await sw.request(path, mode)).status, 503)
-    sw.routes.delete(path)
-    assert.equal((await sw.request(path, mode)).type, 'error')
+  for (const path of ['/', '/_serverFn/me', '/api/listen', '/sign-in']) sw.routes.set(path, appPage)
+  for (const [path, mode, method] of [['/', 'cors', 'GET'], ['/_serverFn/me', 'cors', 'GET'], ['/api/listen', 'cors', 'GET'], ['/sign-in', 'navigate', 'POST'], ['/', 'navigate', 'POST']] as const) {
+    assert.equal(await (await sw.request(path, mode, method)).text(), `<html><head></head><body>${NOTES}</body></html>`)
   }
+  sw.routes.clear()
+  for (const path of ['/_serverFn/me', '/api/listen']) assert.equal((await sw.request(path)).type, 'error')
+  assert.deepEqual(sw.stored(), [])
+})
+
+test('installing drops every cached page before the old worker can serve it, and activation keeps only the new static cache', async () => {
+  const sw = worker({files: ['/assets/app-next.js']})
+  sw.routes.set('/assets/app-next.js', () => new Response('next app'))
+  const previous = await sw.caches.open('barkever-test')
+  await previous.put('/', appPage())
+  await previous.put('/?n=fx-note-01', appPage())
+  await previous.put('/assets/app-old.js', new Response('old app'))
+  await (await sw.caches.open('barkever-shell-test:alice')).put('/', appPage())
+  await (await sw.caches.open('unrelated')).put('/anything', new Response('kept nowhere'))
+  await sw.entries.set('/', appPage())
+
+  await sw.lifecycle('install')
+  assert.equal(await sw.caches.match('/', {cacheName: 'barkever-test', ignoreVary: true}), undefined, 'the old worker finds no page to fall back to')
+  assert.deepEqual(sw.stored().filter((entry) => entry.includes(' /?') || entry.endsWith(' /')), [])
+  assert.equal(await (await sw.caches.match('/assets/app-old.js', {cacheName: 'barkever-test'}))?.text(), 'old app', 'open tabs of the old build still load their assets')
+
+  await sw.lifecycle('activate')
+  assert.deepEqual([...sw.storage.keys()], [cacheName])
+  assert.deepEqual(sw.stored(), [`${cacheName} /assets/app-next.js`])
+})
+
+test('a reused build stamp cannot keep the old page, because the static cache has its own name', async () => {
+  const sw = worker()
+  await (await sw.caches.open('barkever-test')).put('/', appPage())
+  await sw.lifecycle('install')
+  await sw.lifecycle('activate')
+  assert.deepEqual([...sw.storage.keys()], [cacheName])
+  sw.routes.clear()
+  await isOfflinePage(await sw.request('/', 'navigate'))
 })
 
 test('followed redirects are served without caching uncached assets', async () => {

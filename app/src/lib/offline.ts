@@ -8,7 +8,7 @@ export function registerWorker() {
   else void sw.getRegistrations().then((all) => all.forEach((r) => r.unregister()))
 }
 
-export const keepPage = () => navigator.serviceWorker?.ready.then((r) => r.active?.postMessage('keep'))
+export const keepEditorFiles = () => navigator.serviceWorker?.ready.then((r) => r.active?.postMessage('keep'))
 
 export function recheckOnReconnect(qc: QueryClient, signedOut: () => void, switched = signedOut) {
   let listening = true
