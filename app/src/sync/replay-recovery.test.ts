@@ -4,6 +4,7 @@ import {test} from 'node:test'
 import {setImmediate} from 'node:timers/promises'
 import {newDevice, use} from '../chaos/fake-db.ts'
 import {answer} from '../chaos/fake-remote.ts'
+import {isLocalCopy, lostContact, syncStatus} from '../lib/local-copy.ts'
 import type {Manifest} from '../server/sync.ts'
 
 const {startSync} = await import('./engine.ts')
@@ -75,8 +76,11 @@ test('repeated malformed replay recovers through a full manifest and keeps recei
     assert.equal(meta.get('cursor'), 10)
     assert.deepEqual(meta.get('seen'), [12])
   }
+  const status = () => syncStatus('online', 0, isLocalCopy())
+  lostContact()
   startSync()
   await setImmediate()
+  assert.equal(status(), 'Local copy — not synced')
   for (const index of [0, 1]) {
     const source = sources[index]
     assert.equal(source.url, '/api/listen?since=10')
@@ -98,6 +102,7 @@ test('repeated malformed replay recovers through a full manifest and keeps recei
   assert.equal(manifests, 1)
   assert.deepEqual(reads, [['notebook', ['history']], ['note', ['note']]])
   assert.equal(notes.size, 0)
+  assert.equal(status(), 'Local copy — not synced')
   kept()
 
   await advance(2000)
@@ -106,6 +111,7 @@ test('repeated malformed replay recovers through a full manifest and keeps recei
   live.welcome()
   await setImmediate()
   assert.equal(manifests, 2)
+  assert.equal(status(), 'Local copy — not synced')
   const during = {_id: 'during', _type: 'notebook', _rev: 'r5', name: 'Arrived during recovery', _updatedAt: updatedAt}
   live.send({eventId: 15, mutation: 'create', type: 'notebook', documentId: 'during', rev: 'r5', previousRev: null, result: during})
   await advance(350)
@@ -118,6 +124,7 @@ test('repeated malformed replay recovers through a full manifest and keeps recei
   assert.deepEqual(notebooks.get('during'), during)
   assert.equal(meta.get('cursor'), null)
   assert.deepEqual(meta.get('seen'), [])
+  assert.equal(status(), 'Synced')
 
   await advance(50)
   const latest = {...recovered, _rev: 'r6', name: 'Live update'}

@@ -3,6 +3,7 @@ import {flushSync} from 'react-dom'
 import {useQueryClient} from '@tanstack/react-query'
 import {useNavigate} from '@tanstack/react-router'
 import {rememberRecent} from '../lib/library'
+import {LOCAL_COPY, useLocalCopy} from '../lib/local-copy'
 import {UNTITLED} from '../lib/model'
 import type {Pick} from '../lib/palette'
 import {useReach} from '../lib/online'
@@ -44,6 +45,7 @@ export function Shell({s}: {s: Search}) {
   const palette = usePalette()
   const w = useWorld()
   const reach = useReach()
+  const localCopy = useLocalCopy() && reach === 'online'
   const [rail, toggleRail] = useRail()
   const [drawer, setDrawer] = useState(false)
   const [focusTitle, setFocusTitle] = useState<{id: string}>()
@@ -120,10 +122,17 @@ export function Shell({s}: {s: Search}) {
   }, [newNote, goToday, drawer, mapOn, s])
 
   const shown = palette.open && <Palette w={w} s={s} canNew={!!newNote} onPick={choose} onClose={() => palette.close(true)} />
+  const notice = (localCopy || reach !== 'online') && (
+    <div className="offline" role="status" data-testid={localCopy ? 'local-copy' : 'offline'}>
+      <span className="dot" />
+      {reach !== 'online' ? AWAY[reach] : LOCAL_COPY}
+    </div>
+  )
 
   if (mapOn)
     return (
       <>
+        {localCopy && notice}
         <NotesMap w={w} from={s.n} onLeave={leaveMap} />
         {shown}
       </>
@@ -139,16 +148,11 @@ export function Shell({s}: {s: Search}) {
   const cls = ['app', open ? 'has-note' : 'no-note', (!note || rail === false) && 'no-rail', note && rail === true && 'rail-forced', drawer && 'drawer'].filter(Boolean).join(' ')
   return (
     <div className={cls}>
-      <Sidebar w={w} s={s} reach={reach} modal={drawer} onNew={newNote} onToday={goToday} onPick={pick} />
+      <Sidebar w={w} s={s} reach={reach} localCopy={localCopy} modal={drawer} onNew={newNote} onToday={goToday} onPick={pick} />
       {drawer && <div className="scrim" onClick={closeDrawer} />}
       {shown}
       <div className="behind" inert={drawer}>
-        {reach !== 'online' && (
-          <div className="offline" role="status" data-testid="offline">
-            <span className="dot" />
-            {AWAY[reach]}
-          </div>
-        )}
+        {notice}
         {tasks ? (
           <Board ref={boardRef} w={w} onMenu={() => setDrawer(true)} />
         ) : (

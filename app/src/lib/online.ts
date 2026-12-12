@@ -1,4 +1,5 @@
 import {useSyncExternalStore} from 'react'
+import {lostContact} from './local-copy.ts'
 
 export type Reach = 'online' | 'offline' | 'unreachable'
 
@@ -10,6 +11,7 @@ const listeners = new Set<() => void>()
 let tabs: BroadcastChannel | undefined
 
 function hear(ok: boolean) {
+  if (!ok) lostContact()
   if (ok !== answered) {
     answered = ok
     listeners.forEach((l) => l())

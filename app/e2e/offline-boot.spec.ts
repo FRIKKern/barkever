@@ -2,6 +2,7 @@ import {randomBytes} from 'node:crypto'
 import {expect, test, type Page} from '@playwright/test'
 import {ORIGIN, build, serve, stop} from './own-server'
 import {deleteNotes} from './fixtures-cleanup'
+import {OFFLINE_TITLE} from '../src/worker/offline-page'
 
 test.describe.configure({mode: 'serial', timeout: 120_000})
 
@@ -15,7 +16,7 @@ const kept = (page: Page) =>
   page.evaluate(async () => ({
     controlled: !!navigator.serviceWorker.controller,
     caches: await caches.keys(),
-    shell: (await (await caches.match('/'))?.text())?.match(/name="barkever-build" content="([^"]+)"/)?.[1] ?? null,
+    pages: (await Promise.all((await caches.keys()).map(async (name) => (await (await caches.open(name)).keys()).map((r) => new URL(r.url).pathname)))).flat().filter((path) => !/^\/(assets|editor-assets)\/|^\/editor-files$/.test(path)).length,
     editor: !!(await caches.match('/editor-files')),
   }))
 
@@ -30,38 +31,57 @@ async function loadOnline(page: Page) {
   await expect(rows(page).first()).toBeVisible({timeout: 30_000})
 }
 
-test('offline cold start: a new tab shows the signed-in user’s notes from the replica, and a note opens', async ({context}, info) => {
+async function offlinePage(page: Page) {
+  await expect(page.getByTestId('offline-page')).toBeVisible()
+  await expect(page.getByRole('heading')).toHaveText(OFFLINE_TITLE)
+  expect(await rows(page).count()).toBe(0)
+  expect(await page.content()).not.toContain('Harbor redesign')
+}
+
+test('a new tab during an outage gets the offline page with no notes, and Try again opens the app once the server answers', async ({context}, info) => {
   await serve('a')
   const page = await context.newPage()
   await loadOnline(page)
-  await expect.poll(() => kept(page)).toEqual({controlled: true, caches: ['barkever-a'], shell: 'a', editor: true})
+  await expect.poll(() => kept(page)).toEqual({controlled: true, caches: ['barkever-static-a'], pages: 0, editor: true})
+  await stop()
+
+  for (const offline of [true, false]) {
+    await context.setOffline(offline)
+    const cold = await context.newPage()
+    await cold.goto(`${ORIGIN}/?n=fx-note-01`)
+    await offlinePage(cold)
+    if (offline) {
+      await cold.screenshot({path: info.outputPath('offline-page.png')})
+      await cold.close()
+      continue
+    }
+    await serve('a')
+    await cold.getByTestId('try-again').click()
+    await expect(cold.getByTestId('title')).toBeVisible({timeout: 30_000})
+    expect(await kept(cold)).toMatchObject({pages: 0})
+  }
+})
+
+test('an open app keeps its notes through an outage and opens another note from this device', async ({context}) => {
+  await serve('a')
+  const page = await context.newPage()
+  await loadOnline(page)
   await stop()
   await context.setOffline(true)
-
-  const cold = await context.newPage()
-  const errors: string[] = []
-  cold.on('pageerror', (e) => errors.push(e.message))
-  await cold.goto(ORIGIN)
-  await expect(rows(cold).first()).toBeVisible()
-  expect(await rows(cold).count()).toBeGreaterThanOrEqual(50)
-  await rows(cold).filter({hasText: 'Harbor redesign: sitemap'}).click()
-  await expect(cold.getByTestId('title')).toHaveValue('Harbor redesign: sitemap')
-  await expect(cold.getByTestId('canvas')).toBeVisible()
-  await cold.screenshot({path: info.outputPath('offline-boot.png')})
-  expect(errors).toEqual([])
-
-  await cold.evaluate(async () => (await caches.open('barkever-a')).delete('/editor-files'))
-  const bare = await context.newPage()
-  await bare.goto(`${ORIGIN}/?n=fx-note-01`)
-  await expect(bare.getByTestId('body')).toContainText(READ_ONLY)
+  await expect(page.getByTestId('offline')).toHaveText(/^Offline\./)
+  await rows(page).filter({hasText: 'Harbor redesign: sitemap'}).click()
+  await expect(page.getByTestId('title')).toHaveValue('Harbor redesign: sitemap')
+  await expect(page.getByTestId('canvas')).toBeVisible()
 })
 
 async function editorUncached(page: Page) {
   await loadOnline(page)
   await expect.poll(() => kept(page)).toMatchObject({controlled: true, editor: true})
-  await page.evaluate(async () => (await caches.open('barkever-a')).delete('/editor-files'))
+  await page.evaluate(async () => (await caches.open('barkever-static-a')).delete('/editor-files'))
   await stop()
 }
+
+const openFixtureNote = (page: Page) => page.locator('[data-testid="note-row"][data-note-id="fx-note-01"]').click()
 
 async function editable(page: Page) {
   await expect(page.getByTestId('canvas').locator('[contenteditable="true"]')).toBeVisible({timeout: 10_000})
@@ -70,10 +90,10 @@ async function editable(page: Page) {
 
 test('a note opened offline before the editor is on the device turns editable when the network returns, without a reload', async ({context}, info) => {
   await serve('a')
-  await editorUncached(await context.newPage())
-  await context.setOffline(true)
   const page = await context.newPage()
-  await page.goto(`${ORIGIN}/?n=fx-note-01`)
+  await editorUncached(page)
+  await context.setOffline(true)
+  await openFixtureNote(page)
   await expect(page.getByTestId('body')).toContainText(READ_ONLY)
   await page.evaluate(() => Object.assign(window, {sameDocument: true}))
   await serve('a')
@@ -85,9 +105,10 @@ test('a note opened offline before the editor is on the device turns editable wh
 
 test('Barkpark comes back while the browser stays online: the open note turns editable with no click', async ({context}, info) => {
   await serve('a')
-  await editorUncached(await context.newPage())
   const page = await context.newPage()
-  await page.goto(`${ORIGIN}/?n=fx-note-01`)
+  await editorUncached(page)
+  await expect(page.getByTestId('offline')).toBeVisible({timeout: 15_000})
+  await openFixtureNote(page)
   await expect(page.getByTestId('body')).toContainText('Read only: the editor could not load (can’t reach Barkpark, and it is not on this device yet).')
   await page.screenshot({path: info.outputPath('cant-reach-read-only.png')})
   await page.evaluate(() => Object.assign(window, {sameDocument: true}))
@@ -117,39 +138,39 @@ test('online but the server is gone: the app says it can’t reach Barkpark and 
   await deleteNotes([id])
 })
 
-test('a new deploy replaces the cached shell on the next online load', async ({context}) => {
+test('a new deploy replaces the static cache on the next online load, and no build keeps a page', async ({context}) => {
   const page = await context.newPage()
   await serve('a')
   await loadOnline(page)
-  await expect.poll(() => kept(page)).toMatchObject({controlled: true, caches: ['barkever-a'], shell: 'a'})
+  await expect.poll(() => kept(page)).toMatchObject({controlled: true, caches: ['barkever-static-a'], pages: 0})
   await stop()
 
   await serve('b')
   await loadOnline(page)
   expect(await servedBuild(page)).toBe('b')
-  await expect.poll(() => kept(page)).toMatchObject({controlled: true, caches: ['barkever-b'], shell: 'b'})
+  await expect.poll(() => kept(page)).toMatchObject({controlled: true, caches: ['barkever-static-b'], pages: 0})
   await stop()
 
   await context.setOffline(true)
   const cold = await context.newPage()
   await cold.goto(ORIGIN)
-  await expect(rows(cold).first()).toBeVisible()
-  expect(await servedBuild(cold)).toBe('b')
+  await offlinePage(cold)
 })
 
-test('back online with an ended session: sign-in, and the replica stays until sign-out', async ({context}) => {
+test('back online with an ended session: every open tab shows sign-in, and the replica stays until sign-out', async ({context}) => {
   await serve('a')
-  const page = await context.newPage()
+  const [page, other] = [await context.newPage(), await context.newPage()]
   await loadOnline(page)
-  await expect.poll(() => kept(page)).toMatchObject({controlled: true, shell: 'a'})
+  await loadOnline(other)
   await stop()
   await context.setOffline(true)
-  const cold = await context.newPage()
-  await cold.goto(ORIGIN)
-  await expect(rows(cold).first()).toBeVisible()
+  await expect(page.getByTestId('offline')).toBeVisible()
 
   await serve('a', {secret: randomBytes(32).toString('base64url')})
   await context.setOffline(false)
-  await expect(cold).toHaveURL(/\/sign-in/)
-  expect((await cold.evaluate(() => indexedDB.databases())).filter((d) => d.name?.startsWith('barkever-'))).toHaveLength(1)
+  for (const tab of [page, other]) {
+    await expect(tab).toHaveURL(/\/sign-in/)
+    expect(await rows(tab).count()).toBe(0)
+  }
+  expect((await page.evaluate(() => indexedDB.databases())).filter((d) => d.name?.startsWith('barkever-'))).toHaveLength(1)
 })

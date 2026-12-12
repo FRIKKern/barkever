@@ -1,6 +1,7 @@
 import '@tanstack/react-start/server-only'
 import {randomBytes} from 'node:crypto'
-import {deleteCookie, getCookie, setCookie} from '@tanstack/react-start/server'
+import {deleteCookie, getCookie, setCookie, setResponseHeader} from '@tanstack/react-start/server'
+import {replicaName} from '../replica/name.ts'
 import {seal, unseal} from './seal'
 import {barkparkConfig} from './config.ts'
 import {requireProductionDenial} from './e2e-isolation.ts'
@@ -10,7 +11,7 @@ export const COOKIE = 'bk_session'
 const MAX_AGE = 60 * 60 * 24 * 30
 
 type Session = {email: string; token: string; exp: number; kind?: 'app'}
-export type Me = {email: string | null} | null
+export type Me = {email: string | null; replica: string} | null
 export type SignIn = {email: string; password: string; code?: string}
 type SignInResult = {ok: true} | {ok: false; mfa: boolean; message: string}
 export type BrowserStep = Polled
@@ -40,12 +41,21 @@ export const sessionToken = () => readSession()?.token
 const auth = async (path: string, init: RequestInit = {}) =>
   fetch(`${barkparkConfig().origin}/v1/auth${path}`, {...init, redirect: 'error', signal: AbortSignal.timeout(10_000)})
 
+const replicaOf = (email: string | null) => replicaName(email, barkparkConfig().dataset)
+
+export async function currentReplica(): Promise<string | null> {
+  if (sharedToken()) return replicaOf(null)
+  const s = readSession()
+  return s ? replicaOf(s.email) : null
+}
+
 export async function whoAmI(): Promise<Me> {
-  if (sharedToken()) return {email: null}
+  setResponseHeader('cache-control', 'private, no-store')
+  if (sharedToken()) return {email: null, replica: await replicaOf(null)}
   const s = readSession()
   if (!s) return null
   const status = await (s.kind === 'app' ? appTokenStatus(s.token) : auth('/me', {headers: {authorization: `Bearer ${s.token}`}}).then((res) => res.status)).catch(() => undefined)
-  if (status !== 401) return {email: s.email}
+  if (status !== 401) return {email: s.email, replica: await replicaOf(s.email)}
   deleteCookie(COOKIE, {path: '/'})
   return null
 }
