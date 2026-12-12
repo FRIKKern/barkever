@@ -1,4 +1,4 @@
-import {useEffect, useRef} from 'react'
+import {useRef} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {dismissDropped, droppedStarsQuery, stuckQuery} from '../lib/library'
 import {syncStatus} from '../lib/local-copy'
@@ -8,6 +8,7 @@ import {UNTITLED, type Notebook} from '../lib/model'
 import type {Reach} from '../lib/online'
 import type {Search} from '../lib/scope'
 import {dayId, dayKey} from '../lib/today'
+import {useDrawer} from './drawer'
 import {Icon} from './icons'
 import {MiniMap} from './MiniMap'
 import {SideTags} from './SideTags'
@@ -22,9 +23,7 @@ type Props = {w: World; s: Search; reach: Reach; localCopy: boolean; modal: bool
 
 export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}: Props) {
   const self = useRef<HTMLElement>(null)
-  useEffect(() => {
-    if (modal) self.current?.querySelector<HTMLElement>('a[href], button:not(:disabled)')?.focus()
-  }, [modal])
+  useDrawer(self, modal, () => onPick())
   const pending = useUnsynced()
   const refused = useQuery(stuckQuery).data ?? []
   const tooBig = refused.filter((x) => x.why.includes(TOO_BIG))
@@ -62,6 +61,11 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
           <Icon name="brand" />
           Barkever
         </div>
+        {modal && (
+          <button className="icon-btn drawer-close" onClick={() => onPick()} title="Close" aria-label="Close" data-testid="drawer-close">
+            <Icon name="close" />
+          </button>
+        )}
       </div>
       <button className="new-note" onClick={onNew ?? undefined} disabled={!onNew} data-testid="new-note">
         <Icon name="plus" />
