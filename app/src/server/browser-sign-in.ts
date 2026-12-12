@@ -16,7 +16,7 @@ type Flow = {id: string; device: string; expires: number; every: number; next: n
 type Reply = {status: number; ok: boolean; body: Record<string, unknown>}
 
 const BACK_OFF_S = 5
-const CALL_MS = 10_000
+export const CALL_MS = 10_000
 const PROBE = new URLSearchParams({limit: '1', fields: '_none'})
 
 const MESSAGES: Record<Exclude<Why, 'failed'>, string> = {

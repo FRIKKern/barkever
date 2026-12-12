@@ -3,6 +3,7 @@ import {registerHooks} from 'node:module'
 import {test, type TestContext} from 'node:test'
 import {requestHandler} from '@tanstack/react-start/server'
 import {seal} from './seal.ts'
+import {POST_LIMIT_MS, postSignOut} from '../ui/sign-out.ts'
 
 const hooks = registerHooks({
   resolve: (specifier, context, next) => next(/^\.\/[a-z-]+$/.test(specifier) ? `${specifier}.ts` : specifier, context),
@@ -11,7 +12,7 @@ const hooks = registerHooks({
     return url.endsWith('/server/session.ts') ? {...loaded, source: String(loaded.source).replaceAll('import.meta.env.DEV', 'false')} : loaded
   },
 })
-const {COOKIE, currentReplica, movedFrom, signOut, UPSTREAM_WAIT_MS, whoAmI} = await import('./session.ts')
+const {COOKIE, currentReplica, movedFrom, signOut, UPSTREAM_ABORT_MS, whoAmI} = await import('./session.ts')
 hooks.deregister()
 
 const SECRET = 's'.repeat(32)
@@ -69,22 +70,79 @@ const appCookieFor = (email: string) => `${COOKIE}=${seal({email, token: `token-
 const signedOut = (cookie: string) => requestHandler(async () => (await signOut(), new Response(null, {status: 303, headers: {location: '/sign-in'}})))(new Request('https://barkever.invalid/sign-out', {method: 'POST', headers: {cookie}}), undefined)
 const cleared = (res: Response) => res.headers.getSetCookie().some((c) => c.startsWith(`${COOKIE}=;`) && /max-age=0|expires=thu, 01 jan 1970/i.test(c))
 
+const flush = async () => {
+  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r))
+}
+
+// Puts setTimeout and every AbortSignal.timeout (the server's Barkpark calls and the browser's
+// sign-out request) on one fake clock, and records each abort limit asked for.
+function fakeClock(t: TestContext) {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const limits: number[] = []
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    limits.push(ms)
+    const stop = new AbortController()
+    setTimeout(() => stop.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), ms)
+    return stop.signal
+  })
+  return limits
+}
+
+const told = {password: 'DELETE /v1/auth/logout', app: 'DELETE /v1/auth/app-tokens/current'}
+
 for (const [kind, cookie] of [['password', cookieFor], ['app', appCookieFor]] as const) {
-  test(`a ${kind} sign-out answers with the cookie deleted and /sign-in even when Barkpark never answers`, async (t) => {
+  test(`a ${kind} sign-out with Barkpark answering after 5 s sends no 303 until Barkpark has ended the session`, async (t) => {
     server(t)
+    fakeClock(t)
+    const ended: string[] = []
+    t.mock.method(globalThis, 'fetch', (url: string, init: RequestInit) =>
+      new Promise((answer) => setTimeout(() => (ended.push(`${init.method} ${new URL(url).pathname}`), answer(new Response(null, {status: 204}))), 5000)),
+    )
+    let res = undefined as Response | undefined
+    void Promise.resolve(signedOut(cookie('alice@example.invalid'))).then((r) => (res = r))
+    await flush()
+    t.mock.timers.tick(4999)
+    await flush()
+    assert.equal(res === undefined, true, 'the 303 went out while the cookie’s token still worked at Barkpark')
+    t.mock.timers.tick(1)
+    await flush()
+    assert.deepEqual(ended, [told[kind]])
+    assert.ok(res instanceof Response)
+    assert.equal(res.status, 303)
+    assert.ok(cleared(res), 'the session cookie is deleted')
+  })
+
+  test(`a ${kind} sign-out with Barkpark hanging still brings the browser the 303 that deletes the cookie, since its limit outlasts the server's abort`, async (t) => {
+    server(t)
+    const limits = fakeClock(t)
     const warned: string[] = []
     t.mock.method(console, 'warn', (line: string) => void warned.push(line))
     t.mock.method(globalThis, 'fetch', (_url: string, init: RequestInit) => new Promise((_, fail) => init.signal?.addEventListener('abort', () => fail(init.signal!.reason))))
-    const began = Date.now()
-    const deadline = new Promise<'hung'>((done) => setTimeout(done, UPSTREAM_WAIT_MS + 3000, 'hung').unref())
-    const res = await Promise.race([signedOut(cookie('alice@example.invalid')), deadline])
-    assert.notEqual(res, 'hung', 'the sign-out answer waited on Barkpark past the client limit')
-    assert.ok(res instanceof Response)
-    assert.ok(Date.now() - began < UPSTREAM_WAIT_MS + 1000)
-    assert.equal(res.status, 303)
-    assert.equal(res.headers.get('location'), '/sign-in')
-    assert.ok(cleared(res), 'the session cookie is deleted')
-    assert.deepEqual(warned, [])
+    let answer = undefined as Response | undefined
+    // The browser's fetch with redirect: 'manual', wired straight to the server's sign-out answer.
+    const send = (_url: string, init: RequestInit) =>
+      new Promise<Pick<Response, 'type' | 'ok'>>((ok, fail) => {
+        init.signal?.addEventListener('abort', () => fail(init.signal!.reason))
+        Promise.resolve(signedOut(cookie('alice@example.invalid'))).then((res) => ((answer = res), ok({type: res.status === 303 ? 'opaqueredirect' : 'default', ok: res.ok})), fail)
+      })
+    let posted = undefined as boolean | undefined
+    void postSignOut(send).then((done) => (posted = done), () => (posted = false))
+    await flush()
+    t.mock.timers.tick(UPSTREAM_ABORT_MS - 1)
+    await flush()
+    assert.equal(answer === undefined, true, 'the 303 went out before Barkpark had ended the session or given up')
+    assert.equal(posted === undefined, true)
+    t.mock.timers.tick(1)
+    await flush()
+    assert.equal(posted, true, 'the browser gave up before the cookie deletion reached it')
+    assert.ok(answer instanceof Response)
+    assert.equal(answer.status, 303)
+    assert.equal(answer.headers.get('location'), '/sign-in')
+    assert.ok(cleared(answer), 'the session cookie is deleted')
+    assert.deepEqual(limits, [POST_LIMIT_MS, UPSTREAM_ABORT_MS])
+    assert.equal(warned.length, 1)
+    assert.match(warned[0]!, /\(TimeoutError\)/)
+    assert.doesNotMatch(warned[0]!, /token-of-|alice/)
   })
 }
 

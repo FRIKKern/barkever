@@ -3,7 +3,7 @@ import {after, test} from 'node:test'
 import {createElement} from 'react'
 import {Window} from 'happy-dom'
 import {register} from 'tsx/esm/api'
-import {SAID, leaver, lossWarning, QUIET_AFTER_MS, type Leaving} from './sign-out.ts'
+import {SAID, leaver, lossWarning, QUIET_AFTER_MS, SLOW_AFTER_MS, type Leaving} from './sign-out.ts'
 
 const unregister = register({tsconfig: new URL('../../tsconfig.json', import.meta.url).pathname})
 const win = new Window({url: 'http://localhost/', settings: {disableCSSFileLoading: true, disableJavaScriptEvaluation: true}})
@@ -33,7 +33,7 @@ const settle = () => act(() => new Promise((r) => setTimeout(r, 0)))
 
 function fake(over: Partial<Leaving> = {}) {
   const calls = {count: 0, ask: [] as string[], forget: 0, post: 0, go: 0}
-  const timers: {run: () => void; off: boolean}[] = []
+  const timers: {run: () => void; ms: number; off: boolean}[] = []
   let answer = true
   const deps: Leaving = {
     count: () => (calls.count++, Promise.resolve(0)),
@@ -41,8 +41,8 @@ function fake(over: Partial<Leaving> = {}) {
     forget: () => (calls.forget++, Promise.resolve()),
     post: () => (calls.post++, Promise.resolve(true)),
     go: () => void calls.go++,
-    later: (run) => {
-      const t = {run, off: false}
+    later: (run, ms) => {
+      const t = {run, ms, off: false}
       timers.push(t)
       return () => void (t.off = true)
     },
@@ -54,6 +54,7 @@ function fake(over: Partial<Leaving> = {}) {
     calls,
     answer: (yes: boolean) => void (answer = yes),
     fireTimers: () => timers.filter((t) => !t.off).forEach((t) => ((t.off = true), t.run())),
+    pending: () => timers.filter((t) => !t.off).map((t) => t.ms),
   }
 }
 
@@ -164,6 +165,31 @@ test('(b) the quiet timer from an earlier stay never wipes a newer press that is
   counted.resolve(0)
   await again
   assert.equal(f.calls.go, 1)
+})
+
+test('a sign-out request with no answer after 5 s still says Signing out and adds that Barkpark is slow, then signs out once', async () => {
+  const posted = held<boolean>()
+  const f = fake({post: () => (f.calls.post++, posted.promise)})
+  const first = f.flow.press()
+  await new Promise((r) => setTimeout(r, 0))
+  assert.equal(f.flow.step(), 'leaving')
+  assert.deepEqual(f.pending(), [SLOW_AFTER_MS])
+  f.fireTimers()
+  assert.equal(f.flow.step(), 'slow')
+  assert.ok(SAID.slow.startsWith(SAID.leaving))
+  assert.match(SAID.slow, /Barkpark is slow to answer/)
+  await f.flow.press()
+  posted.resolve(true)
+  await first
+  assert.deepEqual([f.calls.count, f.calls.forget, f.calls.post, f.calls.go], [1, 1, 1, 1])
+})
+
+test('an answered sign-out request never says Barkpark is slow afterwards', async () => {
+  const f = fake({post: () => Promise.resolve(false)})
+  await f.flow.press()
+  assert.deepEqual(f.pending(), [])
+  f.fireTimers()
+  assert.equal(f.flow.step(), 'unsure')
 })
 
 function mount(flow: ReturnType<typeof leaver>) {

@@ -1,9 +1,10 @@
-export type Step = 'idle' | 'checking' | 'leaving' | 'stayed' | 'unsure'
+export type Step = 'idle' | 'checking' | 'leaving' | 'slow' | 'stayed' | 'unsure'
 
 export const SAID: Record<Step, string> = {
   idle: '',
   checking: 'Checking for changes that haven’t synced…',
   leaving: 'Signing out…',
+  slow: 'Signing out… Barkpark is slow to answer…',
   stayed: 'Still signed in. Nothing was removed.',
   unsure: 'Couldn’t reach Barkever to finish signing out, so you may still be signed in. Press Sign out to try again.',
 }
@@ -14,6 +15,21 @@ export const lossWarning = (pending: number | null) =>
     : `${pending} ${pending === 1 ? 'change has' : 'changes have'} not reached Barkpark yet. Sign out and lose ${pending === 1 ? 'it' : 'them'}?`
 
 export const QUIET_AFTER_MS = 6000
+// After this long without an answer to the sign-out request, the status line adds that Barkpark is slow.
+export const SLOW_AFTER_MS = 5000
+
+// How long the browser waits for POST /sign-out. The server answers only after Barkpark has
+// ended the session, and its Barkpark call aborts after UPSTREAM_ABORT_MS (10 s,
+// server/session.ts), so its worst case is about 10 s. 25 s is that plus a clear margin for
+// the network, so a hung Barkpark still ends in the 303 that deletes the cookie here.
+export const POST_LIMIT_MS = 25_000
+
+type Send = (url: string, init: RequestInit) => Promise<Pick<Response, 'type' | 'ok'>>
+
+export const postSignOut = (send: Send = fetch) =>
+  send('/sign-out', {method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(POST_LIMIT_MS)}).then((res) => res.type === 'opaqueredirect' || res.ok)
+
+export const busy = (step: Step) => step === 'checking' || step === 'leaving' || step === 'slow'
 
 type Later = (run: () => void, ms: number) => () => void
 
@@ -49,7 +65,7 @@ export function leaver({count, ask, forget, post, go, later = timer}: Leaving) {
   }
 
   async function press() {
-    if (step === 'checking' || step === 'leaving') return
+    if (busy(step)) return
     set('checking')
     const pending = await count().catch(() => null)
     const covered = pending === 0 || (pending !== null && agreed !== null && pending <= agreed)
@@ -59,7 +75,10 @@ export function leaver({count, ask, forget, post, go, later = timer}: Leaving) {
     }
     set('leaving')
     await forget()
-    if (await post().catch(() => false)) return go()
+    const slow = later(() => void (step === 'leaving' && set('slow')), SLOW_AFTER_MS)
+    const done = await post().catch(() => false)
+    slow()
+    if (done) return go()
     set('unsure')
   }
 
