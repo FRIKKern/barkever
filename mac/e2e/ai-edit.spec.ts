@@ -3,6 +3,7 @@ import {deleteNotes} from '../../app/e2e/fixtures-cleanup.ts'
 import {block, content, copyKickoff, runEdit, selectBlocks, settled, stored, withText} from '../../app/e2e/j08-edit.ts'
 import {NO_IDENTITY} from '../src/ai/ask.ts'
 import {fakeBin} from '../src/ai/fakes.ts'
+import {keepScreenshotOnFailure} from './failure-shot.ts'
 import {launchPlain, quitAll, signIn} from './launch.ts'
 import {dropProfiles, profile} from './profiles.ts'
 
@@ -13,6 +14,7 @@ test.afterAll(async () => {
   dropProfiles()
   await deleteNotes(created)
 })
+test.afterEach(({}, info) => keepScreenshotOnFailure(info))
 
 test('J08 in the Mac app: AI Edit runs fake claude on the selection, writes only the accepted change, the undo button restores it, and the switch stops it', async ({}, info) => {
   const fake = fakeBin()

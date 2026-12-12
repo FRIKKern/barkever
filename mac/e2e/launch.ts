@@ -46,7 +46,7 @@ export async function launchDriven(data: string) {
   const stop = () => app.close()
   running.add(stop)
   app.once('close', () => running.delete(stop))
-  watched(app.context())
+  await watched(app.context())
   return app
 }
 
@@ -78,7 +78,7 @@ export async function launchPlain(data: string, keychain: Keychain, env: LaunchE
   const http = await devtools(child)
   await expect.poll(() => loaded(http), {timeout: 30_000}).toBe(true)
   const browser = await chromium.connectOverCDP(http)
-  watched(browser.contexts()[0]!)
+  await watched(browser.contexts()[0]!)
   const page = browser.contexts()[0]!.pages()[0]!
   await page.waitForLoadState()
   return {
