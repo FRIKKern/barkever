@@ -10,6 +10,7 @@ import {scopeName, visibleNotes, type Search} from '../lib/scope'
 import {prepare} from '../lib/search'
 import {useCapture} from './capture'
 import {useToday} from './today'
+import {useMaking} from './MakeFailed'
 import {dropBlankDrafts, dropIfBlank} from '../replica/drop'
 import {restoreNote} from '../replica/local'
 import {recorded} from '../lib/saver'
@@ -52,8 +53,9 @@ export function Shell({s}: {s: Search}) {
   const boardRef = useRef<BoardHandle>(null)
   const trashRef = useRef<TrashHandle>(null)
   const [moved, setMoved] = useState<string>()
-  const capture = useCapture(w, s)
-  const openToday = useToday(w, (id) => setFocusBody({id}))
+  const making = useMaking(() => list.current?.search())
+  const capture = useCapture(w, s, making.made('note'))
+  const openToday = useToday(w, (id) => setFocusBody({id}), making.made('today'))
   const back = useBackStep(s)
   const navigate = useNavigate()
   const leaveMap = useLeaveView(s)
@@ -126,6 +128,7 @@ export function Shell({s}: {s: Search}) {
       <>
         <NotesMap w={w} from={s.n} onLeave={leaveMap} />
         {shown}
+        {making.notice && <div className="notices">{making.notice}</div>}
       </>
     )
 
@@ -181,7 +184,12 @@ export function Shell({s}: {s: Search}) {
           </>
         )}
       </div>
-      {moved && <TrashNotice id={moved} onUndo={() => undo(moved)} onDone={() => setMoved(undefined)} />}
+      {(moved || making.notice) && (
+        <div className="notices">
+          {making.notice}
+          {moved && <TrashNotice id={moved} onUndo={() => undo(moved)} onDone={() => setMoved(undefined)} />}
+        </div>
+      )}
     </div>
   )
 }
