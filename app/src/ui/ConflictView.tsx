@@ -47,16 +47,22 @@ function Column({v, id, testId, display, children}: {v: Version; id: string; tes
   )
 }
 
+// A held Enter or Space repeats. After Keep or Dismiss, focus moves to the same button on the next version, so a
+// repeat would act on that version too (on main focus was lost after a press, so a repeat did nothing).
+export const noRepeat = (e: {repeat: boolean; key: string; preventDefault: () => void}) => {
+  if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault()
+}
+
 function Copy({c, display, onAct}: {c: Conflict; display: Display; onAct: (kind: Kind, c: Conflict, button: HTMLElement) => void}) {
   const id = useId()
   const v = {label: `${yours(c.by) ? 'Your version' : 'Other version'} · ${when(c.at)}`, title: c.title, tags: c.tags, notebook: c.notebook?._ref, blocks: c.body?.blocks ?? [], clash: new Set(c.clash)}
   return (
     <Column v={v} id={id} testId="conflict-other" display={display}>
       <div className="kb-acts">
-        <button className="kb-act" onClick={(e) => onAct('keep', c, e.currentTarget)} aria-describedby={id} data-testid="keep-version">
+        <button className="kb-act" onClick={(e) => onAct('keep', c, e.currentTarget)} onKeyDown={noRepeat} aria-describedby={id} data-testid="keep-version">
           Keep this
         </button>
-        <button className="kb-act" onClick={(e) => onAct('dismiss', c, e.currentTarget)} aria-describedby={id} data-testid="dismiss-version">
+        <button className="kb-act" onClick={(e) => onAct('dismiss', c, e.currentTarget)} onKeyDown={noRepeat} aria-describedby={id} data-testid="dismiss-version">
           Dismiss
         </button>
       </div>

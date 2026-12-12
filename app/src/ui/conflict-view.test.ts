@@ -20,7 +20,7 @@ const window = new Window({settings: {disableCSSFileLoading: true, disableJavaSc
 Object.assign(globalThis, {window, document: window.document, localStorage: window.localStorage, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true, BroadcastChannel: Quiet})
 const unregister = register()
 const {createRoot} = await import('react-dom/client')
-const {ConflictView} = await import('./ConflictView.tsx')
+const {ConflictView, noRepeat} = await import('./ConflictView.tsx')
 const {deviceId, nameReplica} = await import('../replica/db.ts')
 await unregister()
 nameReplica('barkever-conflict-view-test')
@@ -164,4 +164,16 @@ test('focus the reader moved elsewhere stays there', async (t) => {
   await v.show([v.first[1]])
   assert.equal(focused(), 'away')
   assert.equal(v.said().textContent, `Kept ${other}. 2 versions kept.`)
+})
+
+test('a held Enter or Space does not act again on the next version that now has focus', () => {
+  const press = (key: string, repeat: boolean) => {
+    let prevented = false
+    noRepeat({key, repeat, preventDefault: () => void (prevented = true)})
+    return prevented
+  }
+  assert.equal(press('Enter', true), true, 'a repeated Enter is swallowed')
+  assert.equal(press(' ', true), true, 'a repeated Space is swallowed')
+  assert.equal(press('Enter', false), false, 'a fresh Enter still acts')
+  assert.equal(press('Tab', true), false, 'other keys pass')
 })
