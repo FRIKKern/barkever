@@ -89,29 +89,68 @@ test('Escape and Clear search both restore the full list with focus in the searc
   assert.deepEqual(rows(), ['Harbor', 'Orchard'])
 })
 
-test('one live region reports the settled result count and no matches without stale messages', async (t) => {
+test('live regions report each settled result once without stale messages', async (t) => {
   t.mock.timers.enable({apis: ['setTimeout']})
   const {router} = await openSearch(t)
-  const status = document.querySelector('[role="status"]')!
-  assert.ok(status)
-  assert.equal(status.getAttribute('aria-atomic'), 'true')
-  assert.equal(document.querySelectorAll('[role="status"], [aria-live]').length, 1)
+  const regions = () => [...document.querySelectorAll('[role="status"], [aria-live]')]
+  const statuses = regions()
+  const messages = () => statuses.map((status) => status.textContent).filter(Boolean)
+  assert.equal(statuses.length, 2)
+  assert.ok(statuses.every((status) => status.getAttribute('aria-atomic') === 'true'))
   const search = (q: string) => act(() => void router.navigate({to: '/', search: {q}}))
   await act(() => t.mock.timers.tick(200))
   await search('Harbor')
   await act(() => t.mock.timers.tick(150))
-  assert.equal(status.textContent, '')
+  assert.deepEqual(messages(), [])
   await act(() => t.mock.timers.tick(500))
-  assert.equal(status.textContent, '1 note matches “Harbor”.')
+  assert.deepEqual(messages(), ['1 note matches “Harbor”.'])
 
   await search('zzzx')
   await act(() => t.mock.timers.tick(500))
-  assert.ok(document.querySelector('[role="status"]') === status, 'the same live region stays mounted')
-  assert.equal(status.textContent, 'Nothing matches “zzzx”.')
-  assert.equal(document.querySelector('.rows .empty')?.textContent, status.textContent)
+  assert.ok(regions().every((region, i) => region === statuses[i]), 'both live regions stay mounted')
+  assert.deepEqual(messages(), ['Nothing matches “zzzx”.'])
+  assert.equal(document.querySelector('.rows .empty')?.textContent, messages()[0])
   assert.ok(!document.querySelector('[role="listbox"]'))
 
   await search('')
   await act(() => t.mock.timers.tick(500))
-  assert.equal(status.textContent, '')
+  assert.deepEqual(messages(), [])
+})
+
+test('a typing pause announces the same result again after a character is typed and deleted', async (t) => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const {input, router} = await openSearch(t)
+  const statuses = [...document.querySelectorAll('[role="status"]')]
+  const messages = () => statuses.map((status) => status.textContent).filter(Boolean)
+  const message = '1 note matches “Orchard”.'
+  const advance = (ms: number) => act(() => t.mock.timers.tick(ms))
+  await advance(500)
+  assert.deepEqual(messages(), [message])
+
+  const updates: string[] = []
+  const observer = new dom.MutationObserver((records) => {
+    for (const {target} of records) updates.push(target.textContent ?? '')
+  })
+  for (const status of statuses) observer.observe(status, {childList: true, characterData: true, subtree: true})
+  t.after(() => observer.disconnect())
+  const setValue = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')!.set!
+  const type = (value: string) => act(() => {
+    setValue.call(input, value)
+    input.dispatchEvent(new dom.Event('input', {bubbles: true}))
+  })
+
+  input.focus()
+  await type('Orchardx')
+  assert.equal(router.state.location.search.q, 'Orchardx')
+  await advance(100)
+  await type('Orchard')
+  assert.equal(router.state.location.search.q, 'Orchard')
+  await advance(299)
+  assert.deepEqual(updates, [])
+
+  await advance(1)
+  assert.deepEqual(updates.filter(Boolean), [message])
+  assert.deepEqual(messages(), [message])
+  await advance(500)
+  assert.deepEqual(updates.filter(Boolean), [message])
 })

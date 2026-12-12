@@ -77,11 +77,13 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
   const count = `${notes.length} note${notes.length === 1 ? '' : 's'}`
   const noMatches = `Nothing matches “${query}”.`
   const result = notes.length ? `${count} match${notes.length === 1 ? 'es' : ''} “${query}”.` : noMatches
-  const [announcement, setAnnouncement] = useState('')
+  const [announcement, setAnnouncement] = useState({text: '', alternate: false})
   useEffect(() => {
     if (q !== (s.q ?? '')) return
-    if (!searching) return setAnnouncement('')
-    const timer = setTimeout(() => setAnnouncement(result), ANNOUNCE_AFTER_MS)
+    if (!searching) return setAnnouncement((previous) => previous.text ? {...previous, text: ''} : previous)
+    const timer = setTimeout(() => {
+      setAnnouncement((previous) => ({text: result, alternate: !previous.alternate}))
+    }, ANNOUNCE_AFTER_MS)
     return () => clearTimeout(timer)
   }, [q, s.q, searching, result])
   const scopeDot = !searching && s.nb
@@ -147,7 +149,8 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
         <span className="sort">{searching ? 'Best match' : 'Recent ↓'}</span>
         <ListFiles w={w} nb={scopeDot || undefined} io={io} />
       </div>
-      <div className="search-status" role="status" aria-atomic="true">{announcement}</div>
+      <div className="search-status" role="status" aria-atomic="true">{announcement.alternate ? '' : announcement.text}</div>
+      <div className="search-status" role="status" aria-atomic="true">{announcement.alternate ? announcement.text : ''}</div>
       <ImportLine io={io} />
       <div className="rows" role={shown.length ? 'listbox' : undefined} aria-label={shown.length ? 'Notes' : undefined} ref={rowsRef} onKeyDown={onKeys}>
         {notes.length === 0 && <div className="empty">{searching ? noMatches : 'No notes here yet. Press N to write one.'}</div>}
