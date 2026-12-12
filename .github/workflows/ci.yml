@@ -136,28 +136,44 @@ jobs:
     timeout-minutes: 5
     outputs:
       run: ${{ steps.gate.outputs.run }}
+      environment: ${{ steps.gate.outputs.environment }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - id: gate
         env:
           FROM_MAIN: ${{ github.repository == 'FRIKKern/barkever' && github.ref == 'refs/heads/main' }}
+          FROM_PR: ${{ vars.E2E_ON_PRS == 'true' && github.repository == 'FRIKKern/barkever' && github.event.pull_request.head.repo.full_name == 'FRIKKern/barkever' }}
           REF: ${{ github.ref }}
         run: |
           if [[ "$FROM_MAIN" == true ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "environment=e2e" >> "$GITHUB_OUTPUT"
+          elif [[ "$FROM_PR" == true ]]; then
+            changed=$(git diff --name-only HEAD^1 HEAD) || changed="(no diff: run e2e)"
+            touched=$( (grep -Ev '^(docs|spikes|reference|mac)/|\.md$' <<<"$changed"; grep -E '^mac/src/ai/' <<<"$changed") || true)
+            if [[ -n "$touched" ]]; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              echo "environment=e2e-pr" >> "$GITHUB_OUTPUT"
+            else
+              echo "e2e skipped: this pull request changes only docs, Markdown, spikes, reference or mac/ outside mac/src/ai" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
           else
-            echo "e2e skipped: it runs only from main (a push, the nightly schedule or a dispatch) in the e2e environment, and this run is on $REF" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "e2e skipped: it runs from main in the e2e environment, and from this repo's pull requests in the e2e-pr environment once vars.E2E_ON_PRS is true; this run is on $REF" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
   e2e:
     needs: e2e-gate
     if: needs.e2e-gate.outputs.run == 'true'
-    environment: e2e
+    environment: ${{ needs.e2e-gate.outputs.environment }}
     permissions:
       contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 60
     concurrency:
-      group: e2e-main
+      group: ${{ github.event.pull_request.number && format('e2e-pr-{0}', github.event.pull_request.number) || 'e2e-main' }}
       cancel-in-progress: false
     env:
       BARKPARK_URL: https://guerrilla.barkpark.cloud
