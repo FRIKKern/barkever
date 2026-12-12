@@ -30,11 +30,11 @@ function App() {
   const router = useRouter()
   const me = useQuery(meQuery).data
   useEffect(() => {
-    if (me) void openReplica(me.email)
+    if (me) openReplica(me)
   }, [me])
   useEffect(() => {
     const stop = followReplica(queryClient)
-    const unwatch = recheckOnReconnect(queryClient, () => void router.invalidate())
+    const unwatch = recheckOnReconnect(queryClient, () => void router.invalidate(), () => location.reload())
     const unstar = sendStarsWhenOnline(queryClient)
     registerWorker()
     startSync()

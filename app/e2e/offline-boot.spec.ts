@@ -22,6 +22,7 @@ const kept = (page: Page) =>
 const servedBuild = (page: Page) => page.locator('meta[name="barkever-build"]').getAttribute('content')
 
 const rows = (page: Page) => page.getByTestId('note-row')
+const buildCaches = (build: string) => [`barkever-${build}`, expect.stringMatching(new RegExp(`^barkever-shell-${build}:`))]
 
 const READ_ONLY = 'Read only: the editor could not load (offline, and it is not on this device yet).'
 
@@ -34,7 +35,7 @@ test('offline cold start: a new tab shows the signed-in user’s notes from the 
   await serve('a')
   const page = await context.newPage()
   await loadOnline(page)
-  await expect.poll(() => kept(page)).toEqual({controlled: true, caches: ['barkever-a'], shell: 'a', editor: true})
+  await expect.poll(() => kept(page)).toEqual({controlled: true, caches: buildCaches('a'), shell: 'a', editor: true})
   await stop()
   await context.setOffline(true)
 
@@ -46,6 +47,8 @@ test('offline cold start: a new tab shows the signed-in user’s notes from the 
   expect(await rows(cold).count()).toBeGreaterThanOrEqual(50)
   await rows(cold).filter({hasText: 'Harbor redesign: sitemap'}).click()
   await expect(cold.getByTestId('title')).toHaveValue('Harbor redesign: sitemap')
+  await expect(cold.getByTestId('local-copy')).toHaveText('Local copy — not synced')
+  await expect(cold.getByTestId('sync-status')).toHaveText('Local copy — not synced')
   await expect(cold.getByTestId('canvas')).toBeVisible()
   await cold.screenshot({path: info.outputPath('offline-boot.png')})
   expect(errors).toEqual([])
@@ -121,13 +124,13 @@ test('a new deploy replaces the cached shell on the next online load', async ({c
   const page = await context.newPage()
   await serve('a')
   await loadOnline(page)
-  await expect.poll(() => kept(page)).toMatchObject({controlled: true, caches: ['barkever-a'], shell: 'a'})
+  await expect.poll(() => kept(page)).toMatchObject({controlled: true, caches: buildCaches('a'), shell: 'a'})
   await stop()
 
   await serve('b')
   await loadOnline(page)
   expect(await servedBuild(page)).toBe('b')
-  await expect.poll(() => kept(page)).toMatchObject({controlled: true, caches: ['barkever-b'], shell: 'b'})
+  await expect.poll(() => kept(page)).toMatchObject({controlled: true, caches: buildCaches('b'), shell: 'b'})
   await stop()
 
   await context.setOffline(true)

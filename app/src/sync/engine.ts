@@ -1,3 +1,4 @@
+import {confirmCopyCheck, onCopyCheckRequest} from '../lib/local-copy'
 import {onChange} from '../replica/bus'
 import {db, replicaKey} from '../replica/db'
 import type {DocType} from '../replica/note'
@@ -80,6 +81,11 @@ async function session(lost: AbortSignal, replay: ReplayRetries) {
   let retry: ReturnType<typeof setTimeout> | undefined
   const suspects = {note: new Set<string>(), notebook: new Set<string>()}
   const {run, drained} = lane(() => !signal.aborted)
+  const verify = async () => {
+    await check({signal})
+    signal.throwIfAborted()
+    confirmCopyCheck()
+  }
   const refetchSuspects = async () => {
     const all: [string, DocType][] = []
     for (const type of ['note', 'notebook'] as const) {
@@ -112,6 +118,9 @@ async function session(lost: AbortSignal, replay: ReplayRetries) {
   window.addEventListener('offline', stop)
   lost.addEventListener('abort', stop)
   const offLocal = onChange((c) => (c.kind === 'local' || c.queued) && answered && run('push', pushing))
+  const offChecks = onCopyCheckRequest(() => {
+    if (answered) run('catch-up', verify)
+  })
   const timer = setInterval(() => {
     if (recoveryFinished) run('check', () => check({onlyIfCountsDiffer: true, signal}))
   }, CHECK_EVERY_MS)
@@ -122,6 +131,7 @@ async function session(lost: AbortSignal, replay: ReplayRetries) {
       signal.throwIfAborted()
       await feed.commitRecovery()
       recoveryFinished = true
+      confirmCopyCheck()
     }
     answered = true
     run('push', pushing)
@@ -130,7 +140,7 @@ async function session(lost: AbortSignal, replay: ReplayRetries) {
     feed.caughtUp()
     live = true
     if (!recover) run('catch-up', async () => {
-      await check({signal})
+      await verify()
       await pushing()
     })
     if (suspects.note.size || suspects.notebook.size) run('refetch', refetchSuspects, 500)
@@ -141,6 +151,7 @@ async function session(lost: AbortSignal, replay: ReplayRetries) {
     window.removeEventListener('offline', stop)
     lost.removeEventListener('abort', stop)
     offLocal()
+    offChecks()
     clearInterval(timer)
     stream.close()
     const frameFailed = (await stream.closed) === 'frame'

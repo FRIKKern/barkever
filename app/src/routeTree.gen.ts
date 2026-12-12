@@ -14,6 +14,7 @@ import { Route as EditorFilesRouteImport } from './routes/editor-files'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignOutRouteImport } from './routes/sign-out'
 import { Route as ApiListenRouteImport } from './routes/api/listen'
+import { Route as ApiOfflineSessionRouteImport } from './routes/api/offline-session'
 import { Route as AssetsSplatRouteImport } from './routes/assets.$'
 import { Route as EditorAssetsSplatRouteImport } from './routes/editor-assets.$'
 
@@ -42,6 +43,11 @@ const ApiListenRoute = ApiListenRouteImport.update({
   path: '/api/listen',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiOfflineSessionRoute = ApiOfflineSessionRouteImport.update({
+  id: '/api/offline-session',
+  path: '/api/offline-session',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AssetsSplatRoute = AssetsSplatRouteImport.update({
   id: '/assets/$',
   path: '/assets/$',
@@ -59,6 +65,7 @@ export interface FileRoutesByFullPath {
   '/sign-in': typeof SignInRoute
   '/sign-out': typeof SignOutRoute
   '/api/listen': typeof ApiListenRoute
+  '/api/offline-session': typeof ApiOfflineSessionRoute
   '/assets/$': typeof AssetsSplatRoute
   '/editor-assets/$': typeof EditorAssetsSplatRoute
 }
@@ -68,6 +75,7 @@ export interface FileRoutesByTo {
   '/sign-in': typeof SignInRoute
   '/sign-out': typeof SignOutRoute
   '/api/listen': typeof ApiListenRoute
+  '/api/offline-session': typeof ApiOfflineSessionRoute
   '/assets/$': typeof AssetsSplatRoute
   '/editor-assets/$': typeof EditorAssetsSplatRoute
 }
@@ -78,6 +86,7 @@ export interface FileRoutesById {
   '/sign-in': typeof SignInRoute
   '/sign-out': typeof SignOutRoute
   '/api/listen': typeof ApiListenRoute
+  '/api/offline-session': typeof ApiOfflineSessionRoute
   '/assets/$': typeof AssetsSplatRoute
   '/editor-assets/$': typeof EditorAssetsSplatRoute
 }
@@ -89,6 +98,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-out'
     | '/api/listen'
+    | '/api/offline-session'
     | '/assets/$'
     | '/editor-assets/$'
   fileRoutesByTo: FileRoutesByTo
@@ -98,6 +108,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-out'
     | '/api/listen'
+    | '/api/offline-session'
     | '/assets/$'
     | '/editor-assets/$'
   id:
@@ -107,6 +118,7 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-out'
     | '/api/listen'
+    | '/api/offline-session'
     | '/assets/$'
     | '/editor-assets/$'
   fileRoutesById: FileRoutesById
@@ -117,6 +129,7 @@ export interface RootRouteChildren {
   SignInRoute: typeof SignInRoute
   SignOutRoute: typeof SignOutRoute
   ApiListenRoute: typeof ApiListenRoute
+  ApiOfflineSessionRoute: typeof ApiOfflineSessionRoute
   AssetsSplatRoute: typeof AssetsSplatRoute
   EditorAssetsSplatRoute: typeof EditorAssetsSplatRoute
 }
@@ -158,6 +171,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiListenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/offline-session': {
+      id: '/api/offline-session'
+      path: '/api/offline-session'
+      fullPath: '/api/offline-session'
+      preLoaderRoute: typeof ApiOfflineSessionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/assets/$': {
       id: '/assets/$'
       path: '/assets/$'
@@ -181,6 +201,7 @@ const rootRouteChildren: RootRouteChildren = {
   SignInRoute: SignInRoute,
   SignOutRoute: SignOutRoute,
   ApiListenRoute: ApiListenRoute,
+  ApiOfflineSessionRoute: ApiOfflineSessionRoute,
   AssetsSplatRoute: AssetsSplatRoute,
   EditorAssetsSplatRoute: EditorAssetsSplatRoute,
 }

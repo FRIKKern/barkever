@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
+import {replicaName} from './name.ts'
 
 const fake = 'data:text/javascript,' + encodeURIComponent(`
   export let attempts = 0
@@ -14,7 +15,7 @@ const hooks = registerHooks({
     return specifier === 'idb' ? {url: fake, shortCircuit: true} : next(specifier, context)
   },
 })
-const {db, nameReplica, replicaName} = await import('./db.ts')
+const {db, nameReplica} = await import('./db.ts')
 hooks.deregister()
 
 test('each account and dataset gets its own replica, and the name does not spell the email', async () => {
