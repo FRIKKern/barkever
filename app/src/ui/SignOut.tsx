@@ -1,31 +1,32 @@
-import type {FormEvent} from 'react'
+import {useSyncExternalStore} from 'react'
 import {forgetDevice} from '../replica/local'
 import {unsyncedNow} from '../lib/saver'
 import {forgetOwner} from '../lib/owner'
 import {Icon} from './icons'
-
-const lossWarning = (pending: number | null) =>
-  pending === null
-    ? 'Can’t check whether every change has reached Barkpark. Sign out and risk losing them?'
-    : `${pending} ${pending === 1 ? 'change has' : 'changes have'} not reached Barkpark yet. Sign out and lose ${pending === 1 ? 'it' : 'them'}?`
+import {SAID, leaver, type Leaver} from './sign-out'
 
 const FORGET_LIMIT_MS = 5000
+const POST_LIMIT_MS = 10_000
 
-async function signOut(e: FormEvent<HTMLFormElement>) {
-  e.preventDefault()
-  const form = e.currentTarget
-  const pending = await unsyncedNow()
-  if (pending !== 0 && !confirm(lossWarning(pending))) return
-  await Promise.race([Promise.allSettled([forgetDevice(), forgetOwner()]), new Promise((done) => setTimeout(done, FORGET_LIMIT_MS))])
-  form.submit()
-}
+const leaving = leaver({
+  count: unsyncedNow,
+  ask: (question) => confirm(question),
+  forget: () => Promise.race([Promise.allSettled([forgetDevice(), forgetOwner()]), new Promise((done) => setTimeout(done, FORGET_LIMIT_MS))]),
+  post: () => fetch('/sign-out', {method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(POST_LIMIT_MS)}).then((res) => res.type === 'opaqueredirect' || res.ok),
+  go: () => location.replace('/sign-in'),
+})
 
-export function SignOut() {
+export function SignOut({flow = leaving}: {flow?: Leaver}) {
+  const step = useSyncExternalStore(flow.subscribe, flow.step, flow.step)
+  const busy = step === 'checking' || step === 'leaving'
   return (
-    <form method="post" action="/sign-out" onSubmit={(e) => void signOut(e)}>
-      <button className="icon-btn" title="Sign out" aria-label="Sign out" data-testid="sign-out">
+    <div className="sign-out">
+      <button type="button" className="icon-btn" title="Sign out" aria-label="Sign out" aria-disabled={busy || undefined} onClick={() => void flow.press()} data-testid="sign-out">
         <Icon name="out" />
       </button>
-    </form>
+      <span className="sign-out-said" role="status" data-testid="sign-out-said">
+        {SAID[step]}
+      </span>
+    </div>
   )
 }

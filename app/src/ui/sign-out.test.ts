@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict'
+import {after, test} from 'node:test'
+import {createElement} from 'react'
+import {Window} from 'happy-dom'
+import {register} from 'tsx/esm/api'
+import {SAID, leaver, lossWarning, QUIET_AFTER_MS, type Leaving} from './sign-out.ts'
+
+const unregister = register({tsconfig: new URL('../../tsconfig.json', import.meta.url).pathname})
+const win = new Window({url: 'http://localhost/', settings: {disableCSSFileLoading: true, disableJavaScriptEvaluation: true}})
+const globals = {window: win, document: win.document, navigator: win.navigator, HTMLElement: win.HTMLElement, Element: win.Element, Node: win.Node, Event: win.Event, MouseEvent: win.MouseEvent, BroadcastChannel: class {
+  onmessage = null
+  postMessage() {}
+  close() {}
+}, IS_REACT_ACT_ENVIRONMENT: true}
+for (const [k, v] of Object.entries(globals)) Object.defineProperty(globalThis, k, {value: v, configurable: true, writable: true})
+after(() => win.happyDOM.close())
+
+const {act} = await import('react')
+const {createRoot} = await import('react-dom/client')
+const warn = console.warn
+console.warn = () => {}
+const {SignOut} = await import('./SignOut.tsx')
+console.warn = warn
+await unregister()
+
+type Held<T> = {promise: Promise<T>; resolve: (value: T) => void}
+const held = <T>(): Held<T> => {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((r) => (resolve = r))
+  return {promise, resolve}
+}
+const settle = () => act(() => new Promise((r) => setTimeout(r, 0)))
+
+function fake(over: Partial<Leaving> = {}) {
+  const calls = {count: 0, ask: [] as string[], forget: 0, post: 0, go: 0}
+  const timers: {run: () => void; off: boolean}[] = []
+  let answer = true
+  const deps: Leaving = {
+    count: () => (calls.count++, Promise.resolve(0)),
+    ask: (q) => (calls.ask.push(q), answer),
+    forget: () => (calls.forget++, Promise.resolve()),
+    post: () => (calls.post++, Promise.resolve(true)),
+    go: () => void calls.go++,
+    later: (run) => {
+      const t = {run, off: false}
+      timers.push(t)
+      return () => void (t.off = true)
+    },
+    ...over,
+  }
+  const flow = leaver(deps)
+  return {
+    flow,
+    calls,
+    answer: (yes: boolean) => void (answer = yes),
+    fireTimers: () => timers.filter((t) => !t.off).forEach((t) => ((t.off = true), t.run())),
+  }
+}
+
+test('(d) a second press while the first is checking asks once, forgets once and signs out once', async () => {
+  const counted = held<number | null>()
+  const f = fake({count: () => counted.promise})
+  const first = f.flow.press()
+  const second = f.flow.press()
+  assert.equal(f.flow.step(), 'checking')
+  counted.resolve(2)
+  await Promise.all([first, second])
+  assert.deepEqual(f.calls.ask, [lossWarning(2)])
+  assert.deepEqual([f.calls.forget, f.calls.post, f.calls.go], [1, 1, 1])
+})
+
+test('(d) a press while signing out does not start a second sign-out', async () => {
+  const posted = held<boolean>()
+  const f = fake({post: () => (f.calls.post++, posted.promise)})
+  const first = f.flow.press()
+  await new Promise((r) => setTimeout(r, 0))
+  assert.equal(f.flow.step(), 'leaving')
+  const second = f.flow.press()
+  posted.resolve(true)
+  await Promise.all([first, second])
+  assert.deepEqual([f.calls.count, f.calls.forget, f.calls.post, f.calls.go], [1, 1, 1, 1])
+})
+
+for (const [why, post] of [
+  ['Barkever did not answer', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ['the request timed out', () => Promise.reject(new DOMException('timed out', 'TimeoutError'))],
+  ['Barkever answered with an error', () => Promise.resolve(false)],
+] as const) {
+  test(`(a) when ${why}, it says you may still be signed in and stays on the page`, async () => {
+    const f = fake({post})
+    await f.flow.press()
+    assert.equal(f.flow.step(), 'unsure')
+    assert.match(SAID.unsure, /may still be signed in/)
+    assert.doesNotMatch(SAID.unsure, /signed out\b/i)
+    assert.equal(f.calls.go, 0)
+  })
+}
+
+test('(a) trying again after an unsure sign-out does not ask about changes already agreed to, and signs out once', async () => {
+  let tries = 0
+  const f = fake({count: () => Promise.resolve(3), post: () => Promise.resolve(++tries > 1)})
+  await f.flow.press()
+  assert.equal(f.flow.step(), 'unsure')
+  await f.flow.press()
+  assert.deepEqual(f.calls.ask, [lossWarning(3)])
+  assert.deepEqual([f.calls.forget, f.calls.go], [2, 1])
+})
+
+test('staying signed in removes nothing and says so, then goes quiet', async () => {
+  const f = fake({count: () => Promise.resolve(1)})
+  f.answer(false)
+  await f.flow.press()
+  assert.equal(f.flow.step(), 'stayed')
+  assert.equal(SAID.stayed, 'Still signed in. Nothing was removed.')
+  assert.deepEqual([f.calls.forget, f.calls.post, f.calls.go], [0, 0, 0])
+  f.fireTimers()
+  assert.equal(f.flow.step(), 'idle')
+  assert.equal(QUIET_AFTER_MS > 0, true)
+})
+
+test('(b) the quiet timer from an earlier stay never wipes a newer press that is still checking', async () => {
+  const counted = held<number | null>()
+  let first = true
+  const f = fake({count: () => (first ? ((first = false), Promise.resolve(1)) : counted.promise)})
+  f.answer(false)
+  await f.flow.press()
+  assert.equal(f.flow.step(), 'stayed')
+  f.answer(true)
+  const again = f.flow.press()
+  f.fireTimers()
+  assert.equal(f.flow.step(), 'checking')
+  counted.resolve(0)
+  await again
+  assert.equal(f.calls.go, 1)
+})
+
+function mount(flow: ReturnType<typeof leaver>) {
+  document.body.innerHTML = '<input id="search" />'
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  act(() => root.render(createElement(SignOut, {flow})))
+  const button = () => host.querySelector<HTMLButtonElement>('[data-testid="sign-out"]')!
+  const said = () => host.querySelector<HTMLElement>('[data-testid="sign-out-said"]')!
+  return {host, root, button, said}
+}
+
+test('(d) one live region says each step in place, and nothing else announces it', async () => {
+  const counted = held<number | null>()
+  const posted = held<boolean>()
+  const f = fake({count: () => counted.promise, post: () => posted.promise})
+  const m = mount(f.flow)
+  assert.equal(m.host.querySelectorAll('[role="status"], [role="alert"], [aria-live]').length, 1)
+  assert.equal(m.said().textContent, '')
+  const region = m.said()
+  act(() => m.button().click())
+  assert.equal(m.said().textContent, SAID.checking)
+  assert.equal(m.button().getAttribute('aria-disabled'), 'true')
+  counted.resolve(0)
+  await settle()
+  assert.equal(m.said().textContent, SAID.leaving)
+  act(() => m.button().click())
+  posted.resolve(false)
+  await settle()
+  assert.equal(m.said().textContent, SAID.unsure)
+  assert.ok(m.said() === region)
+  assert.equal(m.button().getAttribute('aria-disabled'), null)
+  assert.equal(document.getElementById('heard'), null)
+  assert.equal(f.calls.forget, 1)
+  act(() => m.root.unmount())
+})
+
+test('(c) closing the view mid-check writes nothing into it, and the sign-out still finishes once', async () => {
+  const counted = held<number | null>()
+  const errors: unknown[] = []
+  const error = console.error
+  console.error = (...a: unknown[]) => void errors.push(a)
+  try {
+    const f = fake({count: () => counted.promise})
+    let closed = false
+    let heardWhenClosed = 0
+    const watched = {...f.flow, subscribe: (l: () => void) => f.flow.subscribe(() => (closed && heardWhenClosed++, l()))}
+    const m = mount(watched)
+    act(() => m.button().click())
+    act(() => m.root.unmount())
+    closed = true
+    counted.resolve(0)
+    await settle()
+    assert.equal(heardWhenClosed, 0)
+    assert.equal(m.host.innerHTML, '')
+    assert.equal(f.calls.go, 1)
+    assert.deepEqual(errors, [])
+    const back = mount(f.flow)
+    assert.equal(back.said().textContent, SAID.leaving)
+    act(() => back.root.unmount())
+  } finally {
+    console.error = error
+  }
+})
+
+test('(e) focus stays where you put it while it checks and after you stay', async () => {
+  const counted = held<number | null>()
+  const f = fake({count: () => counted.promise})
+  f.answer(false)
+  const m = mount(f.flow)
+  m.button().focus()
+  act(() => m.button().click())
+  const search = document.getElementById('search')!
+  search.focus()
+  counted.resolve(4)
+  await settle()
+  assert.equal(f.flow.step(), 'stayed')
+  assert.equal(document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.id, 'search')
+  act(() => m.root.unmount())
+})
