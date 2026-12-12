@@ -6,7 +6,7 @@ import type {NoteDoc} from './note.ts'
 import {newDevice, use, type Device} from '../chaos/fake-db.ts'
 
 const {forgetJournal, jotted} = await import('./journal.ts')
-const {editBody, editTitle, owedEdits} = await import('./local.ts')
+const {editBody, editTitle, owedBlocks, owedEdits} = await import('./local.ts')
 
 const p = (id: string, text: string): Block => ({id, type: 'paragraph', content: [{type: 'text', value: text}]})
 const START = Array.from({length: 100}, (_, i) => p(`b${i}`, `Paragraph ${i} with some words in it`))
@@ -54,8 +54,11 @@ test('300 failed saves of title and body leave one journal step, one title and o
   assert.equal(j.steps?.length, 1)
   assert.equal(j.titles?.length, 1)
   assert.equal(owedEdits('n1'), 2)
+  assert.ok(owedBlocks('n1') <= START.length, `the owed body is ${owedBlocks('n1')} blocks, the note has ${START.length}`)
   await editBody('n1', blocks, typedAt(blocks, 50, 'final words'))
   assert.equal(owedEdits('n1'), 0)
+  assert.equal(owedBlocks('n1'), 0)
+  assert.equal(texts(d).length, START.length)
   assert.equal(texts(d)[50], 'final words')
   assert.equal(note(d).title, title)
   assert.deepEqual(note(d).conflicts ?? [], [])

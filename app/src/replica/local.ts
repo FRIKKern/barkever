@@ -92,6 +92,9 @@ export const owesWords = (id: string) => owed.has(id)
 
 export const owedEdits = (id: string) => owed.get(id)?.length ?? 0
 
+// How many body blocks the owed edits would write, so a test can see that a joined edit does not grow on each join.
+export const owedBlocks = (id: string) => (owed.get(id) ?? []).reduce((n, o) => n + (o.patch.after?.length ?? 0), 0)
+
 const owedTitles = new Set<string>()
 
 export const owesTitle = (id: string) => owedTitles.has(id)
