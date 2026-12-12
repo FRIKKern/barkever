@@ -90,6 +90,8 @@ const editFor = ({patch: p}: Owed): Edit => (isTitle(p) ? overTitle(p.shown ?? '
 
 export const owesWords = (id: string) => owed.has(id)
 
+export const owedEdits = (id: string) => owed.get(id)?.length ?? 0
+
 const owedTitles = new Set<string>()
 
 export const owesTitle = (id: string) => owedTitles.has(id)
