@@ -81,8 +81,8 @@ export function squirrelInstaller(native: NativeUpdater, verify = verifyArchive)
       const zip = `${route}/Barkever.zip`
       let host: string
       const server = createServer((req, res) => {
-        if (req.method !== 'GET' || req.headers.host !== host) return res.writeHead(404).end()
         res.setHeader('Cache-Control', 'no-store')
+        if (req.method !== 'GET' || req.headers.host !== host) return res.writeHead(404).end()
         if (req.url === route) {
           res.setHeader('Content-Type', 'application/json')
           return res.end(JSON.stringify({url: `http://${host}${zip}`, name: version, sha256, size}))
