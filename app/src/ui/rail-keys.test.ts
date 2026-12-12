@@ -11,6 +11,8 @@ import type {World} from './world.ts'
 
 const window = new Window({settings: {disableCSSFileLoading: true, disableJavaScriptEvaluation: true}})
 Object.assign(globalThis, {window, document: window.document, localStorage: window.localStorage, HTMLElement: window.HTMLElement, Node: window.Node, Element: window.Element, IS_REACT_ACT_ENVIRONMENT: true})
+// Node's own BroadcastChannel keeps the test process alive once anything the rail imports opens the replica bus.
+Object.defineProperty(globalThis, 'BroadcastChannel', {value: class {onmessage = null; postMessage() {} close() {}}, configurable: true, writable: true})
 const unregister = register()
 const {createRoot} = await import('react-dom/client')
 const {Rail} = await import('./Rail.tsx')
