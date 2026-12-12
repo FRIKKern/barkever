@@ -5,7 +5,7 @@ const fakes: Record<string, string> = {
   '/src/sync/remote.ts': new URL('./fake-remote.ts', import.meta.url).href,
 }
 
-const bare = (s: string) => (s.startsWith('.') || s.startsWith('/')) && !/\.[cm]?[jt]sx?$/.test(s)
+const bare = (s: string) => (s.startsWith('.') || s.startsWith('/')) && !/\.([cm]?[jt]sx?|json)$/.test(s)
 
 registerHooks({
   resolve(specifier, context, next) {
