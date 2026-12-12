@@ -31,9 +31,18 @@ export function rules(css: string): {selectors: string[]; decls: Record<string, 
 function cssToken(file: string, selector: string, prop: string): string {
   const hit = rules(sheet(file)).filter((r) => r.selectors.includes(selector) && prop in r.decls)
   if (hit.length === 0) throw new Error(`${file}: no rule "${selector}" sets ${prop}`)
-  const value = hit.at(-1)!.decls[prop]
+  const rule = hit.at(-1)!
+  const value = rule.decls[prop]
+  // One var(--token), and no other function in the value (a shorthand like `2px solid var(--x)` is fine): a token
+  // wrapped in color-mix, oklch(from …) or the like throws instead of passing as the bare token.
   const m = value.match(/var\(--([\w-]+)\)/)
-  if (!m || !(m[1] in tokens.light)) throw new Error(`${file}: "${selector}" ${prop} is "${value}", not a colour token`)
+  if (!m || !(m[1] in tokens.light) || value.replace(m[0], '').includes('('))
+    throw new Error(`${file}: "${selector}" ${prop} is "${value}", not a colour token`)
+  // A filter, blend or partial opacity on the same rule changes the painted colour, which this file cannot compute.
+  for (const p of ['filter', 'mix-blend-mode'])
+    if (p in rule.decls && rule.decls[p] !== 'none') throw new Error(`${file}: "${selector}" also sets ${p}: "${rule.decls[p]}", which this file cannot read`)
+  if ('opacity' in rule.decls && Number(rule.decls.opacity) !== 1)
+    throw new Error(`${file}: "${selector}" also sets opacity: "${rule.decls.opacity}", which this file cannot read`)
   return m[1]
 }
 
