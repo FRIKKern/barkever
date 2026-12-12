@@ -98,12 +98,44 @@ for (const [why, post] of [
 
 test('(a) trying again after an unsure sign-out does not ask about changes already agreed to, and signs out once', async () => {
   let tries = 0
-  const f = fake({count: () => Promise.resolve(3), post: () => Promise.resolve(++tries > 1)})
+  const f = fake({count: () => (f.calls.count++, Promise.resolve(3)), post: () => Promise.resolve(++tries > 1)})
   await f.flow.press()
   assert.equal(f.flow.step(), 'unsure')
   await f.flow.press()
   assert.deepEqual(f.calls.ask, [lossWarning(3)])
-  assert.deepEqual([f.calls.forget, f.calls.go], [2, 1])
+  assert.deepEqual([f.calls.count, f.calls.forget, f.calls.go], [2, 2, 1])
+})
+
+test('(a) a retry counts again: offline with nothing pending, then new edits, and the next Sign out asks before it wipes', async () => {
+  const pending = [0, 2]
+  const f = fake({count: () => (f.calls.count++, Promise.resolve(pending.shift()!)), post: () => Promise.resolve(false)})
+  await f.flow.press()
+  assert.equal(f.flow.step(), 'unsure')
+  assert.deepEqual(f.calls.ask, [])
+  f.answer(false)
+  await f.flow.press()
+  assert.deepEqual(f.calls.ask, [lossWarning(2)])
+  assert.equal(f.flow.step(), 'stayed')
+  assert.deepEqual([f.calls.count, f.calls.forget], [2, 1])
+})
+
+test('(a) a retry counts again and asks only when there are more changes than the user agreed to lose', async () => {
+  const pending = [3, 2, 4]
+  const f = fake({count: () => (f.calls.count++, Promise.resolve(pending.shift()!)), post: () => Promise.resolve(false)})
+  await f.flow.press()
+  assert.deepEqual(f.calls.ask, [lossWarning(3)])
+  await f.flow.press()
+  assert.deepEqual(f.calls.ask, [lossWarning(3)], 'fewer than agreed: no second question')
+  await f.flow.press()
+  assert.deepEqual(f.calls.ask, [lossWarning(3), lossWarning(4)], 'more than agreed: asks again')
+  assert.deepEqual([f.calls.count, f.calls.forget], [3, 3])
+})
+
+test('(a) agreeing without a count never covers a later press', async () => {
+  const f = fake({count: () => (f.calls.count++, Promise.resolve(null)), post: () => Promise.resolve(false)})
+  await f.flow.press()
+  await f.flow.press()
+  assert.deepEqual(f.calls.ask, [lossWarning(null), lossWarning(null)])
 })
 
 test('staying signed in removes nothing and says so, then goes quiet', async () => {

@@ -35,7 +35,9 @@ export type Leaver = ReturnType<typeof leaver>
 
 export function leaver({count, ask, forget, post, go, later = timer}: Leaving) {
   let step: Step = 'idle'
-  let agreed = false
+  // The number of unsynced changes the user last said yes to losing. null: they agreed
+  // without a count, which never covers a later press.
+  let agreed: number | null = null
   let hush = () => {}
   const listeners = new Set<() => void>()
 
@@ -48,11 +50,12 @@ export function leaver({count, ask, forget, post, go, later = timer}: Leaving) {
 
   async function press() {
     if (step === 'checking' || step === 'leaving') return
-    if (!agreed) {
-      set('checking')
-      const pending = await count().catch(() => null)
-      if (pending !== 0 && !ask(lossWarning(pending))) return set('stayed')
-      agreed = true
+    set('checking')
+    const pending = await count().catch(() => null)
+    const covered = pending === 0 || (pending !== null && agreed !== null && pending <= agreed)
+    if (!covered) {
+      if (!ask(lossWarning(pending))) return set('stayed')
+      agreed = pending
     }
     set('leaving')
     await forget()
