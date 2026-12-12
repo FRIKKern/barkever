@@ -5,7 +5,7 @@
 .ed-scroll { flex: 1; overflow: auto; }
 .doc { max-width: var(--w-doc); margin: 0 auto; padding: var(--sp-6) var(--sp-6) var(--sp-7); }
 .doc-title { display: block; width: 100%; resize: none; border: 0; outline: 0; padding: 0; background: none; field-sizing: content; font-size: var(--fs-xl); line-height: var(--lh-tight); font-weight: var(--fw-bold); margin: 0 0 var(--sp-2); letter-spacing: -.01em; color: var(--c-text); }
-.doc-title::placeholder { color: var(--c-faint); }
+.doc-title::placeholder { color: var(--c-muted); }
 .doc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-half) var(--sp-3); font-size: var(--fs-s); color: var(--c-muted); padding-bottom: var(--sp-4); margin-bottom: var(--sp-4); border-bottom: 1px solid var(--c-border-soft); }
 .nbchip { display: inline-flex; align-items: center; gap: var(--sp-half); color: var(--c-text-2); }
 .held { display: block; width: 100%; padding: 0; border: 0; outline: none; resize: none; background: none; color: inherit; font: inherit; field-sizing: content; }
@@ -77,5 +77,5 @@ bp-paper-canvas [data-wikilink][data-missing], .wl.missing { color: var(--c-mute
 .tag.chip button { color: var(--c-muted); line-height: 1; padding: 0 var(--sp-hair); border-radius: var(--r-pill); }
 .tag.chip button:hover { color: var(--c-text); background: var(--c-border); }
 .tag-add { width: calc(var(--sp-7) + var(--sp-4)); border: 0; outline: 0; background: none; font: inherit; color: var(--c-text); padding: 1px var(--sp-1); border-radius: var(--r-pill); }
-.tag-add::placeholder { color: var(--c-faint); }
+.tag-add::placeholder { color: var(--c-muted); }
 .tag-add:focus { background: var(--c-hover); width: calc(2 * var(--sp-7)); }
