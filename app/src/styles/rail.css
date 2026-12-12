@@ -18,7 +18,7 @@
 .tip .nbline { display: flex; align-items: center; gap: var(--sp-half); color: var(--c-muted); font-size: var(--fs-xs); }
 .g-edge { fill: none; stroke: var(--c-edge); stroke-width: 1.4; transition: opacity var(--dur-fast), stroke var(--dur-fast); }
 .g-edge.tagged { stroke-dasharray: 1.5 4; stroke-linecap: round; stroke-width: 1.8; }
-.g-edge.d2 { stroke-width: 1; opacity: .7; }
+.g-edge.d2 { stroke-width: 1; }
 .g-arrow { fill: var(--c-edge); }
 .g-node { transition: opacity var(--dur-fast); }
 .g-node[data-id] { cursor: pointer; }

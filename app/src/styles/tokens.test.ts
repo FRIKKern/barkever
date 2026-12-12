@@ -56,3 +56,61 @@ test('every var(--…) the app reads is a token or a canvas variable the app set
   const used = new Set([...all.matchAll(/var\(--([\w-]+)/g)].map((m) => m[1]))
   assert.deepEqual([...used].filter((v) => !v.endsWith('-') && !defined.has(v)), [])
 })
+
+const luminance = (hex: string) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+const contrast = (a: string, b: string) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}
+
+const GROUNDS = ['c-bg', 'c-sidebar', 'c-list', 'c-surface', 'c-rail', 'c-raised', 'c-hover', 'c-select', 'c-accent-soft', 'c-warn-bg']
+const TEXT = ['c-text', 'c-text-2', 'c-muted', 'c-accent']
+const NON_TEXT = ['c-accent', 'c-faint', 'c-edge', 'c-switch-off', 'c-switch-on']
+const TEXT_PAIRS: [string, string][] = [
+  ...TEXT.flatMap((fg) => GROUNDS.map((bg): [string, string] => [fg, bg])),
+  ...(['warn', 'del', 'add'] as const).flatMap((k): [string, string][] => [[`c-${k}-fg`, `c-${k}-bg`], [`c-${k}-fg`, 'c-surface']]),
+  ['c-on-accent', 'c-accent'],
+  ['c-text', 'c-mark'],
+  ['c-surface', 'c-text'],
+]
+const NON_TEXT_PAIRS: [string, string][] = [
+  ...NON_TEXT.flatMap((fg) => GROUNDS.map((bg): [string, string] => [fg, bg])),
+  ['c-knob', 'c-switch-off'],
+  ['c-knob', 'c-switch-on'],
+  ['c-ok', 'c-sidebar'],
+]
+
+function shortfalls(pairs: [string, string][], min: number): string[] {
+  return (['light', 'dark'] as const).flatMap((theme) => {
+    const g: Record<string, string> = tokens[theme]
+    return pairs.filter(([fg, bg]) => contrast(g[fg], g[bg]) < min).map(([fg, bg]) => `${theme} ${fg} on ${bg}: ${contrast(g[fg], g[bg]).toFixed(2)}`)
+  })
+}
+
+test('contrast follows WCAG: black on white is 21, equal colours are 1', () => {
+  assert.equal(contrast('#000000', '#ffffff'), 21)
+  assert.equal(contrast('#7d8089', '#7d8089'), 1)
+  assert.ok(contrast('#7d8089', '#f6f6f4') < 4.5)
+})
+
+test('text tokens reach 4.5:1 on every ground they sit on, in light and dark', () => {
+  assert.deepEqual(shortfalls(TEXT_PAIRS, 4.5), [])
+})
+
+test('focus ring, checkbox borders, graph edges and the AI switch reach 3:1, in light and dark', () => {
+  assert.deepEqual(shortfalls(NON_TEXT_PAIRS, 3), [])
+})
+
+test('placeholders are text: each one uses a text token', () => {
+  const used = files.filter((f) => f.endsWith('.css')).flatMap((f) => [...read(f).matchAll(/::placeholder\s*\{[^}]*color:\s*var\(--([\w-]+)\)/g)].map((m) => `${f} ${m[1]}`))
+  assert.ok(used.length > 0)
+  assert.deepEqual(used.filter((u) => !TEXT.includes(u.split(' ')[1])), [])
+})
+
+test('no text lane is faded with opacity, so muted labels keep their contrast', () => {
+  const faded = files.filter((f) => f.endsWith('.css')).flatMap((f) => read(f).split('\n').filter((line) => /^\.(kb-|g-edge)[^{]*\{[^}]*\bopacity:\s*\.\d/.test(line)).map((line) => `${f}: ${line.trim()}`))
+  assert.deepEqual(faded, [])
+})
