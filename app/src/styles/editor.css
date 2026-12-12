@@ -79,3 +79,4 @@ bp-paper-canvas [data-wikilink][data-missing], .wl.missing { color: var(--c-mute
 .tag-add { width: calc(var(--sp-7) + var(--sp-4)); border: 0; outline: 0; background: none; font: inherit; color: var(--c-text); padding: 1px var(--sp-1); border-radius: var(--r-pill); }
 .tag-add::placeholder { color: var(--c-muted); }
 .tag-add:focus { background: var(--c-hover); width: calc(2 * var(--sp-7)); }
+.nbchip.pick:has(select:focus-visible) { outline: 2px solid var(--c-accent); outline-offset: 1px; }
