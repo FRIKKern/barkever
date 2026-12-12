@@ -366,3 +366,23 @@ test('a fresh device syncs every note on its first check when one note holds a m
     assert.deepEqual([...d.stores.notes.values()].map((n) => Object.keys((n as NoteDoc)._raw ?? {})), [[], [field], []])
   })
 })
+
+test('a manifest answered for another account applies nothing and closes this account’s notes', async (t) => {
+  const d = newDevice('dev-me')
+  use(d)
+  const {isClosed, onClose} = await import('../lib/local-copy.ts')
+  const closed = t.mock.fn()
+  t.after(onClose(closed))
+  const asked: string[][] = []
+  for (const replica of ['chaos-someone-else', null]) {
+    answer({...idle, manifest: async () => ({replica, note: [{id: 'theirs', rev: 'r2'}], notebook: [{id: 'their-book', rev: 'r2'}]}), docs: async (type, want) => {
+      asked.push(want)
+      return want.map((id) => row(type as DocType, id))
+    }})
+    await assert.rejects(check(), /another account/)
+  }
+  assert.deepEqual(asked, [])
+  assert.equal(d.stores.notes.size + d.stores.notebooks.size, 0)
+  assert.equal(closed.mock.callCount(), 1)
+  assert.equal(isClosed(), true)
+})

@@ -65,3 +65,16 @@ test('an unreachable session endpoint leaves the owner signed in until a check s
   await setImmediate()
   assert.equal(signedOut.mock.callCount(), 1)
 })
+
+test('reconnecting as another account reloads before the existing replica can be used', async (t) => {
+  const qc = new QueryClient()
+  qc.setQueryData(['me'], {email: 'alice@example.invalid', replica: 'alice'})
+  t.mock.method(qc, 'fetchQuery', async () => ({email: 'bob@example.invalid', replica: 'bob'}))
+  const signedOut = t.mock.fn()
+  const switched = t.mock.fn()
+  t.after(recheckOnReconnect(qc, signedOut, switched))
+  reconnect()
+  await setImmediate()
+  assert.equal(switched.mock.callCount(), 1)
+  assert.equal(signedOut.mock.callCount(), 0)
+})

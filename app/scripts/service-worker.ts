@@ -2,6 +2,7 @@ import {readFileSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {transformWithOxc, type Plugin} from 'vite'
 import type {Precache} from '../src/worker/sw.ts'
+import {offlinePage} from '../src/worker/offline-page.ts'
 
 const SOURCE = fileURLToPath(new URL('../src/worker/sw.ts', import.meta.url))
 
@@ -15,7 +16,7 @@ export function serviceWorker(build: string): Plugin {
     async generateBundle(_, bundle) {
       const precache: Precache = {build, files: Object.keys(bundle).filter((f) => f.startsWith('assets/')).map((f) => `/${f}`).sort()}
       const {code} = await transformWithOxc(readFileSync(SOURCE, 'utf8'), SOURCE, {lang: 'ts'})
-      this.emitFile({type: 'asset', fileName: 'sw.js', source: `const PRECACHE = ${JSON.stringify(precache)}\n${code}`})
+      this.emitFile({type: 'asset', fileName: 'sw.js', source: `const PRECACHE = ${JSON.stringify(precache)}\nconst OFFLINE_PAGE = ${JSON.stringify(offlinePage)}\n${code}`})
     },
   }
 }

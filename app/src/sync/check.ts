@@ -1,3 +1,5 @@
+import {accountMoved} from '../lib/local-copy'
+import {replicaKey} from '../replica/db'
 import {casOn, knownRevs, settle} from '../replica/settle'
 import {notify} from '../replica/bus'
 import {type Doc, type DocType} from '../replica/note'
@@ -54,6 +56,10 @@ export async function check({onlyIfCountsDiffer = false, signal}: {onlyIfCountsD
     if (local.every(Boolean)) return
   }
   const manifest = await withSyncDeadline(signal, (signal) => pullManifest({signal}))
+  if (manifest.replica !== replicaKey()) {
+    accountMoved(manifest.replica)
+    throw new Error('Barkpark answered for another account')
+  }
   const wanted: [string, DocType][] = []
   for (const type of TYPES) {
     const known = await knownRevs(type)

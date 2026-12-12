@@ -21,8 +21,8 @@ const hooks = registerHooks({
   resolve(specifier, context, next) {
     if (specifier === '@tanstack/react-start') return {url: serverFn, shortCircuit: true}
     if (specifier === '@tanstack/react-start/server') return {url: requestContext, shortCircuit: true}
-    if (specifier === './session' && context.parentURL?.endsWith('/server/barkpark.ts')) {
-      return {url: 'data:text/javascript,export const sessionToken = () => "fixture-session", sharedToken = () => false', shortCircuit: true}
+    if ((specifier === './session' && context.parentURL?.endsWith('/server/barkpark.ts')) || (specifier === '../server/session' && context.parentURL?.endsWith('/sync/remote.ts'))) {
+      return {url: 'data:text/javascript,export const sessionToken = () => "fixture-session", sharedToken = () => false, currentReplica = async () => "fixture-replica"', shortCircuit: true}
     }
     const found = next(/^\.\.?\/[a-z/-]+$/.test(specifier) ? `${specifier}.ts` : specifier, context)
     return found.url.endsWith('/replica/db.ts') ? {...found, url: new URL('../chaos/fake-db.ts', import.meta.url).href} : found

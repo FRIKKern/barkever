@@ -1,6 +1,7 @@
 import {createServerFn} from '@tanstack/react-start'
 import {getRequest} from '@tanstack/react-start/server'
 import {isDelete} from '../server/deletes'
+import {currentReplica} from '../server/session'
 import {counts, docsById, manifest, mutate} from '../server/sync'
 import {withSyncDeadline} from './deadline'
 
@@ -16,6 +17,8 @@ export const pullDocs = createServerFn({method: 'POST'})
   .validator((d: {type: 'note' | 'notebook'; ids: string[]}) => d)
   .handler(({data}) => withSyncDeadline(getRequest().signal, (signal) => docsById(data.type, data.ids, signal)))
 
-export const pullManifest = createServerFn({method: 'GET'}).handler(() => withSyncDeadline(getRequest().signal, manifest))
+export const pullManifest = createServerFn({method: 'GET'}).handler(() =>
+  withSyncDeadline(getRequest().signal, async (signal) => ({...(await manifest(signal)), replica: await currentReplica()})),
+)
 
 export const pullCounts = createServerFn({method: 'GET'}).handler(() => withSyncDeadline(getRequest().signal, counts))

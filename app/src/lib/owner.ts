@@ -1,35 +1,19 @@
-import {createServerFn} from '@tanstack/react-start'
-import {dataset} from '../server/barkpark'
-import {nameReplica, replicaName} from '../replica/db'
-import {keepPage} from './offline'
-
-const fetchDataset = createServerFn({method: 'GET'}).handler(() => dataset())
+import type {Me} from '../server/session'
+import {nameReplica} from '../replica/db'
+import {announceSignOut, joinAccount} from './local-copy'
+import {keepEditorFiles} from './offline'
 
 const KEY = 'barkever-owner'
-type Owner = {email: string | null; replica: string}
 
-function lastOwner(): Owner | undefined {
-  try {
-    return JSON.parse(localStorage.getItem(KEY) ?? 'null') ?? undefined
-  } catch {
-    return undefined
-  }
-}
-
-export async function openReplica(email: string | null) {
-  const ds = await fetchDataset().catch(() => undefined)
-  if (!ds) {
-    const last = lastOwner()
-    if (last?.email === email) nameReplica(last.replica)
-    return
-  }
-  const replica = await replicaName(email, ds)
-  localStorage.setItem(KEY, JSON.stringify({email, replica} satisfies Owner))
+export function openReplica({email, replica}: NonNullable<Me>) {
   nameReplica(replica)
-  void keepPage()
+  localStorage.setItem(KEY, JSON.stringify({email, replica}))
+  joinAccount(replica)
+  void keepEditorFiles()
 }
 
 export async function forgetOwner() {
+  announceSignOut()
   localStorage.removeItem(KEY)
-  for (const key of (await globalThis.caches?.keys()) ?? []) if (key.startsWith('barkever-')) await (await caches.open(key)).delete('/')
+  for (const key of (await globalThis.caches?.keys()) ?? []) if (key.startsWith('barkever-')) await (await caches.open(key)).delete('/', {ignoreSearch: true})
 }

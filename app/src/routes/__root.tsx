@@ -2,6 +2,7 @@ import {useEffect, type ReactNode} from 'react'
 import {useQuery, useQueryClient, type QueryClient} from '@tanstack/react-query'
 import {HeadContent, Outlet, Scripts, createRootRouteWithContext, redirect, useRouter} from '@tanstack/react-router'
 import {followReplica, sendStarsWhenOnline} from '../lib/library'
+import {announceSignOut} from '../lib/local-copy'
 import {recheckOnReconnect, registerWorker} from '../lib/offline'
 import {openReplica} from '../lib/owner'
 import {startSync} from '../sync/engine'
@@ -30,11 +31,11 @@ function App() {
   const router = useRouter()
   const me = useQuery(meQuery).data
   useEffect(() => {
-    if (me) void openReplica(me.email)
+    if (me) openReplica(me)
   }, [me])
   useEffect(() => {
     const stop = followReplica(queryClient)
-    const unwatch = recheckOnReconnect(queryClient, () => void router.invalidate())
+    const unwatch = recheckOnReconnect(queryClient, () => (announceSignOut(), void router.invalidate()), () => location.reload())
     const unstar = sendStarsWhenOnline(queryClient)
     registerWorker()
     startSync()

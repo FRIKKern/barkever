@@ -8,17 +8,19 @@ export function registerWorker() {
   else void sw.getRegistrations().then((all) => all.forEach((r) => r.unregister()))
 }
 
-export const keepPage = () => navigator.serviceWorker?.ready.then((r) => r.active?.postMessage('keep'))
+export const keepEditorFiles = () => navigator.serviceWorker?.ready.then((r) => r.active?.postMessage('keep'))
 
-export function recheckOnReconnect(qc: QueryClient, signedOut: () => void) {
+export function recheckOnReconnect(qc: QueryClient, signedOut: () => void, switched = signedOut) {
   let listening = true
   let pending = false
   const check = async () => {
     if (pending) return
     pending = true
     try {
+      const before = qc.getQueryData(meQuery.queryKey)
       const me = await qc.fetchQuery({...meQuery, staleTime: 0}).catch(() => undefined)
       if (listening && me === null) signedOut()
+      if (listening && me && before && me.replica !== before.replica) switched()
     } finally {
       pending = false
     }

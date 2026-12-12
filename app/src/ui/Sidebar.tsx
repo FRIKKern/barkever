@@ -1,6 +1,7 @@
 import {useEffect, useRef} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {dismissDropped, droppedStarsQuery, stuckQuery} from '../lib/library'
+import {syncStatus} from '../lib/local-copy'
 import {useUnsynced} from '../lib/saver'
 import {Link} from '@tanstack/react-router'
 import {UNTITLED, type Notebook} from '../lib/model'
@@ -17,15 +18,9 @@ import type {World} from './world'
 const RECENT_SHOWN = 5
 const TOO_BIG = 'searchable_text_too_large'
 
-const AWAY = {offline: 'Offline', unreachable: 'Can’t reach Barkpark'}
-const footLine = (reach: Reach, pending: number | null) => {
-  if (reach !== 'online') return pending ? `${AWAY[reach]} · ${pending} to sync` : AWAY[reach]
-  return pending === null ? 'Syncing' : pending ? `Syncing ${pending}` : 'Synced'
-}
+type Props = {w: World; s: Search; reach: Reach; localCopy: boolean; modal: boolean; onNew: (() => void) | null; onToday: (() => void) | null; onPick: (note?: string) => void}
 
-type Props = {w: World; s: Search; reach: Reach; modal: boolean; onNew: (() => void) | null; onToday: (() => void) | null; onPick: (note?: string) => void}
-
-export function Sidebar({w, s, reach, modal, onNew, onToday, onPick}: Props) {
+export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}: Props) {
   const self = useRef<HTMLElement>(null)
   useEffect(() => {
     if (modal) self.current?.querySelector<HTMLElement>('a[href], button:not(:disabled)')?.focus()
@@ -124,8 +119,8 @@ export function Sidebar({w, s, reach, modal, onNew, onToday, onPick}: Props) {
         <MiniMap w={w} sel={s.n} />
       </nav>
       <div className="side-foot">
-        <span className={`dot${reach === 'online' ? '' : ' off'}`} />
-        <span data-testid="sync-status">{footLine(reach, pending)}</span>
+        <span className={`dot${reach === 'online' && !localCopy ? '' : ' off'}`} />
+        <span data-testid="sync-status">{syncStatus(reach, pending, localCopy)}</span>
         {stuck.length > 0 && (
           <span className="stuck" data-testid="sync-stuck" title={stuck.map((x) => `${x.id}: ${x.why}`).join('\n')}>
             · {stuck.length} not accepted, retrying
