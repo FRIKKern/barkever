@@ -10,7 +10,7 @@ import type {NoteDoc} from '../replica/note.ts'
 import type {Pushed, ServerDoc} from '../server/sync.ts'
 import type {Entry} from '../replica/db.ts'
 import {newDevice, use} from '../chaos/fake-db.ts'
-import {answer} from '../chaos/fake-remote.ts'
+import {answer, asked, signInElsewhere} from '../chaos/fake-remote.ts'
 
 const {mutationFor, push, remember} = await import('./push.ts')
 const {deleteNote, editTitle, tick} = await import('../replica/local.ts')
@@ -341,4 +341,18 @@ test('edits arriving during every send get a wakeup when the round budget runs o
   assert.equal(sends, 6)
   assert.equal(d.stores.outbox.size, 0)
   assert.equal((d.stores.notes.get('n1') as NoteDoc).title, 'Edit 5')
+})
+
+test('a push after another account signed in sends nothing and keeps every queued change in this account', async () => {
+  const d = pending(['n1', 'n2'])
+  const notes = new Map(d.stores.notes)
+  answer({...quiet, mutate: async () => assert.fail('pushed to another account')})
+  signInElsewhere('chaos-bob')
+  await assert.rejects(push(), /another account/)
+  assert.deepEqual(asked, ['push refused'])
+  assert.deepEqual([...d.stores.outbox.keys()], ['n1', 'n2'])
+  assert.ok([...d.stores.outbox.values()].every((e) => !(e as Entry).failed))
+  assert.deepEqual(d.stores.notes, notes)
+  const {isClosed} = await import('../lib/local-copy.ts')
+  assert.equal(isClosed(), true)
 })

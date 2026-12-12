@@ -1,11 +1,11 @@
-import {db, deviceId, stored, type Entry} from '../replica/db'
+import {db, deviceId, replicaKey, stored, type Entry} from '../replica/db'
 import {ack, fail} from '../replica/settle'
 import {sameContent} from '../replica/merge'
 import {sign, writerOf} from '../replica/sign'
 import {bare, content, malformedIn, type NoteDoc} from '../replica/note'
 import {holds, queuedFields as changedFields} from '../replica/malformed'
 import {pushMutations} from './remote'
-import {refetch} from './check'
+import {forThisAccount, refetch} from './check'
 import {withSyncDeadline} from './deadline'
 import {readServerDoc} from './document-fields'
 
@@ -83,7 +83,7 @@ async function send(ids: string[], signal?: AbortSignal): Promise<boolean> {
   for (const {e} of plan.filter((p) => !p.m && !unsure.includes(p))) await ack(e, e.delete ? null : e.base)
   const out = plan.filter((p) => p.m)
   if (!out.length) return plan.length > 0
-  const res = await withSyncDeadline(signal, (signal) => pushMutations({data: {mutations: out.map((p) => p.m)}, signal}))
+  const res = forThisAccount(await withSyncDeadline(signal, (signal) => pushMutations({data: {mutations: out.map((p) => p.m), replica: replicaKey()}, signal})))
   if (res.status === 200) {
     const invalid = () => new Error('Barkpark returned an invalid mutation reply')
     if (!Array.isArray(res.docs) || res.docs.length !== out.length) throw invalid()

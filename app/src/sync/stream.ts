@@ -1,3 +1,4 @@
+import {accountMoved} from '../lib/local-copy'
 import {reached} from '../lib/online'
 import type {ServerDoc} from '../server/sync'
 import {validEventId} from './cursor'
@@ -8,8 +9,17 @@ type Stream = {opened: Promise<boolean>; caughtUp: Promise<boolean>; closed: Pro
 
 const QUIET_MS = 1000
 
-export function openStream(since: number | null, onFrame: (f: Frame) => void | Promise<void>): Stream {
-  const es = new EventSource(since === null ? '/api/listen' : `/api/listen?since=${since}`)
+function moved(data: string): string | null {
+  try {
+    const said = JSON.parse(data) as {moved?: unknown} | null
+    return typeof said?.moved === 'string' ? said.moved : null
+  } catch {
+    return null
+  }
+}
+
+export function openStream(since: number | null, replica: string, onFrame: (f: Frame) => void | Promise<void>): Stream {
+  const es = new EventSource(`/api/listen?${new URLSearchParams({...(since !== null && {since: String(since)}), replica})}`)
   let welcomed = false
   let ended = false
   let last = performance.now()
@@ -47,6 +57,11 @@ export function openStream(since: number | null, onFrame: (f: Frame) => void | P
     } catch (error) {
       failFrame(error)
     }
+  })
+  es.addEventListener('moved', (e) => {
+    if (ended) return
+    stop('closed')
+    accountMoved(moved((e as MessageEvent<string>).data))
   })
   es.addEventListener('overloaded', close)
   es.onerror = () => {

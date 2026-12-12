@@ -1,6 +1,7 @@
 import '@tanstack/react-start/server-only'
 import {BarkparkError, bpFetch, bpJson, dataset} from './barkpark'
 import {exactDeletes, isDelete, type Delete} from './deletes'
+import {movedFrom} from './session'
 
 type Json = string | number | boolean | null | Json[] | {[key: string]: Json}
 export type ServerDoc = {[key: string]: Json} & {_id: string; _type: string; _rev: string}
@@ -158,9 +159,13 @@ export async function counts(signal?: AbortSignal): Promise<Record<'note' | 'not
   return {note, notebook}
 }
 
-export async function listen(since: string | null, signal: AbortSignal): Promise<Response> {
+const STREAM_HEADERS = {'content-type': 'text/event-stream', 'cache-control': 'no-store, no-transform'}
+
+export async function listen(since: string | null, replica: string | null, signal: AbortSignal): Promise<Response> {
+  const moved = await movedFrom(replica)
+  if (moved) return new Response(`event: moved\ndata: ${JSON.stringify(moved)}\n\n`, {headers: STREAM_HEADERS})
   const headers: Record<string, string> = {accept: 'text/event-stream'}
   if (since && /^\d+$/.test(since)) headers['last-event-id'] = since
   const up = await bpFetch(`/v1/data/listen/${dataset()}`, {headers, signal})
-  return new Response(up.body, {status: up.status, headers: {'content-type': 'text/event-stream', 'cache-control': 'no-store, no-transform'}})
+  return new Response(up.body, {status: up.status, headers: STREAM_HEADERS})
 }
