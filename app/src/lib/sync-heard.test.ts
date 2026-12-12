@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test, type TestContext} from 'node:test'
-import {HEARD, heard, sendWords, SETTLE_MS, syncTeller, type Sync} from './sync-heard.ts'
+import {HEARD, heard, sendWords, SETTLE_MS, STALL_MS, syncTeller, type Sync} from './sync-heard.ts'
 
 const sending = (n: number) => sendWords(HEARD.back, n).say
 
@@ -162,4 +162,118 @@ test('a flapping network settles into one message', (t) => {
   }
   settle()
   assert.deepEqual(said, [HEARD.offline])
+})
+
+const CHECKED_NOTHING = 'Checked with Barkpark. Nothing left to send.'
+
+function checkingAfterReconnect(t: TestContext) {
+  const told = teller(t, off(0))
+  told.tell.see(on(0, true))
+  told.settle()
+  assert.deepEqual(told.said, [HEARD.checking])
+  return told
+}
+
+test('a check that stays unconfirmed past the stall wait says so once', (t) => {
+  const {said} = checkingAfterReconnect(t)
+  t.mock.timers.tick(STALL_MS - 1)
+  assert.deepEqual(said, [HEARD.checking])
+  t.mock.timers.tick(1)
+  assert.deepEqual(said, [HEARD.checking, HEARD.stalled])
+})
+
+test('a check that keeps retrying is still one stall line, however long it goes', (t) => {
+  const {said, tell, settle} = checkingAfterReconnect(t)
+  for (let i = 1; i <= 30; i++) {
+    tell.see(on(i % 3, true))
+    settle()
+    t.mock.timers.tick(2000)
+  }
+  t.mock.timers.tick(STALL_MS * 5)
+  assert.deepEqual(said, [HEARD.checking, HEARD.stalled])
+})
+
+test('a stalled check that later succeeds says Checked, and nothing stale after', (t) => {
+  const {said, tell, settle} = checkingAfterReconnect(t)
+  t.mock.timers.tick(STALL_MS)
+  tell.see(on(0, false))
+  settle()
+  t.mock.timers.tick(STALL_MS * 3)
+  assert.deepEqual(said, [HEARD.checking, HEARD.stalled, CHECKED_NOTHING])
+})
+
+test('a check that succeeds in time says no stall line', (t) => {
+  const {said, tell, settle} = checkingAfterReconnect(t)
+  t.mock.timers.tick(STALL_MS - SETTLE_MS - 100)
+  tell.see(on(0, false))
+  settle()
+  t.mock.timers.tick(STALL_MS * 3)
+  assert.deepEqual(said, [HEARD.checking, CHECKED_NOTHING])
+})
+
+test('dropping offline while the check stalls says Offline, never a stale stall line', (t) => {
+  const {said, tell} = checkingAfterReconnect(t)
+  t.mock.timers.tick(STALL_MS - 100)
+  tell.see(off(0))
+  t.mock.timers.tick(STALL_MS * 3)
+  assert.deepEqual(said, [HEARD.checking, HEARD.offline])
+})
+
+test('a new check after a stall and a drop is timed afresh', (t) => {
+  const {said, tell, settle} = checkingAfterReconnect(t)
+  t.mock.timers.tick(STALL_MS)
+  tell.see(off(0))
+  settle()
+  tell.see(on(0, true))
+  settle()
+  t.mock.timers.tick(STALL_MS)
+  assert.deepEqual(said, [HEARD.checking, HEARD.stalled, HEARD.offline, HEARD.checking, HEARD.stalled])
+})
+
+test('a teller started from where the last one stopped says the change that was still settling', (t) => {
+  const {said, tell} = teller(t, on(0))
+  tell.see(off(0))
+  t.mock.timers.tick(SETTLE_MS / 2)
+  const carry = tell.stop()
+  const next = syncTeller(off(0), (text) => said.push(text), {from: carry})
+  t.mock.timers.tick(SETTLE_MS)
+  assert.deepEqual(said, [HEARD.offline])
+  next.stop()
+})
+
+test('a teller started from a stalled check does not say the stall line again', (t) => {
+  const {said, tell} = checkingAfterReconnect(t)
+  t.mock.timers.tick(STALL_MS)
+  const carry = tell.stop()
+  const next = syncTeller(on(0, true), (text) => said.push(text), {from: carry})
+  t.mock.timers.tick(STALL_MS * 3)
+  assert.deepEqual(said, [HEARD.checking, HEARD.stalled])
+  next.stop()
+})
+
+test('a teller started mid-check still says the stall line, once, after a full wait', (t) => {
+  const {said, tell} = checkingAfterReconnect(t)
+  t.mock.timers.tick(STALL_MS / 2)
+  const carry = tell.stop()
+  const next = syncTeller(on(0, true), (text) => said.push(text), {from: carry})
+  t.mock.timers.tick(STALL_MS - 1)
+  assert.deepEqual(said, [HEARD.checking])
+  t.mock.timers.tick(STALL_MS * 3)
+  assert.deepEqual(said, [HEARD.checking, HEARD.stalled])
+  next.stop()
+})
+
+test('a check that finished and then falls back again is timed from the new fallback', (t) => {
+  const {said, tell, settle} = checkingAfterReconnect(t)
+  t.mock.timers.tick(STALL_MS / 4)
+  tell.see(on(0, false))
+  settle()
+  t.mock.timers.tick(STALL_MS / 4)
+  tell.see(on(0, true))
+  settle()
+  assert.deepEqual(said, [HEARD.checking, CHECKED_NOTHING, HEARD.localCopy])
+  t.mock.timers.tick(STALL_MS - 1)
+  assert.deepEqual(said, [HEARD.checking, CHECKED_NOTHING, HEARD.localCopy])
+  t.mock.timers.tick(1)
+  assert.deepEqual(said, [HEARD.checking, CHECKED_NOTHING, HEARD.localCopy, HEARD.stalled])
 })

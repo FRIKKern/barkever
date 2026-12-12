@@ -38,11 +38,11 @@ after(() => window.happyDOM.close())
 
 const WAIT = 50
 
-async function mount() {
+async function mount(stall?: number) {
   const box = document.createElement('div')
   document.body.append(box)
   const root = createRoot(box as unknown as Element)
-  await act(async () => root.render(createElement(SyncHeard, {wait: WAIT})))
+  await act(async () => root.render(createElement(SyncHeard, {wait: WAIT, stall})))
   const region = () => box.querySelector('[data-testid="sync-heard"]')
   return {region, unmount: () => act(async () => root.unmount())}
 }
@@ -65,6 +65,31 @@ test('losing Barkpark is said once after it holds, and its return is said too', 
   await act(async () => reached(true))
   await pause(WAIT * 3)
   assert.equal(region()?.textContent, HEARD.checking)
+  await unmount()
+})
+
+test('a check that stays unconfirmed is said once, and the region keeps that line', async () => {
+  const {region, unmount} = await mount(WAIT * 4)
+  await act(async () => reached(false))
+  await pause(WAIT * 3)
+  await act(async () => reached(true))
+  await pause(WAIT * 3)
+  assert.equal(region()?.textContent, HEARD.checking)
+  await pause(WAIT * 6)
+  assert.equal(region()?.textContent, HEARD.stalled)
+  await unmount()
+})
+
+test('opening or closing the map within the wait does not lose the change', async () => {
+  const first = await mount()
+  await act(async () => reached(false))
+  await pause(WAIT / 2)
+  await first.unmount()
+  const {region, unmount} = await mount()
+  await pause(WAIT * 3)
+  assert.equal(region()?.textContent, HEARD.unreachable)
+  await act(async () => reached(true))
+  await pause(WAIT * 3)
   await unmount()
 })
 
