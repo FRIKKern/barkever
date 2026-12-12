@@ -19,6 +19,7 @@ import {Board, type BoardHandle} from './Board'
 import {Editor} from './Editor'
 import {useBackStep, useLeave, useLeaveView} from './history'
 import {useRail} from './local-prefs'
+import {MapEmpty} from './MapEmpty'
 import {NoteList, type ListHandle} from './NoteList'
 import {NotesMap} from './NotesMap'
 import {Palette, usePalette} from './Palette'
@@ -135,7 +136,7 @@ export function Shell({s}: {s: Search}) {
     return (
       <>
         {localCopy && notice}
-        <NotesMap w={w} from={s.n} onLeave={leaveMap} />
+        {w.lib.notes.length ? <NotesMap w={w} from={s.n} onLeave={leaveMap} /> : <MapEmpty reach={reach} onNew={newNote} onLeave={leaveMap} />}
         {shown}
         {making.notice && <div className="notices">{making.notice}</div>}
       </>

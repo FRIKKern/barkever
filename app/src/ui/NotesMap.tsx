@@ -227,7 +227,6 @@ export function NotesMap({w, onLeave, from}: Props) {
           </>
         )}
       </svg>
-      {empty && <div className="map-empty">No notes yet. Press N for a new one.</div>}
       {litNote && <MapCard w={w} note={litNote} />}
       <div className="map-hint">Scroll or pinch to zoom · drag to pan · arrows move · Enter opens</div>
     </section>
