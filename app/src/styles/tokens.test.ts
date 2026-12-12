@@ -114,3 +114,9 @@ test('no text lane is faded with opacity, so muted labels keep their contrast', 
   const faded = files.filter((f) => f.endsWith('.css')).flatMap((f) => read(f).split('\n').filter((line) => /^\.(kb-|g-edge)[^{]*\{[^}]*\bopacity:\s*\.\d/.test(line)).map((line) => `${f}: ${line.trim()}`))
   assert.deepEqual(faded, [])
 })
+
+test('search hits on the mark ground use the text colour, so a hit inside a muted snippet stays readable', () => {
+  const rule = read('styles/base.css').match(/^mark\s*\{[^}]*\}/m)?.[0] ?? ''
+  assert.match(rule, /background:\s*var\(--c-mark\)/)
+  assert.match(rule, /[^-]color:\s*var\(--c-text\)/)
+})
