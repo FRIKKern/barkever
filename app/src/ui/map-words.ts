@@ -8,7 +8,7 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 export function nodeName(w: World, id: string): string {
   const note = w.links.byId.get(id)
   const path = note ? w.shelf.path(note.notebook) : []
-  const where = path.length ? path.join(' › ') : 'No notebook'
+  const where = path.length ? `in ${path.join(' › ')}` : 'no notebook'
   return `${w.links.title(id) || UNTITLED}, ${where}, linked from ${count(w.links.backs(id).length, 'note', 'notes')}, links to ${count(w.links.outs(id).length, 'note', 'notes')}`
 }
 

@@ -94,9 +94,9 @@ test('only one dot is a Tab stop, and the arrow keys carry it, so Tab goes past 
 
 test('each dot says its title, notebook and links in its name, and the card is not read a second time', async (t) => {
   await mount(t, {from: 'a'})
-  assert.equal(node('a').getAttribute('aria-label'), 'Alpha, Harbor, linked from 2 notes, links to 2 notes')
-  assert.equal(node('c').getAttribute('aria-label'), 'Gamma, Harbor, linked from 1 note, links to 0 notes')
-  assert.equal(node('f').getAttribute('aria-label'), 'Zeta, No notebook, linked from 0 notes, links to 0 notes')
+  assert.equal(node('a').getAttribute('aria-label'), 'Alpha, in Harbor, linked from 2 notes, links to 2 notes')
+  assert.equal(node('c').getAttribute('aria-label'), 'Gamma, in Harbor, linked from 1 note, links to 0 notes')
+  assert.equal(node('f').getAttribute('aria-label'), 'Zeta, no notebook, linked from 0 notes, links to 0 notes')
   assert.equal(focused(), 'a')
   assert.equal(card(), 'Alpha')
   // A live card would make a second message for the same dot, and talk on every hover.
