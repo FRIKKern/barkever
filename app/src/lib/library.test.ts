@@ -32,6 +32,10 @@ const stubs: Record<string, string> = {
   `,
   '../server/session': `
     export const movedFrom = (replica) => globalThis.prefsServer.movedFrom(replica)
+    export const movedOrStale = async (replica) => {
+      if (typeof replica !== 'string') throw new Error('this tab runs older Barkever code; reload it')
+      return globalThis.prefsServer.movedFrom(replica)
+    }
   `,
 }
 const hook = registerHooks({
@@ -191,12 +195,25 @@ test('a prefs call without a replica key, or with an empty one, never reaches Ba
     pushRecentFn({data: {id: 'n1', replica}}),
     starFn({data: {id: 'n1', on: true, replica}}),
   ]
-  for (const replica of [undefined, null, '']) {
-    for (const reply of await Promise.all(calls(replica))) assert.deepEqual(reply, {moved: replicaKey()})
+  for (const replica of [undefined, null]) {
+    for (const reply of await Promise.allSettled(calls(replica))) assert.equal(reply.status, 'rejected')
   }
+  for (const reply of await Promise.all(calls(''))) assert.deepEqual(reply, {moved: replicaKey()})
   assert.equal(reads.mock.callCount() + stars.mock.callCount() + recents.mock.callCount(), 0)
   await Promise.all(calls(replicaKey()))
   assert.deepEqual([reads.mock.callCount(), stars.mock.callCount(), recents.mock.callCount()], [1, 1, 1])
+})
+
+// A tab still running the code from before the replica check calls with the old shapes, and its star queue deletes a
+// star on any answer. Each old call must fail, so that tab keeps its stars and cached prefs until it is reloaded.
+test('a prefs call shaped by a tab running older code fails instead of answering, and never reaches Barkpark', async (t) => {
+  use(newDevice('prefs-old-tab'))
+  const reads = t.mock.method(prefsServer, 'read')
+  const stars = t.mock.method(prefsServer, 'star')
+  const recents = t.mock.method(prefsServer, 'recent')
+  const replies = await Promise.allSettled([fetchPrefs({data: undefined}), pushRecentFn({data: 'n1'}), starFn({data: {id: 'n1', on: true}})])
+  assert.deepEqual(replies.map((r) => r.status), ['rejected', 'rejected', 'rejected'])
+  assert.equal(reads.mock.callCount() + stars.mock.callCount() + recents.mock.callCount(), 0)
 })
 
 // Signing another account in closes this tab for good, so these run last.

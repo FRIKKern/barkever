@@ -1,7 +1,7 @@
 import {queryOptions, type QueryClient} from '@tanstack/react-query'
 import {createServerFn} from '@tanstack/react-start'
 import {pushRecent, readPrefs, setShortcut, type Starred} from '../server/prefs'
-import {movedFrom, type Moved} from '../server/session'
+import {movedOrStale, type Moved} from '../server/session'
 import {forThisAccount} from '../sync/check'
 import {db, replicaKey, stored, type Entry, type LocalNote} from '../replica/db'
 import {holds} from '../replica/malformed'
@@ -16,17 +16,17 @@ import type {Note, Prefs} from './model'
 // account's recents and stars, nor sends its own to them.
 const fetchPrefs = createServerFn({method: 'GET'})
   .validator((d: {replica: string}) => d)
-  .handler(async ({data}): Promise<Prefs | Moved> => (await movedFrom(data?.replica)) ?? readPrefs())
+  .handler(async ({data}): Promise<Prefs | Moved> => (await movedOrStale(data?.replica)) ?? readPrefs())
 
 const pushRecentFn = createServerFn({method: 'POST'})
   .validator((d: {id: string; replica: string}) => d)
-  .handler(async ({data}): Promise<string[] | Moved> => (await movedFrom(data?.replica)) ?? pushRecent(data.id))
+  .handler(async ({data}): Promise<string[] | Moved> => (await movedOrStale(data?.replica)) ?? pushRecent(data.id))
 const starFn = createServerFn({method: 'POST'})
   .validator((d: {id: string; on: boolean; replica: string}) => {
     if (typeof d?.id !== 'string' || !d.id || typeof d.on !== 'boolean') throw new Error('a star is {id: string, on: boolean}')
     return {id: d.id, on: d.on, replica: d.replica}
   })
-  .handler(async ({data}): Promise<Starred | Moved> => (await movedFrom(data?.replica)) ?? setShortcut(data.id, data.on))
+  .handler(async ({data}): Promise<Starred | Moved> => (await movedOrStale(data?.replica)) ?? setShortcut(data.id, data.on))
 
 const local = {staleTime: Infinity, networkMode: 'always'} as const
 const keepLocal = () => undefined

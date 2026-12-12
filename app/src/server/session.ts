@@ -56,6 +56,13 @@ export async function movedFrom(replica: unknown): Promise<Moved | undefined> {
   return current !== null && replica === current ? undefined : {moved: current}
 }
 
+// For calls whose old client drops its queued work on any answer: a tab still running the code from before the replica
+// check names no replica, so it gets an error instead of {moved}, keeps what it queued and retries until it is reloaded.
+export async function movedOrStale(replica: unknown): Promise<Moved | undefined> {
+  if (typeof replica !== 'string') throw new Error('this tab runs older Barkever code; reload it')
+  return movedFrom(replica)
+}
+
 export async function whoAmI(): Promise<Me> {
   setResponseHeader('cache-control', 'private, no-store')
   if (sharedToken()) return {email: null, replica: await replicaOf(null)}
