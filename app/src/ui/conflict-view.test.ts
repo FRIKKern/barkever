@@ -44,6 +44,7 @@ function mount(conflicts: Conflict[]) {
   const writes: ((ok: boolean | undefined) => void)[] = []
   let gone = 0
   let keeps = 0
+  let unmounted = false
   const act_: Resolve = (kind, _n, c) => {
     calls.push([kind, c._key])
     return new Promise((done) => writes.push(done))
@@ -58,7 +59,12 @@ function mount(conflicts: Conflict[]) {
     of: (kind: string, words: string) => [...document.querySelectorAll('[data-testid=conflict-other]')].find((col) => col.textContent!.includes(words))!.querySelector(`[data-testid=${kind}-version]`) as unknown as HTMLButtonElement,
     press: (button: HTMLButtonElement) => act(() => (button.focus(), button.click())),
     said: () => document.querySelector('[data-testid=conflict-said]') as unknown as HTMLElement,
-    done: () => act(async () => root.unmount()),
+    done: () =>
+      act(async () => {
+        if (unmounted) return
+        unmounted = true
+        root.unmount()
+      }),
     first: conflicts,
   }
 }
@@ -164,6 +170,74 @@ test('focus the reader moved elsewhere stays there', async (t) => {
   await v.show([v.first[1]])
   assert.equal(focused(), 'away')
   assert.equal(v.said().textContent, `Kept ${other}. 2 versions kept.`)
+})
+
+const elsewhere = `The other version (${when(AT)}) was already resolved elsewhere.`
+
+test('a version another device removed while Keep was saving is not reported as kept', async (t) => {
+  const v = await start(t, [copy('a', 'dev-x', 'From the phone'), copy('b', 'dev-y', 'From the laptop')])
+  await v.press(v.buttons('keep')[0])
+  await v.show([v.first[1]])
+  assert.equal(v.said().textContent, '', 'the version left the list, but nobody knows yet whether this Keep did it')
+  assert.equal(focused(), 'keep 0', 'focus still keeps your place')
+  await act(async () => v.writes[0](false))
+  assert.equal(v.said().textContent, `${elsewhere} 2 versions kept.`)
+  assert.ok(!v.said().textContent!.includes('Kept'))
+})
+
+test('a Dismiss that found the version already gone says so, once, even when the write answers first', async (t) => {
+  const v = await start(t, [copy('a', 'dev-x', 'From the phone')])
+  await v.press(v.buttons('dismiss')[0])
+  await act(async () => v.writes[0](false))
+  assert.equal(v.said().textContent, '', 'nothing is said while the version is still on screen')
+  await v.show([])
+  assert.equal(v.said().textContent, `${elsewhere} No other versions left.`)
+  assert.equal(v.gone(), 1)
+})
+
+test('a Keep that lands after the version already left the list is said then, with the count on screen now', async (t) => {
+  const [a, b, c] = [copy('a', 'dev-x', 'From the phone'), copy('b', 'dev-y', 'From the laptop'), copy('c', 'dev-z', 'From the tablet')]
+  const v = await start(t, [a, b, c])
+  await v.press(v.buttons('keep')[0])
+  await v.show([b, c])
+  await v.show([b])
+  assert.equal(v.said().textContent, '')
+  await act(async () => v.writes[0](true))
+  assert.equal(v.said().textContent, `Kept ${other}. 2 versions kept.`, 'the count is the newest one, not the one when the version left')
+})
+
+test('each press is said once: a later change to the list says nothing more', async (t) => {
+  const v = await start(t, [copy('a', 'dev-x', 'From the phone'), copy('b', 'dev-y', 'From the laptop')])
+  await v.press(v.buttons('keep')[0])
+  await act(async () => v.writes[0](true))
+  await v.show([v.first[1]])
+  const first = v.said().firstChild
+  await v.show([])
+  assert.ok(v.said().firstChild === first, 'another device removing the last version is not a second Kept')
+  assert.equal(v.said().textContent, `Kept ${other}. 2 versions kept.`)
+})
+
+test('a failed earlier press does not clear a newer one: no second write, and the newer one is still said', async (t) => {
+  const [a, b, c] = [copy('a', 'dev-x', 'From the phone'), copy('b', 'dev-y', 'From the laptop'), copy('c', 'dev-z', 'From the tablet')]
+  const v = await start(t, [a, b, c])
+  await v.press(v.of('keep', 'From the phone'))
+  await v.press(v.of('keep', 'From the laptop'))
+  await act(async () => v.writes[0](undefined))
+  await v.press(v.of('keep', 'From the laptop'))
+  assert.deepEqual(v.calls, [['keep', 'a'], ['keep', 'b']])
+  await act(async () => v.writes[1](true))
+  await v.show([a, c])
+  assert.equal(v.said().textContent, `Kept ${other}. 3 versions kept.`)
+})
+
+test('a write that answers after the note closed moves nothing and says nothing', async (t) => {
+  const v = await start(t, [copy('a', 'dev-x', 'From the phone')])
+  await v.press(v.buttons('keep')[0])
+  v.away.focus()
+  await v.done()
+  await act(async () => v.writes[0](true))
+  assert.equal(focused(), 'away')
+  assert.equal(document.querySelector('[data-testid=conflict-said]'), null)
 })
 
 test('a held Enter or Space does not act again on the next version that now has focus', () => {

@@ -14,13 +14,17 @@ const yours = (by?: string) => !!by && (by === deviceId() || by === `${deviceId(
 type Version = {label: string; title?: string; tags?: string[]; notebook?: string | null; blocks: Block[]; clash: Set<string>}
 type Display = {s: Search; title: Title; notebookName: (id: string | null | undefined) => string}
 type Kind = 'keep' | 'dismiss'
-type Pending = {key: string; kind: Kind; at: number; done: string}
+// `wrote` is what the write answered: true when this press removed the version, false when it was already gone
+// (another device or tab resolved it first), undefined while it is still saving. `gone` is set once the version has
+// left the list on screen. Only both together say what happened, in either order.
+type Pending = {key: string; kind: Kind; at: number; done: string; elsewhere: string; wrote?: boolean; gone?: boolean}
+// true: this write removed it. false: nothing to remove, it was already gone. undefined: the write failed.
 export type Resolve = (kind: Kind, note: Note, c: Conflict) => Promise<boolean | undefined>
 
 const UNSEEN: CSSProperties = {position: 'absolute', width: 1, height: 1, margin: -1, padding: 0, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap', border: 0}
 
-const resolve: Resolve = (kind, note, c) =>
-  recorded(note.id, (kind === 'keep' ? keepVersion(note.id, c._key, {title: note.title, body: {blocks: note.blocks}}) : dismissVersion(note.id, c._key)).then(() => true))
+export const resolve: Resolve = (kind, note, c) =>
+  recorded(note.id, kind === 'keep' ? keepVersion(note.id, c._key, {title: note.title, body: {blocks: note.blocks}}) : dismissVersion(note.id, c._key))
 
 const shown = (root: ParentNode | null, kind: Kind) => [...(root?.querySelectorAll<HTMLElement>(`[data-testid=${kind}-version]`) ?? [])].filter((b) => !b.closest('details:not([open])'))
 
@@ -79,13 +83,23 @@ export function ConflictView({note, w, s, onKeep, onGone, act = resolve}: Props)
   const mineId = useId()
   const lanes = groups(note.conflicts)
   const keys = note.conflicts.map((c) => c._key).join('\n')
+  const left = lanes.length ? `${lanes.length + 1} versions kept.` : 'No other versions left.'
+  const leftNow = useRef(left)
+  leftNow.current = left
+
+  // Says once what happened, when the write has answered and the version has left the list. A write that found the
+  // version already gone did nothing here, so it must not be reported as this press's Keep or Dismiss.
+  const settle = (p: Pending) => {
+    if (p.wrote === undefined || !p.gone) return
+    pending.current = null
+    setSaid((x) => ({n: (x?.n ?? 0) + 1, text: `${p.wrote ? p.done : p.elsewhere} ${leftNow.current}`}))
+  }
 
   useEffect(() => {
     const p = pending.current
     if (!p || note.conflicts.some((c) => c._key === p.key)) return
-    pending.current = null
-    const left = lanes.length ? `${lanes.length + 1} versions kept.` : 'No other versions left.'
-    setSaid((x) => ({n: (x?.n ?? 0) + 1, text: `${p.done} ${left}`}))
+    p.gone = true
+    settle(p)
     if (!lost()) return
     const same = shown(view.current, p.kind)
     const to = same[Math.min(p.at, same.length - 1)] ?? view.current?.querySelector('summary')
@@ -96,10 +110,16 @@ export function ConflictView({note, w, s, onKeep, onGone, act = resolve}: Props)
   const onAct = (kind: Kind, c: Conflict, button: HTMLElement) => {
     if (pending.current?.key === c._key) return
     const who = `${yours(c.by) ? 'your version' : 'the other version'} (${when(c.at)})`
-    pending.current = {key: c._key, kind, at: Math.max(0, shown(view.current, kind).indexOf(button)), done: kind === 'keep' ? `Kept ${who}.` : `Dismissed ${who}.`}
+    const p: Pending = {key: c._key, kind, at: Math.max(0, shown(view.current, kind).indexOf(button)), done: kind === 'keep' ? `Kept ${who}.` : `Dismissed ${who}.`, elsewhere: `${who[0].toUpperCase()}${who.slice(1)} was already resolved elsewhere.`}
+    pending.current = p
     if (kind === 'keep') onKeep()
     void act(kind, note, c).then((ok) => {
-      if (!ok && pending.current?.key === c._key) pending.current = null
+      if (pending.current !== p) return
+      if (ok === undefined) pending.current = null
+      else {
+        p.wrote = ok
+        settle(p)
+      }
     })
   }
 
