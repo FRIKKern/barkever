@@ -6,6 +6,8 @@ import {Icon} from './icons'
 import {SAID, leaver, type Leaver} from './sign-out'
 
 const FORGET_LIMIT_MS = 5000
+// The server deletes the cookie first and answers within UPSTREAM_WAIT_MS (3 s, server/session.ts)
+// even when Barkpark hangs, so 10 s leaves 7 s for the network before this gives up.
 const POST_LIMIT_MS = 10_000
 
 const leaving = leaver({

@@ -105,10 +105,31 @@ export const cancelInBrowser = (flow: string): BrowserStep => cancel(flow)
 
 export const pollInBrowser = (flow: string): Promise<BrowserStep> => poll(flow, (email, token) => keep({email, token, kind: 'app'}))
 
-const endSession = (token: string) => auth('/logout', {method: 'DELETE', headers: {authorization: `Bearer ${token}`}}).catch(() => undefined)
+const failure = (e: unknown) => (e instanceof Error ? e.name : 'error')
 
-export async function signOut() {
+const endSession = (token: string): Promise<string | undefined> =>
+  auth('/logout', {method: 'DELETE', headers: {authorization: `Bearer ${token}`}}).then((res) => (void res.body?.cancel(), res.ok ? undefined : `HTTP ${res.status}`), failure)
+
+// How long the sign-out answer waits for Barkpark to end the session. The cookie is deleted
+// before this wait, and the answer goes out when Barkpark confirms or when this runs out,
+// whichever comes first; a slower Barkpark call carries on after the answer under its own
+// 10 s abort. Keep this well under POST_LIMIT_MS in ui/SignOut.tsx (10 s), so a hung
+// Barkpark can never make the browser give up before the cookie deletion reaches it.
+export const UPSTREAM_WAIT_MS = 3000
+
+export async function signOut(wait = UPSTREAM_WAIT_MS) {
   const s = readSession()
   deleteCookie(COOKIE, {path: '/'})
-  if (s) await (s.kind === 'app' ? revoke(s.token) : endSession(s.token))
+  if (!s) return
+  const what = s.kind === 'app' ? 'revoked the app token' : 'ended the session'
+  const ended = (s.kind === 'app' ? revoke(s.token) : endSession(s.token)).then((why) => {
+    if (why) console.warn(`[session] sign-out: this browser is signed out, but Barkpark has not confirmed it ${what} (${why})`)
+  })
+  let stop = () => {}
+  const waited = new Promise<void>((done) => {
+    const id = setTimeout(done, wait)
+    stop = () => clearTimeout(id)
+  })
+  await Promise.race([ended, waited])
+  stop()
 }
