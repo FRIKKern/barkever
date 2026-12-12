@@ -45,7 +45,7 @@ function heldLines(held: string): Block[] {
       continue
     }
     if (open?.kind !== line.kind) {
-      const block: Block = {id: crypto.randomUUID(), type: 'list', ordered: line.kind === 'ordered', ...(line.kind === 'task' && {task: true}), ...(line.start && line.start !== 1 && {start: line.start}), items: []}
+      const block: Block = {id: crypto.randomUUID(), type: 'list', ordered: line.kind === 'ordered', ...(line.kind === 'task' && {task: true}), ...(line.kind === 'ordered' && line.start !== 1 && {start: line.start}), items: []}
       open = {kind: line.kind, block}
       out.push(block)
     }
