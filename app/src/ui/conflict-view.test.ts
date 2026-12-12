@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {act, createElement} from 'react'
+import {createMemoryHistory, createRootRoute, createRouter, RouterContextProvider} from '@tanstack/react-router'
+import {Window} from 'happy-dom'
+import {register} from 'tsx/esm/api'
+import type {Conflict, Note} from '../lib/model.ts'
+import {indexLinks} from '../lib/links.ts'
+import {shelve} from '../lib/notebooks.ts'
+import {when} from '../lib/when.ts'
+import type {World} from './world.ts'
+
+class Quiet extends BroadcastChannel {
+  constructor(name: string) {
+    super(name)
+    ;(this as unknown as {unref(): void}).unref()
+  }
+}
+const window = new Window({settings: {disableCSSFileLoading: true, disableJavaScriptEvaluation: true}})
+Object.assign(globalThis, {window, document: window.document, localStorage: window.localStorage, HTMLElement: window.HTMLElement, Node: window.Node, IS_REACT_ACT_ENVIRONMENT: true, BroadcastChannel: Quiet})
+const unregister = register()
+const {createRoot} = await import('react-dom/client')
+const {ConflictView} = await import('./ConflictView.tsx')
+const {deviceId, nameReplica} = await import('../replica/db.ts')
+await unregister()
+nameReplica('barkever-conflict-view-test')
+const router = createRouter({routeTree: createRootRoute(), history: createMemoryHistory()})
+
+type Resolve = NonNullable<Parameters<typeof ConflictView>[0]['act']>
+
+const AT = '2026-12-01T09:30:00Z'
+const copy = (key: string, by: string, words: string): Conflict => ({_key: key, by, at: AT, title: words, body: {blocks: [{id: 'b1', type: 'paragraph', text: words}]}, clash: ['title', 'body:b1']})
+const note = (conflicts: Conflict[]): Note => ({id: 'n1', title: 'Mine', notebook: null, tags: [], blocks: [{id: 'b1', type: 'paragraph', text: 'Mine.'}], links: [], updatedAt: AT, rev: 'r', conflicts, gen: 0})
+const lib = {notes: [], notebooks: []}
+const w = {lib, links: indexLinks(lib), shelf: shelve([]), trash: [], prefs: {shortcuts: [], recents: []}, tasks: {columns: [], open: 0, done: 0, lists: 0}, perNotebook: new Map(), tags: []} as unknown as World
+const other = `the other version (${when(AT)})`
+
+function mount(conflicts: Conflict[]) {
+  const host = document.createElement('div')
+  const away = document.createElement('textarea')
+  document.body.replaceChildren(host, away)
+  const root = createRoot(host as unknown as Element)
+  const calls: [string, string][] = []
+  const writes: ((ok: boolean | undefined) => void)[] = []
+  let gone = 0
+  let keeps = 0
+  const act_: Resolve = (kind, _n, c) => {
+    calls.push([kind, c._key])
+    return new Promise((done) => writes.push(done))
+  }
+  const show = (list: Conflict[]) => act(() => root.render(createElement(RouterContextProvider, {router, children: createElement(ConflictView, {note: note(list), w, s: {}, onKeep: () => keeps++, onGone: () => gone++, act: act_})})))
+  return {
+    show, calls, writes, away,
+    gone: () => gone,
+    keeps: () => keeps,
+    open: () => act(() => void ((document.querySelector('[data-testid=conflict]') as unknown as HTMLDetailsElement).open = true)),
+    buttons: (kind: string) => [...document.querySelectorAll(`[data-testid=${kind}-version]`)] as unknown as HTMLButtonElement[],
+    of: (kind: string, words: string) => [...document.querySelectorAll('[data-testid=conflict-other]')].find((col) => col.textContent!.includes(words))!.querySelector(`[data-testid=${kind}-version]`) as unknown as HTMLButtonElement,
+    press: (button: HTMLButtonElement) => act(() => (button.focus(), button.click())),
+    said: () => document.querySelector('[data-testid=conflict-said]') as unknown as HTMLElement,
+    done: () => act(async () => root.unmount()),
+    first: conflicts,
+  }
+}
+
+const focused = () => {
+  const on = document.activeElement as unknown as HTMLElement | null
+  if (!on || on === (document.body as unknown)) return 'nothing'
+  if (on.tagName === 'TEXTAREA') return 'away'
+  const kind = on.dataset.testid?.replace('-version', '') ?? on.tagName
+  return `${kind} ${[...document.querySelectorAll(`[data-testid="${on.dataset.testid}"]`)].indexOf(on as never)}`
+}
+
+const start = async (t: {after: (fn: () => Promise<void>) => void}, conflicts: Conflict[]) => {
+  const v = mount(conflicts)
+  t.after(() => v.done())
+  await v.show(conflicts)
+  await v.open()
+  return v
+}
+
+test('each Keep and Dismiss is described by the version it acts on, inside a group named by that version', async (t) => {
+  const v = await start(t, [copy('a', deviceId(), 'From this device'), copy('b', 'dev-y', 'From the laptop')])
+  for (const kind of ['keep', 'dismiss']) {
+    const labels = v.buttons(kind).map((button) => {
+      const label = document.getElementById(button.getAttribute('aria-describedby')!)!
+      assert.equal(button.closest('[role=group]')!.getAttribute('aria-labelledby'), label.id)
+      return label.textContent
+    })
+    assert.deepEqual(labels.sort(), [`Other version · ${when(AT)}`, `Your version · ${when(AT)}`])
+  }
+  const mine = document.querySelector('[data-testid=conflict-mine]')!
+  assert.equal(mine.getAttribute('role'), 'group')
+  assert.equal(document.getElementById(mine.getAttribute('aria-labelledby')!)?.textContent, 'This version')
+})
+
+test('Keep this moves focus to the next Keep this and says once what happened, even when a later event says the same words', async (t) => {
+  const a = copy('a', 'dev-x', 'From the phone')
+  const b = copy('b', 'dev-y', 'From the laptop')
+  const c = copy('c', 'dev-z', 'From the tablet')
+  const v = await start(t, [a, b])
+  await v.press(v.buttons('keep')[0])
+  assert.deepEqual(v.calls, [['keep', 'a']])
+  assert.equal(v.keeps(), 1)
+  assert.equal(v.said().textContent, '')
+  await act(async () => v.writes[0](true))
+  await v.show([b])
+  assert.equal(focused(), 'keep 0')
+  assert.equal(v.said().textContent, `Kept ${other}. 2 versions kept.`)
+  const first = v.said().firstChild
+
+  await v.show([b, c])
+  await v.press(v.of('keep', 'From the tablet'))
+  await act(async () => v.writes[1](true))
+  await v.show([b])
+  assert.equal(v.said().textContent, `Kept ${other}. 2 versions kept.`)
+  assert.ok(v.said().firstChild !== first, 'a repeated message is a new text node, so it is read again')
+  assert.equal(v.said().children.length, 1)
+  assert.equal(focused(), 'keep 0')
+})
+
+test('Dismiss keeps focus on a Dismiss button, and the last one hands focus back to the note', async (t) => {
+  const v = await start(t, [copy('a', 'dev-x', 'From the phone'), copy('b', 'dev-y', 'From the laptop')])
+  await v.press(v.buttons('dismiss')[1])
+  await act(async () => v.writes[0](true))
+  await v.show([v.first[0]])
+  assert.equal(focused(), 'dismiss 0')
+  assert.equal(v.said().textContent, `Dismissed ${other}. 2 versions kept.`)
+
+  await v.press(v.buttons('dismiss')[0])
+  await act(async () => v.writes[1](true))
+  await v.show([])
+  assert.equal(document.querySelector('[data-testid=conflict]'), null)
+  assert.equal(v.gone(), 1)
+  assert.equal(v.said().textContent, `Dismissed ${other}. No other versions left.`)
+})
+
+test('a second press while the first is saving writes nothing more', async (t) => {
+  const v = await start(t, [copy('a', 'dev-x', 'From the phone')])
+  await v.press(v.buttons('keep')[0])
+  await v.press(v.buttons('keep')[0])
+  await v.press(v.buttons('dismiss')[0])
+  assert.deepEqual(v.calls, [['keep', 'a']])
+})
+
+test('a failed write says nothing and lets you press again; a copy removed elsewhere afterwards is not announced as yours', async (t) => {
+  const a = copy('a', 'dev-x', 'From the phone')
+  const b = copy('b', 'dev-y', 'From the laptop')
+  const v = await start(t, [a, b])
+  await v.press(v.buttons('keep')[0])
+  await act(async () => v.writes[0](undefined))
+  await v.press(v.buttons('keep')[0])
+  assert.deepEqual(v.calls, [['keep', 'a'], ['keep', 'a']])
+  await act(async () => v.writes[1](undefined))
+  await v.show([b])
+  assert.equal(v.said().textContent, '')
+})
+
+test('focus the reader moved elsewhere stays there', async (t) => {
+  const v = await start(t, [copy('a', 'dev-x', 'From the phone'), copy('b', 'dev-y', 'From the laptop')])
+  await v.press(v.buttons('keep')[0])
+  v.away.focus()
+  await act(async () => v.writes[0](true))
+  await v.show([v.first[1]])
+  assert.equal(focused(), 'away')
+  assert.equal(v.said().textContent, `Kept ${other}. 2 versions kept.`)
+})
