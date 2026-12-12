@@ -119,7 +119,10 @@ export async function signIn({email, password, code}: SignIn): Promise<SignInRes
 function keep(s: Omit<Session, 'exp'>) {
   // The list must be open before a cookie is issued, and a new cookie must expire after its cutoff, even within the same second.
   const after = signedOut().cutoff()
-  const session: Session = {...s, exp: Math.max(Math.floor(Date.now() / 1000) + MAX_AGE, after + 1)}
+  // Only a cutoff from this second or the next may push the expiry out, and by one second at most: a cutoff set while the
+  // clock ran ahead must never stretch a session beyond MAX_AGE (that cookie is refused instead, failing closed).
+  const exp = Math.floor(Date.now() / 1000) + MAX_AGE
+  const session: Session = {...s, exp: after >= exp && after <= exp + 1 ? after + 1 : exp}
   setCookie(COOKIE, seal(session, sessionSecret()), {httpOnly: true, sameSite: 'lax', secure: import.meta.env.PROD, path: '/', maxAge: MAX_AGE})
 }
 

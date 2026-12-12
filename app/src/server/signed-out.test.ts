@@ -203,3 +203,12 @@ for (const when of ['at server start', 'only at the first sign-in'] as const) {
     noSecrets(readFileSync(file, 'utf8') + logged.join('\n'), earlier, fresh)
   })
 }
+
+test('a cutoff left by a clock that ran ahead never stretches a new session past its normal life: that cookie is refused instead', async (t) => {
+  const {dir} = world(t, async (path) => (path === '/v1/auth/login' ? Response.json({token: TOKEN, user: {email: EMAIL}}) : new Response(null, {status: 204})))
+  writeFileSync(join(dir, FILE), JSON.stringify({v: 1, before: Math.floor(now()) + MAX_AGE + 3600, hashes: {}}), {mode: 0o600})
+  const s = await boot()
+  const fresh = setCookie(await run(() => s.signIn({email: EMAIL, password: 'fixture-password'})))!
+  assert.ok(fresh)
+  assert.equal(await who(s, fresh), null)
+})
