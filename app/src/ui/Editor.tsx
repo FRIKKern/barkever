@@ -159,7 +159,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
               {ins} in · {outs} out
             </span>
           </div>
-          <ConflictView note={note} w={w} s={s} onKeep={() => (lastKey.current = 0)} />
+          <ConflictView note={note} w={w} s={s} onKeep={() => (lastKey.current = 0)} onGone={() => (body.current && !edit.run ? body.current.focus() : titleRef.current?.focus())} />
           {edit.run && <AiBody s={s} edit={{...edit, run: edit.run}} title={linker.title} />}
           <div hidden={!!edit.run}>
             {locked('body') ? (

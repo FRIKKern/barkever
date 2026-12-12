@@ -3,7 +3,7 @@ import {Link, useNavigate} from '@tanstack/react-router'
 import {inHeldOrder} from '../lib/held-order'
 import {hitLine, snippet, UNTITLED, type Note} from '../lib/model'
 import {scopeName, withOpenAt, type Search} from '../lib/scope'
-import type {Found} from '../lib/search'
+import {terms, type Found} from '../lib/search'
 import {groups} from '../lib/versions'
 import {when} from '../lib/when'
 import {useLeave} from './history'
@@ -14,6 +14,7 @@ import type {World} from './world'
 
 const HUB = 3
 const PAGE = 100
+const ANNOUNCE_AFTER_MS = 300
 
 export const marker = (words: string[]) => (words.length ? new RegExp(`(${[...words].sort((a, b) => b.length - a.length).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi') : null)
 
@@ -71,7 +72,20 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
   }
   const [q, setQ] = useState(s.q ?? '')
   useEffect(() => setQ(s.q ?? ''), [s.q])
-  const searching = !!s.q?.trim()
+  const query = s.q?.trim() ?? ''
+  const searching = terms(query).length > 0
+  const count = `${notes.length} note${notes.length === 1 ? '' : 's'}`
+  const noMatches = `Nothing matches “${query}”.`
+  const result = notes.length ? `${count} match${notes.length === 1 ? 'es' : ''} “${query}”.` : noMatches
+  const [announcement, setAnnouncement] = useState({text: '', alternate: false})
+  useEffect(() => {
+    if (q !== (s.q ?? '')) return
+    if (!searching) return setAnnouncement((previous) => previous.text ? {...previous, text: ''} : previous)
+    const timer = setTimeout(() => {
+      setAnnouncement((previous) => ({text: result, alternate: !previous.alternate}))
+    }, ANNOUNCE_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [q, s.q, searching, result])
   const scopeDot = !searching && s.nb
   const {shown, more} = useShown(notes, s, rowsRef)
   const re = useMemo(() => marker(words), [words])
@@ -81,9 +95,20 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
     setQ(v)
     navigate({to: '/', search: (prev: Search) => ({...prev, q: v || undefined}), replace: true})
   }
+  const clearSearch = () => {
+    searchRef.current?.focus()
+    setQuery('')
+  }
   const onSearchKeys = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Escape') (setQuery(''), e.currentTarget.blur())
-    else if (e.key === 'ArrowDown' && rowEl(active)) (e.preventDefault(), rowEl(active)!.focus())
+    if (e.defaultPrevented || e.nativeEvent.isComposing) return
+    if (e.key === 'Escape' && q) {
+      e.preventDefault()
+      e.stopPropagation()
+      clearSearch()
+    } else if (e.key === 'ArrowDown') {
+      const row = rowEl(active)
+      if (row) (e.preventDefault(), row.focus())
+    }
   }
   return (
     <section className={`list${drop.over ? ' drop' : ''}`} aria-label="Notes" {...drop.on}>
@@ -97,35 +122,38 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
         </button>
       </div>
       <div className="bar">
-        <label className="search">
-          <Icon name="search" />
-          <input
-            ref={searchRef}
-            type="search"
-            placeholder="Search notes"
-            autoComplete="off"
-            spellCheck={false}
-            aria-label="Search notes"
-            value={q}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={onSearchKeys}
-            data-testid="search"
-          />
+        <div className="search">
+          <label className="search-field">
+            <Icon name="search" />
+            <input
+              ref={searchRef}
+              type="search"
+              placeholder="Search notes"
+              autoComplete="off"
+              spellCheck={false}
+              aria-label="Search notes"
+              value={q}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={onSearchKeys}
+              data-testid="search"
+            />
+          </label>
+          {q && <button type="button" className="icon-btn search-clear" aria-label="Clear search" onClick={clearSearch}>×</button>}
           <kbd aria-hidden>/</kbd>
-        </label>
+        </div>
       </div>
       <div className="list-h" data-testid="list-head">
         {scopeDot && <span className="dot" style={{background: w.shelf.colour(s.nb!)}} />}
         <b>{scopeName(s, w.shelf)}</b>
-        <span>
-          {notes.length} note{notes.length === 1 ? '' : 's'}
-        </span>
+        <span>{count}</span>
         <span className="sort">{searching ? 'Best match' : 'Recent ↓'}</span>
         <ListFiles w={w} nb={scopeDot || undefined} io={io} />
       </div>
+      <div className="search-status" role="status" aria-atomic="true">{announcement.alternate ? '' : announcement.text}</div>
+      <div className="search-status" role="status" aria-atomic="true">{announcement.alternate ? announcement.text : ''}</div>
       <ImportLine io={io} />
-      <div className="rows" role="listbox" aria-label="Notes" ref={rowsRef} onKeyDown={onKeys}>
-        {notes.length === 0 && <div className="empty">{searching ? `Nothing matches “${s.q}”.` : 'No notes here yet. Press N to write one.'}</div>}
+      <div className="rows" role={shown.length ? 'listbox' : undefined} aria-label={shown.length ? 'Notes' : undefined} ref={rowsRef} onKeyDown={onKeys}>
+        {notes.length === 0 && <div className="empty">{searching ? noMatches : 'No notes here yet. Press N to write one.'}</div>}
         {shown.map((n) => {
           const d = w.links.degree(n.id)
           const nb = w.shelf.byId.get(n.notebook ?? '')
@@ -151,7 +179,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
             </Link>
           )
         })}
-        {more && <div className="more" data-more />}
+        {more && <div className="more" data-more aria-hidden="true" />}
       </div>
     </section>
   )

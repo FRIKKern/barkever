@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict'
+import {chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs'
+import {registerHooks} from 'node:module'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {test, type TestContext} from 'node:test'
+import {requestHandler} from '@tanstack/react-start/server'
+import {seal} from './seal.ts'
+import {FILE, openSignedOut} from './signed-out.ts'
+
+registerHooks({
+  resolve: (specifier, context, next) => next(/^\.\/[a-z-]+$/.test(specifier) ? `${specifier}.ts` : specifier, context),
+  load(url, context, next) {
+    const loaded = next(url, context)
+    return /\/server\/session\.ts(\?|$)/.test(url) ? {...loaded, source: String(loaded.source).replaceAll(/import\.meta\.env\.(DEV|PROD)/g, 'false')} : loaded
+  },
+})
+type SessionModule = typeof import('./session.ts')
+let boots = 0
+const boot = (): Promise<SessionModule> => import(`./session.ts?boot=${++boots}`)
+
+const SECRET = 's'.repeat(32)
+const MAX_AGE = 60 * 60 * 24 * 30
+const TOKEN = 'fixture-barkpark-token-0001'
+const EMAIL = 'alice@example.invalid'
+const COOKIE = 'bk_session'
+const now = () => Math.floor(Date.now() / 1000)
+const sealed = (exp = now() + MAX_AGE - 60, kind?: 'app') => seal({email: EMAIL, token: TOKEN, exp, ...(kind && {kind})}, SECRET)
+
+type Call = string
+type Upstream = (path: string, init: RequestInit) => Promise<Response>
+
+function world(t: TestContext, upstream: Upstream = async () => new Response(null, {status: 204})) {
+  const dir = mkdtempSync(join(tmpdir(), 'signed-out-'))
+  const prior = process.env
+  process.env = {BARKPARK_URL: 'https://barkpark.invalid', BARKPARK_DATASET: 'notes', BARKEVER_SESSION_SECRET: SECRET, BARKEVER_DATA_DIR: dir}
+  const calls: Call[] = []
+  const logged: string[] = []
+  t.mock.method(globalThis, 'fetch', (url: string, init: RequestInit = {}) => {
+    const path = new URL(url).pathname
+    calls.push(`${init.method ?? 'GET'} ${path}`)
+    return upstream(path, init)
+  })
+  for (const level of ['log', 'info', 'warn', 'error'] as const) t.mock.method(console, level, (...args: unknown[]) => void logged.push(args.map(String).join(' ')))
+  t.after(() => {
+    process.env = prior
+    rmSync(dir, {recursive: true, force: true})
+  })
+  return {dir, calls, logged}
+}
+
+const run = (fn: () => Promise<unknown>, cookie?: string) =>
+  requestHandler(async () => Response.json((await fn()) ?? null))(new Request('https://barkever.invalid', {method: 'POST', headers: cookie ? {cookie: `${COOKIE}=${cookie}`} : {}}), undefined)
+const who = async (s: SessionModule, cookie: string) => (await (await run(s.whoAmI, cookie)).json()) as {email: string} | null
+const setCookie = (res: Response) => res.headers.getSetCookie().map((c) => /^bk_session=([^;]*)/.exec(c)?.[1]).find((v) => v !== undefined)
+
+function noSecrets(text: string, ...cookies: string[]) {
+  assert.doesNotMatch(text, new RegExp(TOKEN))
+  assert.doesNotMatch(text, /alice|example\.invalid/)
+  for (const cookie of cookies) assert.equal(text.includes(cookie), false, 'a sealed cookie leaked')
+}
+
+for (const kind of [undefined, 'app'] as const) {
+  test(`a ${kind ?? 'password'} sign-out refuses the old cookie at once while Barkpark hangs, and asks Barkpark nothing for it`, async (t) => {
+    let reached = () => {}
+    const atBarkpark = new Promise<void>((done) => (reached = done))
+    let release = () => {}
+    const hung = new Promise<Response>((done) => (release = () => done(new Response(null, {status: 204}))))
+    const {calls, logged} = world(t, async () => (reached(), hung))
+    const s = await boot()
+    const cookie = sealed(undefined, kind)
+    const out = run(s.signOut, cookie)
+    await atBarkpark
+    assert.equal(calls.length, 1)
+    assert.equal(await who(s, cookie), null)
+    assert.equal(await (await run(async () => s.sessionToken() ?? null, cookie)).json(), null)
+    assert.equal(calls.length, 1, 'a signed-out cookie reached Barkpark')
+    release()
+    assert.equal(setCookie(await out), '')
+    noSecrets(logged.join('\n'), cookie)
+  })
+}
+
+test('a signed-out cookie stays refused after the server restarts, without a call to Barkpark', async (t) => {
+  const {dir, calls, logged} = world(t)
+  const cookie = sealed()
+  await run((await boot()).signOut, cookie)
+  assert.deepEqual(calls, ['DELETE /v1/auth/logout'])
+  const restarted = await boot()
+  assert.equal(await who(restarted, cookie), null)
+  assert.deepEqual(calls, ['DELETE /v1/auth/logout'])
+  assert.equal((await who(restarted, sealed()))?.email, EMAIL)
+  assert.equal(statSync(join(dir, FILE)).mode & 0o777, 0o600)
+  assert.deepEqual(readdirSync(dir), [FILE])
+  noSecrets(readFileSync(join(dir, FILE), 'utf8') + logged.join('\n'), cookie)
+})
+
+test('signing in again after a sign-out gives a new cookie that is not refused, even when Barkpark hands back the same token', async (t) => {
+  const {logged} = world(t, async (path) => (path === '/v1/auth/login' ? Response.json({token: TOKEN, user: {email: EMAIL}}) : new Response(null, {status: 204})))
+  const s = await boot()
+  const signIn = () => s.signIn({email: EMAIL, password: 'fixture-password'})
+  const first = setCookie(await run(signIn))!
+  assert.equal((await who(s, first))?.email, EMAIL)
+  await run(s.signOut, first)
+  assert.equal(await who(s, first), null)
+  const second = setCookie(await run(signIn))!
+  assert.notEqual(second, first)
+  assert.equal((await who(s, second))?.email, EMAIL)
+  assert.equal((await who(await boot(), second))?.email, EMAIL)
+  assert.equal(await who(await boot(), first), null)
+  noSecrets(logged.join('\n'), first, second)
+})
+
+test('a Barkpark that refuses or fails the sign-out still leaves the cookie refused and deleted here', async (t) => {
+  for (const [kind, answer] of [[undefined, async () => new Response(null, {status: 500})], ['app', async () => Promise.reject(new TypeError('fetch failed'))]] as const) {
+    await t.test(kind ?? 'password', async (t) => {
+      const {calls} = world(t, answer)
+      const cookie = sealed(undefined, kind)
+      const res = await run((await boot()).signOut, cookie)
+      assert.equal(setCookie(res), '')
+      assert.equal(await who(await boot(), cookie), null)
+      assert.equal(calls.length, 1)
+    })
+  }
+})
+
+test('entries leave the list when their cookie expires: on load, and on the periodic sweep', (t) => {
+  const {dir} = world(t)
+  let clock = 1_000_000_000_000
+  const at = () => clock
+  const list = openSignedOut(dir, MAX_AGE, at)
+  const soon = clock / 1000 + 60
+  const later = clock / 1000 + MAX_AGE
+  list.add('v1.soon', soon)
+  list.add('v1.later', later)
+  const saved = () => Object.keys(JSON.parse(readFileSync(join(dir, FILE), 'utf8')).hashes).length
+  assert.equal(saved(), 2)
+  clock += 61_000
+  const reloaded = openSignedOut(dir, MAX_AGE, at)
+  assert.equal(saved(), 1)
+  assert.equal(reloaded.refuses('v1.later', later), true)
+  clock += MAX_AGE * 1000
+  reloaded.prune()
+  assert.equal(saved(), 0)
+  list.add('v1.expired', clock / 1000 - 1)
+  assert.equal(list.refuses('v1.expired', clock / 1000 - 1), false)
+})
+
+test('past the cap the oldest entries give way to a cutoff, so nothing listed is ever accepted again', (t) => {
+  const {dir, logged} = world(t)
+  const clock = () => 1_000_000_000_000
+  const base = 1_000_000_000
+  const list = openSignedOut(dir, MAX_AGE, clock, 3)
+  for (const n of [1, 2, 3, 4, 5]) list.add(`v1.cookie-${n}`, base + n * 100)
+  for (const n of [1, 2, 3, 4, 5]) assert.equal(list.refuses(`v1.cookie-${n}`, base + n * 100), true, `cookie ${n}`)
+  assert.equal(list.refuses('v1.never-listed', base + 1000), false)
+  const saved = JSON.parse(readFileSync(join(dir, FILE), 'utf8'))
+  assert.ok(Object.keys(saved.hashes).length <= 3)
+  assert.equal(openSignedOut(dir, MAX_AGE, clock, 3).refuses('v1.cookie-1', base + 100), true)
+  assert.ok(logged.some((line) => /passed 3 entries/.test(line)))
+})
+
+for (const [what, spoil] of [
+  ['corrupt', (file: string) => writeFileSync(file, '{"v":1,"before":0,"hashes":{"x":')],
+  ['of another shape', (file: string) => writeFileSync(file, '{"v":1,"before":0,"hashes":["v1.cookie"]}')],
+  ['unreadable', (file: string) => (writeFileSync(file, '{"v":1,"before":0,"hashes":{}}'), chmodSync(file, 0o000))],
+] as const) {
+  test(`a signed-out list that is ${what} fails closed: every earlier cookie is refused, a new sign-in works, and nothing crashes`, async (t) => {
+    const {dir, calls, logged} = world(t)
+    const file = join(dir, FILE)
+    spoil(file)
+    const earlier = sealed()
+    const s = await boot()
+    assert.equal(await who(s, earlier), null)
+    assert.deepEqual(calls, [])
+    assert.ok(logged.some((line) => /signed-out list could not be read \((SyntaxError|EACCES)\)/.test(line)), logged.join('\n'))
+    assert.equal(statSync(file).mode & 0o777, 0o600)
+    assert.equal(await who(await boot(), earlier), null)
+    const fresh = openSignedOut(dir, MAX_AGE, () => Date.now() + 2000)
+    assert.equal(fresh.refuses('v1.issued-after', Math.floor((Date.now() + 2000) / 1000) + MAX_AGE), false)
+    noSecrets(readFileSync(file, 'utf8') + logged.join('\n'), earlier)
+  })
+}

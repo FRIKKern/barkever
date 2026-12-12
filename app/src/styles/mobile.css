@@ -22,6 +22,8 @@
   .mhead .mt { flex: 1; font-weight: var(--fw-bold); font-size: var(--fs-l); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mhead .saved { margin-left: auto; }
   .list .bar { border-bottom: 0; padding: var(--sp-2) var(--sp-3) 0; }
+  .list .search { height: var(--h-tap); }
+  .list .search-clear { width: var(--h-tap); }
   .board { min-height: 100%; }
   .board-h { padding: 0 var(--sp-4); }
   .board-h b { display: none; }

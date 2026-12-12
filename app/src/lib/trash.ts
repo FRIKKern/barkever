@@ -36,3 +36,21 @@ export function foreverAsk(note: Note, linked: number): string {
 }
 
 export const emptyAsk = (count: number, linked: number) => `Delete ${plural(count, 'note', 'notes')} in Trash forever?${linkedLine(linked, 'into Trash')} This can’t be undone.`
+
+export function nextInPlace(before: string[], gone: string, left: string[]): string | undefined {
+  const here = new Set(left)
+  const at = before.indexOf(gone)
+  return [...before.slice(at + 1), ...before.slice(0, Math.max(at, 0)).reverse()].find((id) => here.has(id))
+}
+
+const named = (note: Note) => `“${note.title || UNTITLED}”`
+
+export const restoredLine = (note: Note) => `Restored ${named(note)}.`
+
+export const deletedLine = (note: Note) => `Deleted ${named(note)} forever.`
+
+export const notRestoredLine = (note: Note) => `Couldn’t restore ${named(note)} on this device.`
+
+export const notDeletedLine = (note: Note) => `Couldn’t delete ${named(note)} on this device.`
+
+export const emptiedLine = (gone: number, failed: number) => (failed ? `Couldn’t delete ${plural(failed, 'note', 'notes')} on this device.` : `Deleted ${plural(gone, 'note', 'notes')} forever.`)
