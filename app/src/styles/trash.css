@@ -1,5 +1,4 @@
 .trash-empty { margin-left: auto; }
-.trash-empty:disabled { opacity: .4; cursor: default; }
 .trash-row { height: auto; }
 .trash-open { display: block; }
 .trash-acts { display: flex; justify-content: flex-end; gap: var(--sp-hair); margin: var(--sp-1) calc(-1 * var(--sp-2)) 0 0; }
