@@ -2,8 +2,11 @@ import {useEffect, useState, type FormEvent} from 'react'
 import {Icon} from './icons'
 import {BrowserSignIn, type Browser} from './BrowserSignIn'
 
-type Answer = {ok: true} | {ok: false; mfa: boolean; message: string}
+type Answer = {ok: true} | {ok: false; mfa: boolean; message: string; retry?: boolean}
 type Send = (d: {data: {email: string; password: string; code?: string}}) => Promise<Answer>
+
+/** The call itself failed: Barkever's own server did not answer. Same words as BrowserSignIn. */
+export const LOST: Answer = {ok: false, mfa: false, retry: true, message: 'Barkever lost its own connection. Try again.'}
 
 const Brand = () => (
   <div className="brand">
@@ -38,10 +41,12 @@ function EmailSignIn({send, onIn, ready, onBack}: {send: Send; onIn: () => void;
     e.preventDefault()
     const form = new FormData(e.currentTarget)
     setBusy(true)
-    const res = await send({data: {email: String(form.get('email')), password, code: mfa ? String(form.get('code')) : undefined}})
+    setError('')
+    const res = await send({data: {email: String(form.get('email')), password, code: mfa ? String(form.get('code')) : undefined}}).catch(() => LOST)
     if (res.ok) return onIn()
     setBusy(false)
     setError(res.message)
+    if (res.retry) return
     setMfa(res.mfa)
     if (!res.mfa) setPassword('')
   }

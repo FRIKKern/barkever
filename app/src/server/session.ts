@@ -13,7 +13,7 @@ const MAX_AGE = 60 * 60 * 24 * 30
 type Session = {email: string; token: string; exp: number; kind?: 'app'}
 export type Me = {email: string | null; replica: string} | null
 export type SignIn = {email: string; password: string; code?: string}
-type SignInResult = {ok: true} | {ok: false; mfa: boolean; message: string}
+type SignInResult = {ok: true} | {ok: false; mfa: boolean; message: string; retry?: true}
 export type BrowserStep = Polled
 export type {Started}
 
@@ -60,13 +60,20 @@ export async function whoAmI(): Promise<Me> {
   return null
 }
 
+/** Barkpark could not be reached or did not answer in time: worth another try. Anything else, like a bad BARKPARK_URL, still throws. */
+const unanswered = (e: unknown) => {
+  if (e instanceof Error && ['TypeError', 'TimeoutError', 'AbortError'].includes(e.name)) return null
+  throw e
+}
+
 export async function signIn({email, password, code}: SignIn): Promise<SignInResult> {
   const e2e = process.env.BARKEVER_E2E === '1'
   const res = await auth('/login', {
     method: 'POST',
     headers: {'content-type': 'application/json'},
     body: JSON.stringify({email: email.trim(), password, ...(code?.trim() && {totp_code: code.trim()})}),
-  })
+  }).catch(unanswered)
+  if (!res) return {ok: false, mfa: false, retry: true, message: 'Barkpark didn’t answer. Check your connection and try again.'}
   const body = (await res.json().catch(() => null)) as {token?: unknown; user?: {email?: unknown}; error?: {code?: unknown}} | null
   if (res.ok && usableToken(body?.token)) {
     if (e2e) {
@@ -84,6 +91,7 @@ export async function signIn({email, password, code}: SignIn): Promise<SignInRes
   const why = body?.error?.code
   if (why === 'mfa_required') return {ok: false, mfa: true, message: code ? 'That code didn’t work. Try the next one.' : 'Enter the code from your authenticator app.'}
   if (why === 'invalid_credentials') return {ok: false, mfa: false, message: 'That email and password don’t match.'}
+  if (res.status >= 500 || res.status === 429) return {ok: false, mfa: false, retry: true, message: `Barkpark could not sign you in right now (${res.status}). Try again in a moment.`}
   return {ok: false, mfa: false, message: `Barkpark could not sign you in (${res.status}).`}
 }
 
