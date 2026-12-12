@@ -50,9 +50,8 @@ dbHook.deregister()
 let online = true
 Object.defineProperty(win.navigator, 'onLine', {get: () => online, configurable: true})
 
-function provide(children: ReactNode, settled = true) {
-  const client = new QueryClient()
-  client.setQueryData(firstSyncQuery.queryKey, settled)
+function provide(children: ReactNode, settled = true, client = new QueryClient()) {
+  if (client.getQueryData(firstSyncQuery.queryKey) === undefined) client.setQueryData(firstSyncQuery.queryKey, settled)
   return createElement(QueryClientProvider, {client, children})
 }
 
@@ -146,12 +145,12 @@ async function becomes(want: string) {
   assert.equal(line(), want)
 }
 
-function mountEarly(onNew: (() => void) | null) {
+function mountEarly(onNew: (() => void) | null, client?: QueryClient) {
   document.body.innerHTML = ''
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
-  act(() => root.render(provide(createElement(EmptyPane, {w: world, s: {}, shown: 0, onNew}), false)))
+  act(() => root.render(provide(createElement(EmptyPane, {w: world, s: {}, shown: 0, onNew}), false, client)))
   return root
 }
 
@@ -205,6 +204,27 @@ test('a pane that mounts after another tab finished the first sync reads it from
   const root = mountEarly(() => {})
   try {
     await becomes('No notes yet.')
+  } finally {
+    act(() => root.unmount())
+  }
+})
+
+test('a cursor saved a minute into the first catch-up does not settle a pane that remounts in the same tab', async () => {
+  const device = newDevice('remount-mid-pull')
+  use(device)
+  const client = new QueryClient()
+  let root = mountEarly(() => {}, client)
+  try {
+    await settle()
+    assert.equal(line(), 'Notes from Barkpark are still arriving.')
+    // What the feed writes a minute into a long first catch-up (first-sync.test.ts drives the real feed).
+    device.stores.meta.set('cursor', 3)
+    device.stores.meta.set('seen', [4])
+    // Open a note and come back: the pane unmounts and mounts again.
+    act(() => root.unmount())
+    root = mountEarly(() => {}, client)
+    for (let i = 0; i < 5; i++) await settle()
+    assert.equal(line(), 'Notes from Barkpark are still arriving.')
   } finally {
     act(() => root.unmount())
   }

@@ -4,12 +4,15 @@ import {db} from '../replica/db'
 
 // A new device draws from IndexedDB before the first pull. Until this device has caught
 // up with Barkpark once, an empty list says nothing about the account.
+// Only the mark the engine writes on catch-up counts. The resume cursor is no sign: the feed
+// saves it while still catching up, so a long first pull that reloads or drops leaves one
+// behind with most notes missing. Devices that synced before the mark existed get it on
+// their next catch-up.
 export const SYNCED = 'synced'
 
 export async function hasSynced(): Promise<boolean> {
   const d = await db()
-  const [cursor, synced] = await Promise.all([d.get('meta', 'cursor'), d.get('meta', SYNCED)])
-  return (cursor !== undefined && cursor !== null) || synced === true
+  return (await d.get('meta', SYNCED)) === true
 }
 
 export const firstSyncQuery = queryOptions({queryKey: ['first-sync'], staleTime: Infinity, networkMode: 'always', queryFn: hasSynced})
