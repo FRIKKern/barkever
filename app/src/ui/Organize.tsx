@@ -1,6 +1,7 @@
 import {useEffect, useId, useRef, useState, type KeyboardEvent} from 'react'
 import {Link} from '@tanstack/react-router'
 import type {Note} from '../lib/model'
+import {drawnGen} from '../lib/library'
 import {recorded} from '../lib/saver'
 import {moveNote, retag} from '../replica/local'
 import {stepTags, type TagStep} from '../replica/organize'
@@ -11,7 +12,7 @@ import {NotebookChoice, type MoveWrite} from './NotebookChoice'
 
 export function NotebookPick({w, note, write}: {w: World; note: Note; write?: MoveWrite}) {
   const id = note.id
-  return <NotebookChoice key={id} w={w} note={note} write={write ?? ((from, to) => recorded(id, moveNote(id, from, to).then(() => true as const)))} />
+  return <NotebookChoice key={id} w={w} note={note} write={write ?? ((from, to) => recorded(id, moveNote(id, from, to).then((gen) => gen === undefined ? undefined : drawnGen(id, gen))))} />
 }
 
 type Failed = {step: TagStep; tag: string; n: number}

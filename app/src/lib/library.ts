@@ -31,7 +31,8 @@ const starFn = createServerFn({method: 'POST'})
 const local = {staleTime: Infinity, networkMode: 'always'} as const
 const keepLocal = () => undefined
 const otherTab = new Map<string, number>()
-const asNote = (d: LocalNote, e?: Entry): Note => ({...toNote(d), gen: (d._gen ?? 0) + (otherTab.get(d._id) ?? 0), ...(holds(stored(d), e) && {held: true as const})})
+export const drawnGen = (id: string, gen: number) => gen + (otherTab.get(id) ?? 0)
+const asNote = (d: LocalNote, e?: Entry): Note => ({...toNote(d), gen: drawnGen(d._id, d._gen ?? 0), ...(holds(stored(d), e) && {held: true as const})})
 
 async function readLibrary(): Promise<Shelved> {
   await replayJournal()

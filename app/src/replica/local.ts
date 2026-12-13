@@ -21,28 +21,30 @@ export class ReadOnlyNote extends Error {
 
 type Change = (note: NoteDoc | undefined, entry: Entry | undefined, notebooks: NotebookDoc[]) => {note: NoteDoc | null; entry: Entry | null} | null
 
-async function write(id: string, change: Change, mode?: 'adopt' | 'drop') {
+async function write(id: string, change: Change, mode?: 'adopt' | 'drop'): Promise<number | undefined> {
   const tx = (await db()).transaction([...NOTE_STORES, 'notebooks', ...(mode === 'drop' ? ['meta'] as const : [])] as const, 'readwrite')
   const [notes, rows, outbox] = [tx.objectStore('notes'), tx.objectStore('rows'), tx.objectStore('outbox')]
   const [local, entry] = await Promise.all([notes.get(id), outbox.get(id)])
   const meta = mode === 'drop' ? tx.objectStore('meta') : undefined
   let blankJot: Jotted | undefined
   if (meta) {
-    if (!local || local.trashed || !empty(local) || (local._rev && (await meta.get(madeKey(id))) !== true)) return tx.done
+    if (!local || local.trashed || !empty(local) || (local._rev && (await meta.get(madeKey(id))) !== true)) return tx.done.then(() => undefined)
     blankJot = jottedOf(id)
-    if (owesWords(id) || (blankJot && holdsWords(blankJot))) return tx.done
+    if (owesWords(id) || (blankJot && holdsWords(blankJot))) return tx.done.then(() => undefined)
   }
   const next = change(local && stored(local), entry, local ? [] : await tx.objectStore('notebooks').getAll())
-  if (!next) return tx.done
+  if (!next) return tx.done.then(() => local && (local._gen ?? 0))
   if (local && next.note && holds(next.note, next.entry) && !sameContent(stored(local), next.note)) throw new ReadOnlyNote(id)
+  const gen = mode === 'adopt' ? (local?._gen ?? 0) + 1 : local?._gen
   await Promise.all([
-    ...(next.note ? [notes.put({...withRaw(next.note, rawOf(local)), _gen: mode === 'adopt' ? (local?._gen ?? 0) + 1 : local?._gen}), rows.put(toRow(next.note))] : [notes.delete(id), rows.delete(id)]),
+    ...(next.note ? [notes.put({...withRaw(next.note, rawOf(local)), _gen: gen}), rows.put(toRow(next.note))] : [notes.delete(id), rows.delete(id)]),
     next.entry ? outbox.put(next.entry) : outbox.delete(id),
     ...(meta ? [meta.delete(madeKey(id))] : []),
     tx.done,
   ])
   if (blankJot) unjotReplayed(id, blankJot.seq, false)
   notify({kind: 'local', ids: [id]})
+  return next.note ? (gen ?? 0) : undefined
 }
 
 const bump = (id: string, before: NoteDoc | null, entry: Entry | undefined, extra: Partial<Entry> = {}): Entry =>
