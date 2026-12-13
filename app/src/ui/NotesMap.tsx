@@ -1,4 +1,4 @@
-import {useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent} from 'react'
+import {useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent} from 'react'
 import {useLocation, useNavigate} from '@tanstack/react-router'
 import {layoutNotesMap, mapLabels, ZOOMS, type NotesMap as Layout} from '../lib/map-layout'
 import {curve} from '../lib/mini-map'
@@ -8,9 +8,12 @@ import {Icon} from './icons'
 import {MapCard} from './MapCard'
 import {clampStep, useGestures, zoomAt, type View} from './map-gestures'
 import type {World} from './world'
+import {WHY} from './MapEmpty'
 
 type Size = {w: number; h: number}
-type Props = {w: World; onLeave: () => void; from?: string}
+// `none` is what the map shows while there are no notes; the bar (Notes, and New note when `onNew` is given) stays the
+// same element in both states, so focus on it survives the first note arriving.
+type Props = {w: World; onLeave: () => void; from?: string; onNew?: (() => void) | null; none?: ReactNode}
 
 const ONE = ZOOMS.indexOf(1)
 const MARGIN = 48
@@ -47,7 +50,7 @@ function nearest(map: Layout, id: string, [dx, dy]: [number, number]): string | 
   return best
 }
 
-export function NotesMap({w, onLeave, from}: Props) {
+export function NotesMap({w, onLeave, from, onNew, none}: Props) {
   const navigate = useNavigate()
   const at = useLocation({select: (l) => l.state.__TSR_index})
   const svg = useRef<SVGSVGElement>(null)
@@ -60,15 +63,19 @@ export function NotesMap({w, onLeave, from}: Props) {
   const lit = hover ?? focus
   const k = ZOOMS[view?.step ?? ONE]
   const radius = (r: number) => Math.max(r, 4 / k)
+  const hollow = none !== undefined && !map.nodes.length
+  const back = useRef<HTMLButtonElement>(null)
+  const make = useRef<HTMLButtonElement>(null)
 
   useLayoutEffect(() => {
-    const el = svg.current!
+    const el = svg.current
+    if (!el) return
     const measure = () => setSize({w: el.clientWidth, h: el.clientHeight})
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [])
+  }, [hollow])
   const empty = !map.nodes.length
   const placedEmpty = useRef(true)
   useLayoutEffect(() => {
@@ -93,6 +100,11 @@ export function NotesMap({w, onLeave, from}: Props) {
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
   })
+  // An empty map opened from nowhere puts focus on its first action. It never takes focus from anywhere else.
+  useEffect(() => {
+    const on = document.activeElement
+    if (hollow && (!on || on === document.body)) (make.current ?? back.current)?.focus()
+  }, [])
 
   const open = (id: string) => navigate({to: '/', search: (prev: Search) => ({...prev, n: id, view: undefined})})
   const reveal = (id: string) => {
@@ -150,14 +162,38 @@ export function NotesMap({w, onLeave, from}: Props) {
     </marker>
   )
 
+  // Rendered at the same place in both returns below, so React keeps these buttons, and focus on them, across 0 → N notes.
+  const leave = (
+    <button ref={back} className="btn" onClick={onLeave} aria-keyshortcuts="Escape" data-testid="map-leave">
+      <Icon name="back" />
+      Notes <kbd aria-hidden>Esc</kbd>
+    </button>
+  )
+  const newNote = onNew && (
+    <button ref={make} className="btn map-new" onClick={onNew} aria-keyshortcuts="N" aria-describedby={hollow ? WHY : undefined} data-testid="map-new">
+      <Icon name="plus" />
+      <span className="map-new-t">New note</span>
+      <kbd aria-hidden>N</kbd>
+    </button>
+  )
+  if (hollow)
+    return (
+      <section className="map" aria-label="Map" data-testid="map">
+        <div className="bar map-bar">
+          {leave}
+          <b>Map</b>
+          {newNote}
+        </div>
+        {none}
+      </section>
+    )
+
   return (
     <section className="map" aria-label="Map" data-testid="map">
       <div className="bar map-bar">
-        <button className="btn" onClick={onLeave} data-testid="map-leave">
-          <Icon name="back" />
-          Notes <kbd>Esc</kbd>
-        </button>
+        {leave}
         <b>Map</b>
+        {newNote}
         <span className="muted map-stat">
           {map.nodes.length} notes · {map.areas.length} notebooks · {w.links.total} links
         </span>
@@ -227,7 +263,6 @@ export function NotesMap({w, onLeave, from}: Props) {
           </>
         )}
       </svg>
-      {empty && <div className="map-empty">No notes yet. Press N for a new one.</div>}
       {litNote && <MapCard w={w} note={litNote} />}
       <div className="map-hint">Scroll or pinch to zoom · drag to pan · arrows move · Enter opens</div>
     </section>

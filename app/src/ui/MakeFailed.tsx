@@ -4,7 +4,7 @@ import {hear, heardRegion} from './heard'
 import {outOfRoom, type Made} from './made'
 
 export type Making = 'note' | 'today'
-type Failure = {what: Making; full: boolean; retry: () => void; from: Element | null}
+type Failure = {what: Making; full: boolean; retry: () => void; from: Element | null; n?: number}
 
 const WHAT: Record<Making, string> = {note: 'Couldn’t make a new note', today: 'Couldn’t open today’s note'}
 
@@ -16,11 +16,12 @@ export function useMaking(elsewhere: () => void): {made: (what: Making) => Made;
   const [fail, setFail] = useState<Failure>()
   useEffect(() => void heardRegion(), [])
   const made = (what: Making): Made => ({
-    done: () => setFail((f) => (f?.what === what ? undefined : f)),
-    fail: (e, retry) => {
+    // A try that started before the failure on screen does not clear it: that failure is still true.
+    done: (n) => setFail((f) => (f?.what === what && !(n !== undefined && f.n !== undefined && f.n > n) ? undefined : f)),
+    fail: (e, retry, n) => {
       console.warn(`${what}: could not be made`, e)
       const full = outOfRoom(e)
-      setFail((f) => ({what, full, retry, from: f?.from ?? document.activeElement}))
+      setFail((f) => ({what, full, retry, from: f?.from ?? document.activeElement, n}))
       hear(failText({what, full}))
     },
   })
