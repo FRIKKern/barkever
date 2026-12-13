@@ -8,7 +8,6 @@ import type {Reach} from '../lib/online'
 import {markDirty, markSaved, savePoint, recorded, useSaveStatus} from '../lib/saver'
 import {editTitle, owesTitle, savedTitle, trashNote} from '../replica/local'
 import {scopeName, type Search} from '../lib/scope'
-import {when} from '../lib/when'
 import {afterTyping} from '../lib/typing'
 import {bridge} from '../lib/ask'
 import {editable} from '../lib/ai-edit'
@@ -20,6 +19,7 @@ import {BodyCanvas, type BodyHandle} from './BodyCanvas'
 import {UnreadableBody, UnreadableNotice} from './UnreadableNote'
 import {lockedIn} from '../replica/malformed'
 import {ConflictView} from './ConflictView'
+import {When} from './day-clock'
 import type {BackStep} from './history'
 import {Icon} from './icons'
 import {exportNote} from './markdown-files'
@@ -156,7 +156,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
           <div className="doc-meta">
             <NotebookPick w={w} note={note} />
             <TagEdit w={w} note={note} />
-            <span>Edited {when(note.updatedAt)}</span>
+            <span>Edited <When at={note.updatedAt} /></span>
             <span className={`lk${ins + outs >= 3 ? ' hub' : ''}`}>
               <Icon name="link" />
               {ins} in · {outs} out

@@ -3,6 +3,7 @@ import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {dismissDropped, droppedStarsQuery, stuckQuery} from '../lib/library'
 import {syncStatus} from '../lib/local-copy'
 import {useUnsynced} from '../lib/saver'
+import {useDay} from './day-clock'
 import {Link} from '@tanstack/react-router'
 import {opensNote} from './note-place'
 import {UNTITLED, type Notebook} from '../lib/model'
@@ -32,6 +33,7 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
   const stuck = refused.filter((x) => !x.why.includes(TOO_BIG))
   const dropped = useQuery(droppedStarsQuery).data ?? []
   const qc = useQueryClient()
+  const day = useDay()
   const {lib, shelf, prefs, links, perNotebook, tags} = w
   const count = (id: string) => shelf.scope(id).reduce((sum, nb) => sum + (perNotebook.get(nb) ?? 0), 0)
   const scoped = s.view || (!s.q && (s.nb || s.tag))
@@ -75,7 +77,7 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
           All notes
           <span className="n">{lib.notes.length}</span>
         </Link>
-        <button className={`si${s.n === dayId(dayKey(new Date())) ? ' on' : ''}`} onClick={onToday ?? undefined} disabled={!onToday} data-testid="side-today">
+        <button className={`si${s.n === dayId(dayKey(day)) ? ' on' : ''}`} onClick={onToday ?? undefined} disabled={!onToday} data-testid="side-today">
           <Icon name="day" />
           Today
           <kbd className="n">T</kbd>

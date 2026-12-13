@@ -52,7 +52,7 @@ async function start() {
   const vault = openVault(join(data, 'vault.bin'), safeStorage)
   const port = await installPort(join(data, 'port'))
   const origin = `http://${HOST}:${port}`
-  const server = await startServer(port, serverEnv(process.env, vault.secret, path))
+  const server = await startServer(port, serverEnv(process.env, vault.secret, path, data))
   app.on('will-quit', () => server.kill())
   const shellPath = loginShellPath()
   void shellPath.then((resolved) => resolved && server.postMessage({path: mergePath(resolved, path)}))

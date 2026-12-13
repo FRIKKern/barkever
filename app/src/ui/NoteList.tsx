@@ -6,6 +6,7 @@ import {scopeName, withOpenAt, type Search} from '../lib/scope'
 import {terms, type Found} from '../lib/search'
 import {groups} from '../lib/versions'
 import {when} from '../lib/when'
+import {useDay} from './day-clock'
 import {useLeave} from './history'
 import {Icon} from './icons'
 import {opensNote} from './note-place'
@@ -34,6 +35,7 @@ type Props = {w: World; s: Search; found: Found; onMenu: () => void; onNew: (() 
 
 export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, found, onMenu, onNew, onOpen}, handle) {
   const {marks: words} = found
+  useDay()
   const navigate = useNavigate()
   const searchRef = useRef<HTMLInputElement>(null)
   const menuRef = useRef<HTMLButtonElement>(null)
@@ -72,21 +74,29 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
     }
   }
   const [q, setQ] = useState(s.q ?? '')
-  useEffect(() => setQ(s.q ?? ''), [s.q])
+  const sent = useRef<string[]>([])
+  useEffect(() => {
+    const now = s.q ?? ''
+    const at = sent.current.indexOf(now)
+    sent.current = at === -1 ? [] : sent.current.slice(at + 1)
+    if (at === -1) setQ(now)
+  }, [s.q])
   const query = s.q?.trim() ?? ''
   const searching = terms(query).length > 0
   const count = `${notes.length} note${notes.length === 1 ? '' : 's'}`
   const noMatches = `Nothing matches “${query}”.`
   const result = notes.length ? `${count} match${notes.length === 1 ? 'es' : ''} “${query}”.` : noMatches
   const [announcement, setAnnouncement] = useState({text: '', alternate: false})
+  const latest = useRef(result)
+  latest.current = result
   useEffect(() => {
     if (q !== (s.q ?? '')) return
     if (!searching) return setAnnouncement((previous) => previous.text ? {...previous, text: ''} : previous)
     const timer = setTimeout(() => {
-      setAnnouncement((previous) => ({text: result, alternate: !previous.alternate}))
+      setAnnouncement((previous) => ({text: latest.current, alternate: !previous.alternate}))
     }, ANNOUNCE_AFTER_MS)
     return () => clearTimeout(timer)
-  }, [q, s.q, searching, result])
+  }, [q, s.q, searching])
   const scopeDot = !searching && s.nb
   const {shown, more} = useShown(notes, s, rowsRef)
   const re = useMemo(() => marker(words), [words])
@@ -94,6 +104,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
   const drop = useDropFiles(io)
   const setQuery = (v: string) => {
     setQ(v)
+    sent.current.push(v)
     navigate({to: '/', search: (prev: Search) => ({...prev, q: v || undefined}), replace: true})
   }
   const clearSearch = () => {

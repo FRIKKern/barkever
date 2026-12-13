@@ -41,12 +41,12 @@ for (const width of [1440, 390]) {
 
 test('J02 a11y: the search box is named for what it does', async ({page}) => {
   await page.goto('/')
-  await expect(page.getByRole('searchbox', {name: 'Search notes'})).toBeVisible({timeout: 5_000})
+  await expect(page.getByRole('searchbox', {name: 'Search notes', exact: true})).toBeVisible({timeout: 5_000})
 })
 
 test('J02 keyboard: graph nodes are buttons you can focus and press', async ({page}) => {
   await page.goto('/?nb=fx-nb-projects&n=fx-note-01')
-  const node = page.getByTestId('link-graph').getByRole('button', {name: 'Harbor redesign: kickoff'})
+  const node = page.getByTestId('link-graph').getByRole('button', {name: 'Harbor redesign: kickoff', exact: true})
   await node.focus({timeout: 5_000})
   await expect(node).toBeFocused()
   await expect(page.getByTestId('graph-tip')).toContainText('Harbor redesign: kickoff')
@@ -59,9 +59,9 @@ test.describe('at 390 px', () => {
 
   test('J02 a11y: the notebook drawer is modal: focus stays inside, Escape closes it and returns focus', async ({page}) => {
     await page.goto('/')
-    const menu = page.getByRole('button', {name: 'Notebooks'})
+    const menu = page.getByRole('button', {name: 'Notebooks', exact: true})
     await menu.click()
-    const drawer = page.getByRole('dialog', {name: 'Notebooks'})
+    const drawer = page.getByRole('dialog', {name: 'Notebooks', exact: true})
     await expect(drawer).toBeVisible({timeout: 5_000})
     expect(await inside(page, '.sidebar')).toBe(true)
     for (let i = 0; i < 40; i++) {
@@ -78,9 +78,9 @@ test.describe('at 390 px', () => {
 
   test('J02 a11y: picking a notebook in the drawer closes it and returns focus to the menu button', async ({page}) => {
     await page.goto('/')
-    const menu = page.getByRole('button', {name: 'Notebooks'})
+    const menu = page.getByRole('button', {name: 'Notebooks', exact: true})
     await menu.click()
-    const drawer = page.getByRole('dialog', {name: 'Notebooks'})
+    const drawer = page.getByRole('dialog', {name: 'Notebooks', exact: true})
     await expect(drawer).toBeVisible({timeout: 5_000})
     await drawer.getByTestId('side-notebook').filter({hasText: 'Projects'}).first().focus()
     await page.keyboard.press('Enter')

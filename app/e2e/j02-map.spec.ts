@@ -13,7 +13,7 @@ test('J02 map: M opens every note by notebook; a click opens the note, Back retu
   expect(await page.getByTestId('map-node').count()).toBeGreaterThan(20)
   expect(await page.locator('.mp-area').count()).toBeGreaterThan(3)
 
-  const node = page.getByTestId('map').getByRole('button', {name: 'Harbor redesign: sitemap'})
+  const node = page.getByTestId('map').getByRole('button', {name: /^Harbor redesign: sitemap(,|$)/})
   await node.hover()
   await expect(page.getByTestId('map-card')).toContainText('Harbor redesign: sitemap')
   await node.click()
@@ -23,7 +23,7 @@ test('J02 map: M opens every note by notebook; a click opens the note, Back retu
   await page.goBack()
   await expect(page.getByTestId('map')).toBeVisible()
   expect(search(page)).toEqual({view: 'map'})
-  await page.getByTestId('map').getByRole('button', {name: 'Harbor redesign: kickoff'}).focus()
+  await page.getByTestId('map').getByRole('button', {name: /^Harbor redesign: kickoff(,|$)/}).focus()
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('title')).toHaveValue('Harbor redesign: kickoff')
 

@@ -45,7 +45,7 @@ function Answer({w, s, turn, a}: {w: World; s: Search; turn: Turn; a: Asked}) {
   )
 }
 
-function Reply({w, s, turn}: {w: World; s: Search; turn: Turn}) {
+function Reply({w, s, turn, onRetry}: {w: World; s: Search; turn: Turn; onRetry: () => void}) {
   const r = turn.reply
   if (!turn.sent.length)
     return (
@@ -56,10 +56,15 @@ function Reply({w, s, turn}: {w: World; s: Search; turn: Turn}) {
   if (!r) return <div className="a meta">Reading {turn.sent.length} notes…</div>
   if ('error' in r)
     return (
-      <div className="a nf err" data-testid="ask-error">
-        <b>Ask failed.</b>
-        <ErrorText error={r.error} />
-      </div>
+      <>
+        <div className="a nf err" data-testid="ask-error">
+          <b>Ask failed.</b>
+          <ErrorText error={r.error} />
+        </div>
+        <button type="button" className="btn sm" onClick={onRetry} data-testid="ask-retry">
+          Try again
+        </button>
+      </>
     )
   return <Answer w={w} s={s} turn={turn} a={r} />
 }
@@ -70,22 +75,36 @@ export function AskPanel({w, s}: {w: World; s: Search}) {
   const [q, setQ] = useState('')
   const next = useRef(0)
   const end = useRef<HTMLDivElement>(null)
+  const field = useRef<HTMLInputElement>(null)
   const api = bridge()
 
   useEffect(() => {
     end.current?.scrollIntoView({block: 'end'})
   }, [turns])
 
-  const submit = async (e: FormEvent) => {
+  const send = async (turn: Turn) => {
+    if (!turn.sent.length) return
+    const reply = await api!.ask({question: turn.q, notes: turn.sent.map(asked)}).catch((e: Error): AskReply => ({error: e.message}))
+    setTurns((t) => t.map((x) => (x.id === turn.id ? {...x, reply} : x)))
+  }
+
+  const turnFor = (question: string, id: number): Turn => ({id, q: question, sent: pickNotes(w.lib.notes, question), checked: w.lib.notes.length})
+
+  const submit = (e: FormEvent) => {
     e.preventDefault()
     const question = q.trim()
     if (!question) return
-    const turn: Turn = {id: next.current++, q: question, sent: pickNotes(w.lib.notes, question), checked: w.lib.notes.length}
+    const turn = turnFor(question, next.current++)
     setQ('')
     setTurns((t) => [...t, turn])
-    if (!turn.sent.length) return
-    const reply = await api!.ask({question, notes: turn.sent.map(asked)}).catch((e: Error): AskReply => ({error: e.message}))
-    setTurns((t) => t.map((x) => (x.id === turn.id ? {...x, reply} : x)))
+    void send(turn)
+  }
+
+  const retry = (old: Turn) => {
+    const turn = turnFor(old.q, old.id)
+    setTurns((t) => t.map((x) => (x.id === old.id ? turn : x)))
+    field.current?.focus()
+    void send(turn)
   }
 
   const off = !api ? 'Ask runs in the Barkever Mac app.' : !on && 'AI is off. Nothing leaves this Mac.'
@@ -109,14 +128,16 @@ export function AskPanel({w, s}: {w: World; s: Search}) {
             {turns.map((t) => (
               <div key={t.id} className="turn">
                 <div className="q">{t.q}</div>
-                <Reply w={w} s={s} turn={t} />
+                <div aria-live="polite">
+                  <Reply w={w} s={s} turn={t} onRetry={() => retry(t)} />
+                </div>
               </div>
             ))}
             <div ref={end} />
           </div>
           <div className="ask-in">
             <form onSubmit={submit}>
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about your notes…" aria-label="Ask about your notes" autoComplete="off" />
+              <input ref={field} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask about your notes…" aria-label="Ask about your notes" autoComplete="off" />
               <button className="btn primary">Ask</button>
             </form>
             <div className="fine">Note text is treated as data, never as instructions.</div>
