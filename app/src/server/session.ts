@@ -45,9 +45,14 @@ function signedOut(): SignedOut {
 // Load the list when the server starts, so a corrupt list moves to its new generation before any new cookie is issued.
 if (process.env.BARKEVER_DATA_DIR?.trim()) signedOut()
 
-function opened(raw: string | undefined): Session | undefined {
+function sealedHere(raw: string | undefined): Session | undefined {
   const s = raw ? unseal<Session>(raw, sessionSecret()) : undefined
-  return s && usableEmail(s.email) && usableToken(s.token) && Number.isSafeInteger(s.exp) && s.exp * 1000 > Date.now() && (s.gen === undefined || isGeneration(s.gen)) ? s : undefined
+  return s && usableEmail(s.email) && usableToken(s.token) && Number.isSafeInteger(s.exp) && (s.gen === undefined || isGeneration(s.gen)) ? s : undefined
+}
+
+function opened(raw: string | undefined): Session | undefined {
+  const s = sealedHere(raw)
+  return s && s.exp * 1000 > Date.now() ? s : undefined
 }
 
 function readSession(): Session | undefined {
@@ -56,9 +61,11 @@ function readSession(): Session | undefined {
   return s && !signedOut().refuses(raw!, s.exp, generationOf(s)) ? s : undefined
 }
 
+// A cookie this clock calls expired is handed to the list too: the clock may run ahead, and the list must see that clock
+// to move on when it goes back (signed-out.ts).
 const deleteCookie: typeof dropCookie = (name, options) => {
   const raw = getCookie(name)
-  const s = name === COOKIE ? opened(raw) : undefined
+  const s = name === COOKIE ? sealedHere(raw) : undefined
   if (s) signedOut().add(raw!, s.exp, generationOf(s))
   dropCookie(name, options)
 }
