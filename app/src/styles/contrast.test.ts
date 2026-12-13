@@ -126,6 +126,12 @@ export const PAIRS: Pair[] = [
   ...part(css('list.css', '.search:focus-within', 'border-color'), [css('list.css', '.search', 'background')], 'search focus border'),
   ...part(css('editor.css', '.blocks .cb', 'border'), [css('editor.css', '.blocks .cb', 'background')], 'checkbox edge'),
   ...part(css('board.css', '.tk .cb i', 'border'), [css('board.css', '.tk .cb i', 'background')], 'task box edge'),
+  // Kept versions: the bar beside a part that differs is drawn outside it, on the column, next to the mark.
+  ...part(
+    css('conflict.css', '.kb-col .blocks [data-clash]', 'box-shadow'),
+    [css('conflict.css', '.kb-col', 'background'), css('conflict.css', '.kb-col .blocks [data-clash]', 'background')],
+    'kept-version highlight bar',
+  ),
   // Rail graph: labels, including the ones dimmed while another note is pointed at.
   ...text(css('rail.css', '.g-node text', 'fill'), [RAIL], 'graph label'),
   ...text(css('rail.css', 'svg.hov .g-node:not(.on) text', 'fill'), [RAIL], 'graph label, dimmed'),
