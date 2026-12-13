@@ -36,7 +36,7 @@ Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
 })
 const unregister = register()
-const {byApp, keepPlace, placeOf, remember, forgetPlaces, useNotePlace} = await import('./note-place.ts')
+const {byApp, keepPlace, openAtTitle, placeOf, remember, forgetPlaces, useNotePlace} = await import('./note-place.ts')
 const {act, createElement, useEffect, useRef} = await import('react')
 const {createRoot} = await import('react-dom/client')
 await unregister()
@@ -304,7 +304,7 @@ function reactPage() {
       return this.isConnected ? (tops.get(this) ?? 0) : 0
     },
     set(this: HTMLElement, v: number) {
-      tops.set(this, Math.max(0, Math.min(v, 2500)))
+      tops.set(this, Math.max(0, Math.min(v, 9000)))
     },
   })
   type Props = {id: string; focusTitle?: boolean}
@@ -312,7 +312,7 @@ function reactPage() {
     const main = useRef<HTMLElement>(null)
     const title = useRef<HTMLTextAreaElement>(null)
     useNotePlace(main, id, !focusTitle)
-    useEffect(() => void (focusTitle && byApp(() => title.current?.focus())), [focusTitle])
+    useEffect(() => void (focusTitle && openAtTitle(main.current, title.current)), [focusTitle])
     return createElement(
       'main',
       {ref: main, className: 'editor'},
@@ -347,7 +347,7 @@ test('React: a Go to open (the title focus a frame late) and leaving keeps the o
   assert.equal(r.port().scrollTop, 900, 'put back before Go to reaches the title')
   await r.show({id: 'a', focusTitle: true})
   assert.equal(document.activeElement, r.title())
-  r.port().scrollTop = 0
+  assert.equal(String(r.port().scrollTop), '0', 'the focused title is in view')
   await r.show({id: 'b'})
   assert.equal(placeOf('a'), 900)
   await r.close()
@@ -375,4 +375,95 @@ test('React: you move focus into the body yourself, and that counts as yours', a
   await r.show({id: 'b'})
   assert.equal(placeOf('a'), 300)
   await r.close()
+})
+
+// The Air check, point 5: Enter on a row of a note saved 4230 px down. Asserts compare strings and booleans only.
+const has = (el: object) => (document.activeElement as unknown) === el
+const title4230 = (r: ReturnType<typeof reactPage>) => ({focused: has(r.title()), top: String(r.port().scrollTop)})
+
+test('Air 5: Enter on a row of a note saved at 4230 puts the caret in the title, and the note is at the top', async () => {
+  remember('a', 4230)
+  const r = reactPage()
+  await r.show({id: 'a', focusTitle: true})
+  assert.deepEqual(title4230(r), {focused: true, top: '0'})
+  await r.close()
+})
+
+test('Air 5: the place was put back before the title focus arrived (route first, focus a render later): the focus still wins', async () => {
+  remember('a', 4230)
+  const r = reactPage()
+  await r.show({id: 'a'})
+  assert.equal(String(r.port().scrollTop), '4230')
+  await r.show({id: 'a', focusTitle: true})
+  assert.deepEqual(title4230(r), {focused: true, top: '0'})
+  await r.show({id: 'b'})
+  assert.equal(String(placeOf('a')), '4230', 'the keyboard open did not erase the place')
+  await r.close()
+})
+
+test('a mouse open keeps the saved place 4230', async () => {
+  remember('a', 4230)
+  const r = reactPage()
+  await r.show({id: 'a'})
+  assert.deepEqual(title4230(r), {focused: false, top: '4230'})
+  await r.close()
+})
+
+test('Back to a note after a keyboard open of it goes to the saved place 4230', async () => {
+  remember('a', 4230)
+  const r = reactPage()
+  await r.show({id: 'a', focusTitle: true})
+  await r.show({id: 'b'})
+  await r.show({id: 'a'})
+  assert.equal(String(r.port().scrollTop), '4230')
+  await r.close()
+})
+
+test('?line= scrolls to its line: no saved place is put back over it, even after the late swap', async () => {
+  remember('long', 4230)
+  const p = page(1000)
+  const kept = keepPlace(p.editor, 'long', false)
+  p.view.height = 6000
+  p.port.scrollTop = 1800 // linked-line.ts reveals the line
+  const writes = p.view.writes
+  await p.goLive()
+  resize()
+  assert.equal(String(p.view.top), '1800')
+  assert.equal(String(p.view.writes), String(writes))
+  kept.stop()
+})
+
+test('(b) a late swap to the live editor does not move the scroll after the title focus', async () => {
+  remember('long', 4230)
+  const p = page(1000)
+  const kept = keepPlace(p.editor, 'long', true)
+  assert.equal(String(p.view.top), '500', 'the read-only copy is short: the place has not landed yet')
+  openAtTitle(p.editor, p.title)
+  assert.deepEqual({focused: has(p.title), top: String(p.view.top)}, {focused: true, top: '0'})
+  p.view.height = 6000
+  await p.goLive()
+  resize()
+  assert.deepEqual({focused: has(p.title), top: String(p.view.top)}, {focused: true, top: '0'})
+  kept.stop()
+  assert.equal(String(placeOf('long')), '4230')
+})
+
+test('(e) you clicked into the body before the title focus arrived: neither focus nor scroll moves', async () => {
+  remember('a', 4230)
+  const r = reactPage()
+  await r.show({id: 'a'})
+  r.blocks().focus()
+  await r.show({id: 'a', focusTitle: true})
+  assert.deepEqual({body: has(r.blocks()), top: String(r.port().scrollTop)}, {body: true, top: '4230'})
+  await r.close()
+})
+
+test('Enter on the row of the note you are reading: it opens at the title, and where you were is kept for next time', async () => {
+  const p = page(6000)
+  const kept = keepPlace(p.editor, 'long', true)
+  p.wheel(3000)
+  openAtTitle(p.editor, p.title)
+  assert.deepEqual({focused: has(p.title), top: String(p.view.top)}, {focused: true, top: '0'})
+  kept.stop()
+  assert.equal(String(placeOf('long')), '3000')
 })

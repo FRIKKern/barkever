@@ -15,7 +15,7 @@ import {editable} from '../lib/ai-edit'
 import {AiBar, AiBody, AiEditButton, AiPrompt} from './AiEdit'
 import {useAi} from './local-prefs'
 import {useAiEdit} from './use-ai-edit'
-import {byApp, useNotePlace} from './note-place'
+import {byApp, openAtTitle, useNotePlace} from './note-place'
 import {BodyCanvas, type BodyHandle} from './BodyCanvas'
 import {UnreadableBody, UnreadableNotice} from './UnreadableNote'
 import {lockedIn} from '../replica/malformed'
@@ -66,7 +66,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
   )
 
   useEffect(() => {
-    if (focusTitle || (!note.title && !s.line)) byApp(() => titleRef.current?.focus())
+    if (focusTitle || (!note.title && !s.line)) openAtTitle(main.current, titleRef.current)
   }, [focusTitle])
 
   useEffect(() => void (focusBody && byApp(() => body.current?.focus())), [focusBody])

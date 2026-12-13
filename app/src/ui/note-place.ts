@@ -1,7 +1,8 @@
 // A long note keeps your reading place in this tab: leave it for another note, come back, and it opens where you were.
 // The place is put back before the first paint, and again while the editor loads and the page changes height under it,
 // until it has landed with the editor live, or until you scroll, press, type or move focus into the note yourself.
-// Nothing here moves focus or announces anything. A keyboard open that puts the caret in the title wins: the note opens at the top.
+// Nothing here announces anything. A keyboard open that puts the caret in the title wins: the note opens at the top (openAtTitle),
+// even when the saved place was already put back, and a late editor swap cannot put it back over the focused title.
 // The app's own focus on open (the title on a keyboard open or Go to) goes through byApp, so it is not taken for yours.
 // A place is written only when you leave a note you scrolled, pressed or typed in yourself; an open that never reached its place
 // (the editor still loading, the page still short) leaves the old place standing.
@@ -31,15 +32,32 @@ export function byApp(run: () => void) {
   }
 }
 
+// On a phone the note pane does not scroll by itself; the whole app does (mobile.css).
+function viewportOf(editor: HTMLElement) {
+  const scrollport = editor.querySelector<HTMLElement>('.ed-scroll')
+  const app = editor.closest<HTMLElement>('.app')
+  return scrollport && app && getComputedStyle(scrollport).overflowY === 'visible' ? app : scrollport
+}
+
+// A keyboard open (Enter on a row, Go to, a drawer pick, a new note) puts the caret in the title. The focus target wins over the
+// saved place: the note goes to the top, so the focused title is never off-screen (WCAG 2.4.11). If you already moved into the
+// note yourself before the open finished (a click in the body while Go to waits a frame), neither focus nor scroll moves.
+export function openAtTitle(editor: HTMLElement | null, title: HTMLElement | null) {
+  if (!editor || !title) return
+  const at = document.activeElement
+  if (at && at !== title && editor.contains(at)) return
+  byApp(() => title.focus())
+  const port = viewportOf(editor)
+  if (port) port.scrollTop = 0
+}
+
 export type Place = {cancel: () => void; stop: () => void}
 
 export function keepPlace(editor: HTMLElement, id: string, restore: boolean): Place {
   const scrollport = editor.querySelector<HTMLElement>('.ed-scroll')
   const content = scrollport?.firstElementChild
   if (!scrollport || !content) return {cancel() {}, stop() {}}
-  const app = editor.closest<HTMLElement>('.app')
-  // On a phone the note pane does not scroll by itself; the whole app does (mobile.css).
-  const viewport = () => (app && getComputedStyle(scrollport).overflowY === 'visible' ? app : scrollport)
+  const viewport = () => viewportOf(editor) ?? scrollport
   const body = content.querySelector('.doc-body')
   let want = restore ? places.get(id) : undefined
   let touched = false
@@ -54,7 +72,12 @@ export function keepPlace(editor: HTMLElement, id: string, restore: boolean): Pl
   }
   const yours = (target: EventTarget | null) => target instanceof Node && (editor.contains(target) || target === viewport())
   const takeOver = (event: Event) => {
-    if (yours(event.target) && !(event.type === 'focusin' && appFocus)) touched = true
+    if (!yours(event.target)) return
+    if (event.type !== 'focusin' || !appFocus) return void (touched = true)
+    // The app's focus on open wins: a place not yet landed is dropped, so a late swap cannot scroll away from the focused title.
+    want = undefined
+    // A keyboard open of the note you were already reading keeps where you were for next time; what you do after it counts anew.
+    if (touched) (remember(id, viewport().scrollTop), (touched = false))
   }
 
   const listeners = new AbortController()
