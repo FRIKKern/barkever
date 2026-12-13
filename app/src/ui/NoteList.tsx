@@ -145,6 +145,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
               autoComplete="off"
               spellCheck={false}
               aria-label="Search notes"
+              aria-keyshortcuts={keys ? '/' : undefined}
               value={q}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onSearchKeys}
@@ -152,7 +153,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
             />
           </label>
           {q && <button type="button" className="icon-btn search-clear" aria-label="Clear search" onClick={clearSearch}>×</button>}
-          {keys && <kbd aria-hidden>/</kbd>}
+          {keys && <kbd aria-hidden="true">/</kbd>}
         </div>
       </div>
       <div className="list-h" data-testid="list-head">

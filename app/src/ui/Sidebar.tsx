@@ -66,10 +66,10 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
           Barkever
         </div>
       </div>
-      <button className="new-note" onClick={onNew ?? undefined} disabled={!onNew} data-testid="new-note">
+      <button className="new-note" onClick={onNew ?? undefined} disabled={!onNew} aria-keyshortcuts={keys ? 'N' : undefined} data-testid="new-note">
         <Icon name="plus" />
         New note
-        {keys && <kbd>N</kbd>}
+        {keys && <kbd aria-hidden="true">N</kbd>}
       </button>
       <nav className="side-scroll">
         <Link to="/" search={{}} onClick={() => onPick()} className={`si${scoped || s.q ? '' : ' on'}`} data-testid="side-all">
@@ -77,20 +77,20 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
           All notes
           <span className="n">{lib.notes.length}</span>
         </Link>
-        <button className={`si${s.n === dayId(dayKey(day)) ? ' on' : ''}`} onClick={onToday ?? undefined} disabled={!onToday} data-testid="side-today">
+        <button className={`si${s.n === dayId(dayKey(day)) ? ' on' : ''}`} onClick={onToday ?? undefined} disabled={!onToday} aria-keyshortcuts={keys ? 'T' : undefined} data-testid="side-today">
           <Icon name="day" />
           Today
-          {keys && <kbd className="n">T</kbd>}
+          {keys && <kbd className="n" aria-hidden="true">T</kbd>}
         </button>
         <Link to="/" search={{view: 'tasks'}} onClick={() => onPick()} className={`si${s.view === 'tasks' ? ' on' : ''}`} data-testid="side-tasks">
           <Icon name="tasks" />
           Tasks
           <span className="n">{w.tasks.open}</span>
         </Link>
-        <Link to="/" search={{...s, view: 'map'}} onClick={() => onPick()} className="si" data-testid="side-map">
+        <Link to="/" search={{...s, view: 'map'}} onClick={() => onPick()} className="si" aria-keyshortcuts={keys ? 'M' : undefined} data-testid="side-map">
           <Icon name="map" />
           Map
-          {keys && <kbd className="n">M</kbd>}
+          {keys && <kbd className="n" aria-hidden="true">M</kbd>}
         </Link>
         <Link to="/" search={{view: 'trash'}} onClick={() => onPick()} className={`si${s.view === 'trash' ? ' on' : ''}`} data-testid="side-trash">
           <Icon name="trash" />

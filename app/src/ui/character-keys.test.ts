@@ -86,27 +86,39 @@ function mount(t: TestContext) {
     seen.openToday = m.openToday
     return m.notice as ReactNode
   }
-  // Shell's routing of these keys.
+  // Shell's routing of these keys. `hit` marks a key taken as a shortcut; a kept letter is also default-prevented.
+  let hit = false
   const onKey = (e: KeyboardEvent) => {
+    hit = true
     if (capturesKey(e) && seen.capture) (e.preventDefault(), did.push('new'), seen.capture())
     else if (todayKey(e) && seen.openToday) (e.preventDefault(), did.push('today'), seen.openToday())
     else if (plainKey(e, '/')) (e.preventDefault(), did.push('search'))
     else if (plainKey(e, 'm') && !e.repeat) (e.preventDefault(), did.push('map'))
     else if (mapKey(e) !== undefined) (e.preventDefault(), did.push(`zoom ${e.key}`))
+    else hit = false
   }
   win.addEventListener('keydown', onKey as never)
   act(() => root.render(createElement(QueryClientProvider, {client: new QueryClient()}, createElement(RouterContextProvider, {router, children: createElement(Harness)}))))
   // Each letter goes where focus is. Capitals come without Shift, as with Caps Lock on or from an automated typist (the
   // journey that found this): Today takes T without Shift. Returns the letters the page took as shortcuts.
-  const type = (text: string) => {
+  const type = (text: string, init: Record<string, unknown> = {}) => {
     const taken: string[] = []
     for (const key of text) {
-      const e = new win.KeyboardEvent('keydown', {key, bubbles: true, cancelable: true})
+      hit = false
+      const e = new win.KeyboardEvent('keydown', {key, bubbles: true, cancelable: true, ...init})
       act(() => void (document.activeElement ?? document.body).dispatchEvent(e as unknown as Event))
-      if (e.defaultPrevented) taken.push(key)
+      if (hit) taken.push(key)
     }
     return taken.join('')
   }
+  // The editor of note `id` mounts and takes focus in its title, as Editor does for a new note (or `field` for Today).
+  const land = async (id: string, field: 'title' | 'body' | 'locked' = 'title') => {
+    document.querySelector('main.editor')?.remove()
+    document.body.insertAdjacentHTML('beforeend', `<main class="editor" data-note-id="${id}"><textarea data-testid="title"></textarea><textarea data-testid="locked" readonly></textarea><textarea data-testid="body"></textarea></main>`)
+    act(() => editor(field).focus())
+    await settle()
+  }
+  const editor = (field: string) => document.querySelector<HTMLTextAreaElement>(`main.editor [data-testid="${field}"]`)!
   const focus = (id: string) => act(() => document.getElementById(id)!.focus())
   // Focus moving ends any wait a test left open, so the next test starts clean.
   let ended = false
@@ -117,10 +129,11 @@ function mount(t: TestContext) {
     focus('title')
     win.removeEventListener('keydown', onKey as never)
     act(() => root.unmount())
+    document.querySelector('main.editor')?.remove()
     await settle()
   }
   t.after(done)
-  return {seen, notes, ids, days, went, did, type, focus}
+  return {seen, notes, ids, days, went, did, type, focus, land, editor}
 }
 
 test('«Typed» right after New note, before the editor has focus, stays text: T does not open Today', async (t) => {
@@ -203,6 +216,154 @@ test('T opens Today; «omorrow» typed before today’s note has focus does not 
   m.focus('row')
   assert.equal(m.type('m'), 'm')
   assert.deepEqual(m.did, ['today', 'map'])
+})
+
+// The letters typed in the wait are kept and typed into the note once its editor has focus, as if typed there. Seen on
+// the Air at e1cce04: Today no longer opened, but «Typed» was dropped (6 of 7 runs kept nothing). Fake clock: only the
+// grace timer uses setTimeout, and these tests drive it by hand.
+const clocked = (t: TestContext) => {
+  mock.timers.enable({apis: ['setTimeout']})
+  t.after(() => mock.timers.reset())
+}
+
+test('New note, then «Typed» before the title has focus: the title ends with «Typed»', async (t) => {
+  clocked(t)
+  const m = mount(t)
+  m.focus('new')
+  act(() => m.seen.capture!())
+  assert.equal(m.type('Typed'), '')
+  m.notes[0].resolve()
+  await settle()
+  assert.deepEqual(m.went, [m.ids[0]])
+  await m.land(m.ids[0])
+  assert.equal(m.editor('title').value, 'Typed', 'the letters typed before the title had focus were lost')
+  assert.equal(m.days.length, 0)
+})
+
+test('N, then TTTT at once (Caps Lock): TTTT lands in the new note’s title', async (t) => {
+  clocked(t)
+  const m = mount(t)
+  m.focus('row')
+  assert.equal(m.type('N'), 'N')
+  assert.equal(m.type('TTTT'), '')
+  m.notes[0].resolve()
+  await settle()
+  await m.land(m.ids[0])
+  assert.equal(m.editor('title').value, 'TTTT')
+  assert.deepEqual(m.did, ['new'])
+})
+
+test('the note fails to open: nothing is inserted anywhere, and the next note does not get the old letters', async (t) => {
+  clocked(t)
+  const m = mount(t)
+  m.focus('new')
+  act(() => m.seen.capture!())
+  assert.equal(m.type('Typed'), '')
+  m.notes[0].reject(new Error('blocked'))
+  await settle()
+  assert.deepEqual(m.went, [])
+  await m.land(m.ids[0])
+  assert.equal(m.editor('title').value, '', 'letters were typed into a note that did not open')
+  assert.equal((document.getElementById('title') as HTMLInputElement).value, '')
+
+  m.focus('new')
+  act(() => m.seen.capture!())
+  assert.equal(m.type('X'), '')
+  m.notes[1].resolve()
+  await settle()
+  await m.land(m.ids[1])
+  assert.equal(m.editor('title').value, 'X', 'letters from the failed note came back in the next one')
+})
+
+test('the person clicks elsewhere while the note is made: nothing is inserted, whether or not focus moved', async (t) => {
+  clocked(t)
+  const m = mount(t)
+  m.focus('new')
+  act(() => m.seen.capture!())
+  assert.equal(m.type('Typ'), '')
+  // A click on something that takes no focus: the note still opens, but the letters are not typed into it.
+  act(() => void document.getElementById('row')!.dispatchEvent(new win.MouseEvent('mousedown', {bubbles: true}) as unknown as Event))
+  assert.equal(m.type('ed'), '')
+  m.notes[0].resolve()
+  await settle()
+  assert.deepEqual(m.went, [m.ids[0]])
+  await m.land(m.ids[0])
+  assert.equal(m.editor('title').value, '', 'letters were typed in after the person clicked elsewhere')
+
+  // Focus moved to a list row: the note does not open, and nothing is typed anywhere.
+  m.focus('new')
+  act(() => m.seen.capture!())
+  assert.equal(m.type('Typed'), '')
+  m.focus('row')
+  m.notes[1].resolve()
+  await settle()
+  assert.ok(!m.went.includes(m.ids[1]))
+  await m.land(m.ids[1])
+  assert.equal(m.editor('title').value, '')
+})
+
+test('focus that lands in another note’s editor gets nothing', async (t) => {
+  clocked(t)
+  const m = mount(t)
+  m.focus('new')
+  act(() => m.seen.capture!())
+  assert.equal(m.type('Typed'), '')
+  m.notes[0].resolve()
+  await settle()
+  await m.land('note-someone-else')
+  assert.equal(m.editor('title').value, '', 'letters went into a note other than the one being made')
+})
+
+test('Today: «omorrow» lands in the day note’s field that takes focus, and only if that field is editable', async (t) => {
+  clocked(t)
+  const m = mount(t)
+  m.focus('row')
+  assert.equal(m.type('T'), 'T')
+  assert.equal(m.type('omorrow'), '')
+  m.days[0].resolve()
+  await settle()
+  const day = m.went[0]
+  assert.match(day, /^note-day-/)
+  await m.land(day, 'body')
+  assert.equal(m.editor('body').value, 'omorrow')
+
+  m.focus('row')
+  assert.equal(m.type('T'), 'T')
+  assert.equal(m.type('oo'), '')
+  m.days[1].resolve()
+  await settle()
+  await m.land(day, 'locked')
+  assert.equal(m.editor('locked').value, '', 'letters were typed into a read-only field')
+})
+
+test('keys with ⌘, Ctrl or Option, and keys inside an IME composition, are not kept', async (t) => {
+  clocked(t)
+  const m = mount(t)
+  m.focus('new')
+  act(() => m.seen.capture!())
+  m.type('a', {altKey: true})
+  m.type('b', {ctrlKey: true})
+  m.type('c', {metaKey: true})
+  m.type('d', {isComposing: true})
+  m.type('e', {keyCode: 229})
+  m.type('ok')
+  m.notes[0].resolve()
+  await settle()
+  await m.land(m.ids[0])
+  assert.equal(m.editor('title').value, 'ok')
+})
+
+test('the note opened but focus never landed: after the grace time, the kept letters are dropped', async (t) => {
+  clocked(t)
+  const m = mount(t)
+  m.focus('new')
+  act(() => m.seen.capture!())
+  assert.equal(m.type('Typed'), '')
+  m.notes[0].resolve()
+  await settle()
+  mock.timers.tick(GRACE_MS)
+  await m.land(m.ids[0])
+  assert.equal(m.editor('title').value, '')
 })
 
 // Single-key shortcuts can be turned off (WCAG 2.1.4 (a)). Off, no plain letter or map key does anything; ⌘ and Ctrl

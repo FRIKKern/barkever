@@ -175,7 +175,7 @@ export function NotesMap({w, onLeave, from, onNew, none}: Props) {
     <button ref={make} className="btn map-new" onClick={onNew} aria-keyshortcuts={keys ? 'N' : undefined} aria-describedby={hollow ? WHY : undefined} data-testid="map-new">
       <Icon name="plus" />
       <span className="map-new-t">New note</span>
-      {keys && <kbd aria-hidden>N</kbd>}
+      {keys && <kbd aria-hidden="true">N</kbd>}
     </button>
   )
   if (hollow)

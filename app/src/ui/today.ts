@@ -68,7 +68,7 @@ export function useToday(w: World, onOpen: (id: string) => void, on: Made, io: P
       const at = route(router.history.location)
       const latest = () => mine === newest.current
       const here = () => latest() && stayed(from) && route(router.history.location) === at
-      const landed = textComing()
+      const landed = textComing(day.id)
       let opened = false
       return madeDay(day, seen.current.links.byId.has(day.id), io.makeDay)
         .then(() => io.refresh(qc, [day.id]))

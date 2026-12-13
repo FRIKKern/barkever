@@ -112,6 +112,7 @@ export function Palette({w, s, canNew, onPick, onClose}: Props) {
               id={opt(k)}
               role="option"
               aria-selected={k === i}
+              aria-keyshortcuts={keys ? KEYS[p.key] : undefined}
               className={`pal-row${k === i ? ' on' : ''}`}
               onMouseMove={() => k !== i && setAt(k)}
               onMouseDown={(e) => e.preventDefault()}
@@ -120,7 +121,7 @@ export function Palette({w, s, canNew, onPick, onClose}: Props) {
               data-key={p.key}
             >
               <Row p={p} w={w} re={re} marks={marks} />
-              <span className="pal-k">{keys && KEYS[p.key] ? <kbd>{KEYS[p.key]}</kbd> : recent && p.note ? 'Recent' : KIND[p.kind]}</span>
+              <span className="pal-k">{keys && KEYS[p.key] ? <kbd aria-hidden="true">{KEYS[p.key]}</kbd> : recent && p.note ? 'Recent' : KIND[p.kind]}</span>
             </div>
           ))}
         </div>

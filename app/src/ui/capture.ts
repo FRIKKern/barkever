@@ -50,7 +50,7 @@ export function useCapture(w: World, s: Search, on: Made, io: Pick<Io, 'createNo
       // If the person moved to another view or scope while the note was being made (M for the map, a notebook, a tag),
       // the note is still made and listed, but opening it would pull them back out of where they went.
       const here = () => live.current && stayed(from) && route(router.history.location) === at
-      const landed = textComing()
+      const landed = textComing(id)
       let opened = false
       return write()
         .then(() => io.refresh(qc, [id]))

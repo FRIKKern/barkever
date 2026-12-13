@@ -66,8 +66,8 @@ export function Cluster({w, note}: {w: World; note: Note}) {
         <span>
           {g.nodes.length - 1} within two links{g.more > 0 && ` · ${g.more} more on the map`}
         </span>
-        <button className="btn" onClick={openMap} data-testid="cluster-open-map">
-          Open the map {keys && <kbd>M</kbd>}
+        <button className="btn" onClick={openMap} aria-keyshortcuts={keys ? 'M' : undefined} data-testid="cluster-open-map">
+          Open the map {keys && <kbd aria-hidden="true">M</kbd>}
         </button>
       </div>
     </div>

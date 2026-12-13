@@ -7,21 +7,75 @@ export const typingIn = (t: EventTarget | null) => t instanceof HTMLElement && (
 // put the words in today's note (WCAG 2.1.4). The wait ends when focus moves anywhere (the editor took it, or the person
 // went elsewhere, and then the note does not open), when the make ends without opening the note, or GRACE_MS after it
 // opened, in case the editor never takes focus.
+//
+// The letters typed in the wait are kept, in order, and typed at the caret once focus lands in an editable field of the
+// note being opened (its title, or its text for Today). They are dropped if the note does not open, if focus lands
+// anywhere else, if the person clicks or taps during the wait, or when the grace time runs out. Keys with ⌘, Ctrl or
+// Option, and keys that are part of an IME composition, are not kept.
 export const GRACE_MS = 1500
 let waiting: object | undefined
 let grace: ReturnType<typeof setTimeout> | undefined
+let kept: string[] = []
+let keeping = false
+let into = ''
+
+const editable = (t: EventTarget | null): t is HTMLElement =>
+  t instanceof HTMLElement && (t.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(t.tagName) && !(t as HTMLInputElement).readOnly && !(t as HTMLInputElement).disabled))
+
+const printable = (e: KeyboardEvent) => [...e.key].length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing && e.keyCode !== 229
+
+const keep = (e: KeyboardEvent) => {
+  if (!keeping || e.defaultPrevented || typingIn(e.target) || !printable(e)) return
+  e.preventDefault()
+  kept.push(e.key)
+}
+
+const drop = () => void ((keeping = false), (kept = []))
+
+// Types `text` at the caret of `el`, as typing would: execCommand keeps the field's undo, and the input event it fires
+// reaches React. Where execCommand is missing or refuses, a text field gets the text and an input event directly.
+function typeAt(el: HTMLElement, text: string) {
+  if (document.activeElement !== el) return
+  if (typeof document.execCommand === 'function' && document.execCommand('insertText', false, text)) return
+  if (!/^(INPUT|TEXTAREA)$/.test(el.tagName)) return
+  const field = el as HTMLInputElement
+  try {
+    field.setRangeText(text, field.selectionStart ?? field.value.length, field.selectionEnd ?? field.value.length, 'end')
+  } catch {
+    return
+  }
+  field.dispatchEvent(new Event('input', {bubbles: true}))
+}
+
+const landedIn = (e: FocusEvent) => {
+  const el = e.composedPath?.()[0] ?? e.target
+  const text = keeping ? kept.join('') : ''
+  const ours = editable(el) && el.closest('[data-note-id]')?.getAttribute('data-note-id') === into
+  stop()
+  if (text && ours) queueMicrotask(() => typeAt(el, text))
+}
 
 const stop = () => {
   waiting = undefined
   clearTimeout(grace)
-  document.removeEventListener('focusin', stop, true)
+  drop()
+  document.removeEventListener('focusin', landedIn, true)
+  document.removeEventListener('pointerdown', drop, true)
+  document.removeEventListener('mousedown', drop, true)
+  window.removeEventListener('keydown', keep)
 }
 
-export function textComing(): (opened: boolean) => void {
+// Starts the wait for the note `id`. Call the returned function once the make ends: true if the note was opened.
+export function textComing(id: string): (opened: boolean) => void {
   stop()
   const mine = {}
   waiting = mine
-  document.addEventListener('focusin', stop, true)
+  keeping = true
+  into = id
+  document.addEventListener('focusin', landedIn, true)
+  document.addEventListener('pointerdown', drop, true)
+  document.addEventListener('mousedown', drop, true)
+  window.addEventListener('keydown', keep)
   return (opened) => {
     if (waiting !== mine) return
     if (!opened) return stop()
