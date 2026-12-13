@@ -76,6 +76,13 @@ export async function forgetReplica(): Promise<void> {
   })
 }
 
+// Whether the browser lists this tab's replica database right now. null when it can't tell: no
+// replica named in this tab, or no database listing in this browser.
+export async function replicaListed(): Promise<boolean | null> {
+  if (!name || typeof indexedDB?.databases !== 'function') return null
+  return (await indexedDB.databases()).some((d) => d.name === name)
+}
+
 export const NOTE_STORES = ['notes', 'rows', 'outbox'] as const
 
 export function stored(note: LocalNote): NoteDoc {

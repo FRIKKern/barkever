@@ -77,7 +77,7 @@ test.describe('at 390 px', () => {
 
   test('J02: the mobile Back button still uses the notebook history step after reloading a note', async ({page}) => {
     await page.goto('/')
-    await page.getByRole('button', {name: 'Notebooks'}).click()
+    await page.getByRole('button', {name: 'Notebooks', exact: true}).click()
     await page.getByTestId('side-notebook').filter({hasText: 'Projects'}).click()
     await page.getByTestId('note-row').filter({hasText: 'Harbor redesign: sitemap'}).click()
     const title = page.getByTestId('title')

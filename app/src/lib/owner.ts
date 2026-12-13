@@ -12,6 +12,8 @@ export function openReplica({email, replica}: NonNullable<Me>) {
   void keepEditorFiles()
 }
 
+export const ownerKept = () => localStorage.getItem(KEY) !== null
+
 export async function forgetOwner() {
   announceSignOut()
   localStorage.removeItem(KEY)

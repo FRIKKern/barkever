@@ -20,6 +20,7 @@ const LOCAL_SERVER_DOWN = {state: 'stopped', why: 'offline', message: 'Barkever 
 export function BrowserSignIn({browser, onIn, onEmail, ready}: {browser: Browser; onIn: () => void; onEmail: () => void; ready: boolean}) {
   const [step, setStep] = useState<Step>({view: 'choose'})
   const waitingFor = useRef<string | undefined>(undefined)
+  const here = useRef(false)
   waitingFor.current = step.view === 'waiting' ? step.flow : undefined
 
   function show(next: BrowserStep | Started, current?: Extract<Step, {view: 'waiting'}>) {
@@ -32,6 +33,10 @@ export function BrowserSignIn({browser, onIn, onEmail, ready}: {browser: Browser
   async function begin() {
     setStep({view: 'choose', busy: true})
     const started = await browser.start().catch(() => LOCAL_SERVER_DOWN)
+    if (!here.current) {
+      if (started.state === 'started') void browser.cancel(started.flow).catch(() => undefined)
+      return
+    }
     show(started)
     if (started.state === 'started') browser.open(started.url)
   }
@@ -60,12 +65,13 @@ export function BrowserSignIn({browser, onIn, onEmail, ready}: {browser: Browser
     return () => clearTimeout(timer)
   }, [step])
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    here.current = true
+    return () => {
+      here.current = false
       if (waitingFor.current) void browser.cancel(waitingFor.current).catch(() => undefined)
-    },
-    [],
-  )
+    }
+  }, [])
 
   if (step.view === 'in')
     return (
