@@ -13,7 +13,7 @@ const {createRoot} = await import('react-dom/client')
 const {SignInCard} = await import('./SignInCard.tsx')
 await unregister()
 
-const STARTED: Started = {state: 'started', flow: 'flow-1', code: 'ABCD-EFGH', url: 'https://barkpark.example/device?code=ABCD-EFGH', every: 5}
+const STARTED: Started = {state: 'started', flow: 'flow-1', code: 'ABCD-EFGH', url: 'https://sign-in.example/device?code=ABCD-EFGH', every: 5}
 
 function mount(t: {after: (fn: () => Promise<void>) => void}) {
   const host = document.createElement('div')
