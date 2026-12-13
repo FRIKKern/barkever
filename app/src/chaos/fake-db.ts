@@ -61,6 +61,10 @@ export const nameReplica = () => {}
 
 export const forgetReplica = async () => Object.values(device().stores).forEach((m) => m.clear())
 
+// The fake has no browser database listing, so it answers as the real one does without one: null, can't tell.
+// Sign-out then counts the replica as not gone, the safe side.
+export const replicaListed = async (): Promise<boolean | null> => null
+
 export const NOTE_STORES = ['notes', 'rows', 'outbox'] as const
 
 export function stored(note: LocalNote): NoteDoc {

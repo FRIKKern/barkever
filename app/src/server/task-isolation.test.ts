@@ -7,8 +7,8 @@ import {seal} from './seal.ts'
 
 const hooks = registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === './session' && context.parentURL?.endsWith('/server/barkpark.ts')) {
-      return {url: 'data:text/javascript,export const sessionToken = () => "fixture-session", sharedToken = () => false', shortCircuit: true}
+    if (specifier === './session' && /\/server\/(barkpark|sync)\.ts$/.test(context.parentURL ?? '')) {
+      return {url: 'data:text/javascript,export const sessionToken = () => "fixture-session", sharedToken = () => false, movedFrom = async () => undefined', shortCircuit: true}
     }
     return next(/^\.\/[a-z-]+$/.test(specifier) ? `${specifier}.ts` : specifier, context)
   },
@@ -47,7 +47,7 @@ test('checklist writes and note sync use the same Barkever dataset', async (t) =
   assert.deepEqual(await docsById('note', [note._id]), [note])
   await manifest()
   await counts()
-  await listen('4', new AbortController().signal)
+  await listen('4', 'fixture-replica', new AbortController().signal)
 
   const requests = calls.calls.map(({arguments: [url, init]}) => {
     assert.ok(typeof url === 'string' && init)
@@ -78,7 +78,7 @@ test('sync stops before any request when a selector can escape the Barkever scop
       t.after(() => { process.env = env })
       await assert.rejects(mutate([{create: note}]), message)
       await assert.rejects(docsById('note', [note._id]), message)
-      await assert.rejects(listen(null, new AbortController().signal), message)
+      await assert.rejects(listen(null, 'fixture-replica', new AbortController().signal), message)
     })
   }
   assert.equal(calls.callCount(), 0)

@@ -11,7 +11,7 @@ test.afterAll(() => dropProfilesAfter(quitAll))
 test.afterEach(({}, info) => keepScreenshotOnFailure(info))
 
 const ask = async (page: Page, question: string) => {
-  await page.getByLabel('Ask about your notes').fill(question)
+  await page.getByLabel('Ask about your notes', {exact: true}).fill(question)
   await page.keyboard.press('Enter')
 }
 
@@ -98,7 +98,7 @@ test('J07 in the Mac app: the bridge runs fake claude, falls back to fake codex,
   expect(await direct()).toEqual({error: 'AI is off. Nothing leaves this Mac.'})
   expect(fake.calls()).toHaveLength(calls)
   await page.getByTestId('ai-switch').check()
-  await expect(page.getByLabel('Ask about your notes')).toBeVisible()
+  await expect(page.getByLabel('Ask about your notes', {exact: true})).toBeVisible()
   expect(await direct()).toMatchObject({found: true, provider: 'claude'})
   expect(fake.calls()).toHaveLength(calls + 1)
   await run.quit()

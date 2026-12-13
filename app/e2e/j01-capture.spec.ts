@@ -104,7 +104,7 @@ test('J01: N lands where you are: under a tag it carries the tag, under an unkno
   const tagged = await capture(page, 'n')
   expect(search(page)).toEqual({tag: 'harbor', n: tagged})
   await expect(rowOf(page, tagged)).toHaveAttribute('aria-selected', 'true', {timeout: 2_000})
-  await expect(page.locator('.doc-meta').getByRole('link', {name: '#harbor'})).toBeVisible({timeout: 2_000})
+  await expect(page.locator('.doc-meta').getByRole('link', {name: '#harbor', exact: true})).toBeVisible({timeout: 2_000})
 
   await page.goto('/?nb=fx-nb-gone')
   await expect(page.getByTestId('new-note')).toBeEnabled()
@@ -200,7 +200,7 @@ test('J01: an emptied note someone else wrote to since stays when I leave it', a
   await expect(synced).toHaveText('Synced', {timeout: 15_000})
   const res = await barkpark(`/v1/data/mutate/${DATASET}`, {method: 'POST', body: JSON.stringify({mutations: [{patch: {id, type: 'note', set: {tags: ['raw']}}}]})})
   expect(res.ok).toBe(true)
-  await expect(page.locator('.doc-meta').getByRole('link', {name: '#raw'})).toBeVisible({timeout: 15_000})
+  await expect(page.locator('.doc-meta').getByRole('link', {name: '#raw', exact: true})).toBeVisible({timeout: 15_000})
   await page.getByTestId('title').press('End')
   await page.getByTestId('title').press('Backspace')
   await expect(page.getByTestId('save-status')).toHaveText('Saved', {timeout: 15_000})

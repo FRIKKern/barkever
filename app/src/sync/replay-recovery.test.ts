@@ -83,7 +83,7 @@ test('repeated malformed replay recovers through a full manifest and keeps recei
   assert.equal(status(), 'Local copy — not synced')
   for (const index of [0, 1]) {
     const source = sources[index]
-    assert.equal(source.url, '/api/listen?since=10')
+    assert.equal(source.url, '/api/listen?since=10&replica=chaos-replay-recovery')
     source.welcome()
     source.send(bad)
     await setImmediate()
@@ -95,7 +95,7 @@ test('repeated malformed replay recovers through a full manifest and keeps recei
   }
 
   const interrupted = sources[2]
-  assert.equal(interrupted.url, '/api/listen')
+  assert.equal(interrupted.url, '/api/listen?replica=chaos-replay-recovery')
   interrupted.welcome()
   await setImmediate()
   assert.equal(interrupted.closed, true)
@@ -107,7 +107,7 @@ test('repeated malformed replay recovers through a full manifest and keeps recei
 
   await advance(2000)
   const live = sources[3]
-  assert.equal(live.url, '/api/listen')
+  assert.equal(live.url, '/api/listen?replica=chaos-replay-recovery')
   live.welcome()
   await setImmediate()
   assert.equal(manifests, 2)
