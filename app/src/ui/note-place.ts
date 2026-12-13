@@ -51,6 +51,13 @@ export function openAtTitle(editor: HTMLElement | null, title: HTMLElement | nul
   if (port) port.scrollTop = 0
 }
 
+// A note opened from the list (Enter or a click on its row) is placed here, not by the router. With scrollRestoration on, the router
+// remembers the note's scroller by its place in the page and, once the new route has rendered, writes the scrollTop it read when the
+// navigation began back into it: into the next note when you came from another one, into the same note when you press Enter on its
+// own row. That write lands after openAtTitle and after the saved place, so the focused title ended up thousands of pixels off-screen.
+// Back and Forward still go through the router.
+export const fromList = {resetScroll: false} as const
+
 export type Place = {cancel: () => void; stop: () => void}
 
 export function keepPlace(editor: HTMLElement, id: string, restore: boolean): Place {

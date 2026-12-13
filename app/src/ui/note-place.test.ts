@@ -36,10 +36,14 @@ Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
 })
 const unregister = register()
-const {byApp, keepPlace, openAtTitle, placeOf, remember, forgetPlaces, useNotePlace} = await import('./note-place.ts')
-const {act, createElement, useEffect, useRef} = await import('react')
+const {byApp, fromList, keepPlace, openAtTitle, placeOf, remember, forgetPlaces, useNotePlace} = await import('./note-place.ts')
+const {act, createElement, useEffect, useRef, useState} = await import('react')
 const {createRoot} = await import('react-dom/client')
 await unregister()
+// The real router with scrollRestoration on, as in router.tsx. Under NODE_ENV=test router-core asks the router whether it is a server.
+process.env.NODE_ENV = 'test'
+Object.assign(globalThis, {self: window, history: window.history, addEventListener: window.addEventListener.bind(window), scrollTo: window.scrollTo.bind(window)})
+const R = await import('@tanstack/react-router')
 after(() => window.happyDOM.close())
 
 const VIEW = 500
@@ -466,4 +470,117 @@ test('Enter on the row of the note you are reading: it opens at the title, and w
   assert.deepEqual({focused: has(p.title), top: String(p.view.top)}, {focused: true, top: '0'})
   kept.stop()
   assert.equal(String(placeOf('long')), '3000')
+})
+
+// The list and the note under the real router: Enter on a row navigates and asks for the title focus, as NoteList and Shell do,
+// a row is a Link, and the router's scroll restoration runs once the new route has rendered, after the app's own effects.
+async function routerPage(at: string) {
+  document.body.innerHTML = '<div id="root"></div>'
+  const tops = new WeakMap<object, number>()
+  const proto = window.HTMLElement.prototype
+  const before = Object.getOwnPropertyDescriptor(proto, 'scrollTop')
+  Object.defineProperty(proto, 'scrollTop', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.isConnected ? (tops.get(this) ?? 0) : 0
+    },
+    // Like a browser: a scrollTop that changes fires scroll, which is how the router learns which elements to put back.
+    set(this: HTMLElement, v: number) {
+      const top = Math.max(0, Math.min(v, 9000))
+      if (top === (tops.get(this) ?? 0)) return
+      tops.set(this, top)
+      this.dispatchEvent(new window.Event('scroll') as unknown as Event)
+    },
+  })
+  function Note({id, focusTitle}: {id: string; focusTitle: boolean}) {
+    const main = useRef<HTMLElement>(null)
+    const title = useRef<HTMLTextAreaElement>(null)
+    useNotePlace(main, id, !focusTitle)
+    useEffect(() => void (focusTitle && openAtTitle(main.current, title.current)), [focusTitle])
+    return createElement(
+      'main',
+      {ref: main, className: 'editor'},
+      createElement('div', {className: 'ed-scroll'}, createElement('article', {className: 'doc'}, createElement('textarea', {ref: title, className: 'doc-title'}), createElement('div', {className: 'doc-body live'}, createElement('div', {className: 'blocks', tabIndex: 0})))),
+    )
+  }
+  function App() {
+    const s = R.useSearch({strict: false}) as {n?: string}
+    const navigate = R.useNavigate()
+    const [focusTitle, setFocusTitle] = useState<{id: string}>()
+    const shown = useRef(s.n)
+    useEffect(() => {
+      if (shown.current && shown.current !== s.n) setFocusTitle(undefined)
+      shown.current = s.n
+    }, [s.n])
+    const onKeyDown = (e: {key: string; target: EventTarget; preventDefault: () => void}) => {
+      const id = (e.target as HTMLElement).dataset.noteId
+      if (e.key !== 'Enter' || !id) return
+      e.preventDefault()
+      void navigate({to: '/', search: {n: id}, ...fromList})
+      setFocusTitle({id})
+    }
+    const rows = ['a', 'b'].map((id) => createElement(R.Link, {key: id, to: '/', search: {n: id} as never, ...fromList, className: 'row', ...{'data-note-id': id}}, id))
+    return createElement('div', {className: 'app'}, createElement('div', {className: 'rows', onKeyDown}, ...rows), s.n ? createElement(Note, {key: s.n, id: s.n, focusTitle: focusTitle?.id === s.n}) : null)
+  }
+  const router = R.createRouter({routeTree: R.createRootRoute({component: App}), history: R.createMemoryHistory({initialEntries: [at]}), scrollRestoration: true, isServer: false})
+  const root = createRoot(document.getElementById('root') as unknown as HTMLElement)
+  // Settled: the route has rendered, the router has run its scroll restoration, and React has run every effect.
+  const settle = () =>
+    act(async () => {
+      for (let i = 0; i < 20 && (router.state.status !== 'idle' || router.state.location.href !== router.latestLocation.href); i++) await new Promise((r) => setTimeout(r, 0))
+      await new Promise((r) => setTimeout(r, 0))
+    })
+  await act(async () => root.render(createElement(R.RouterProvider, {router})))
+  await settle()
+  const port = () => document.querySelector('.ed-scroll') as unknown as HTMLElement
+  const row = (id: string) => document.querySelector(`.row[data-note-id="${id}"]`) as unknown as HTMLElement
+  const title = () => document.querySelector('.doc-title') as unknown as HTMLElement
+  const read = (y: number) => {
+    ;(document.querySelector('article') as unknown as HTMLElement).dispatchEvent(new window.WheelEvent('wheel', {bubbles: true}) as unknown as Event)
+    port().scrollTop = y
+  }
+  const enter = async (id: string) => {
+    row(id).focus()
+    await act(async () => void row(id).dispatchEvent(new window.KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}) as unknown as Event))
+    await settle()
+  }
+  const click = async (id: string) => {
+    await act(async () => void row(id).dispatchEvent(new window.MouseEvent('click', {button: 0, bubbles: true, cancelable: true}) as unknown as Event))
+    await settle()
+  }
+  const close = async () => {
+    await act(async () => root.unmount())
+    if (before) Object.defineProperty(proto, 'scrollTop', before)
+  }
+  return {port, title, read, enter, click, close, href: () => router.state.location.href}
+}
+
+test('Air 5, with the router: you read note a down to 3924, then Enter on the row of b (saved at 1000): b opens at its focused title', async () => {
+  remember('b', 1000)
+  const r = await routerPage('/?n=a')
+  r.read(3924)
+  await r.enter('b')
+  assert.equal(r.href(), '/?n=b')
+  assert.deepEqual({focused: has(r.title()), top: String(r.port().scrollTop)}, {focused: true, top: '0'})
+  await r.close()
+})
+
+test('Air 5, with the router: Enter on the row of the note you are reading at 3924 puts it at the focused title, and 3924 is kept', async () => {
+  const r = await routerPage('/?n=a')
+  r.read(3924)
+  await r.enter('a')
+  assert.deepEqual({focused: has(r.title()), top: String(r.port().scrollTop)}, {focused: true, top: '0'})
+  await r.click('b')
+  assert.equal(String(placeOf('a')), '3924')
+  await r.close()
+})
+
+test('with the router: a click on the row of b (saved at 4230), coming from a read down to 3924, opens b at 4230', async () => {
+  remember('b', 4230)
+  const r = await routerPage('/?n=a')
+  r.read(3924)
+  await r.click('b')
+  assert.equal(r.href(), '/?n=b')
+  assert.deepEqual({focused: has(r.title()), top: String(r.port().scrollTop)}, {focused: false, top: '4230'})
+  await r.close()
 })
