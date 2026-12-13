@@ -109,6 +109,94 @@ test('the highlight bar takes no space: a changed list, code block or title keep
   const css = readFileSync(new URL('../styles/conflict.css', import.meta.url), 'utf8')
   const rule = css.split('}').find((r) => r.includes('[data-clash]'))
   assert.ok(rule, 'conflict.css styles [data-clash]')
-  assert.match(rule, /box-shadow:\s*inset/, 'the bar is an inset shadow')
+  assert.match(rule, /box-shadow:/, 'the bar is a shadow, so it takes no space')
   assert.doesNotMatch(rule, /padding/, 'no padding: it would override list, code and title padding (specificity 0,3,0)')
+})
+
+// The bar is a box-shadow on the [data-clash] block. An inset shadow is painted under the block's children, so a
+// changed checklist hid it: each item starts with an opaque .cb box at the block's left edge. This reads the rules
+// the conflict view really uses and works out, in px, where the bar and the first checkbox lie across the block.
+const SHEETS = ['editor.css', 'conflict.css']
+async function cssModel() {
+  const {readFileSync} = await import('node:fs')
+  const space = (JSON.parse(readFileSync(new URL('../../../design/tokens.json', import.meta.url), 'utf8')) as {space: Record<string, string>}).space
+  const ruleList = SHEETS.flatMap((file) =>
+    [...readFileSync(new URL(`../styles/${file}`, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(([, sel, body]) => ({
+      selectors: sel.split(',').map((x) => x.trim()),
+      decls: Object.fromEntries(body.split(';').map((d) => d.trim()).filter(Boolean).map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()])),
+    })),
+  )
+  // Later sheet, later rule wins: conflict.css rules all start with .kb-col or .keep-both, so they outrank editor.css.
+  const decls = (match: (selector: string) => boolean) => Object.assign({}, ...ruleList.filter((r) => r.selectors.some(match)).map((r) => r.decls)) as Record<string, string>
+  return {decls, space}
+}
+function px(value: string | undefined, space: Record<string, string>): number {
+  if (value === undefined || value === '0') return 0
+  const token = value.match(/^var\(--([\w-]+)\)$/)
+  const v = token ? space[token[1]] : value
+  const m = v?.match(/^(-?\d*\.?\d+)px$/)
+  if (!m) throw new Error(`cannot read "${value}" as px`)
+  return Number(m[1])
+}
+// One value from a padding or margin shorthand (1 to 4 values), or its own longhand, which wins when set later.
+const left = (d: Record<string, string>, prop: 'padding' | 'margin') => {
+  const order = Object.keys(d)
+  const long = `${prop}-left`
+  if (long in d && (!(prop in d) || order.indexOf(long) > order.indexOf(prop))) return d[long]
+  if (!(prop in d)) return undefined
+  const parts = d[prop].split(/\s+(?![^(]*\))/)
+  return parts[3] ?? parts[1] ?? parts[0]
+}
+// Where the bar lies across the block, in px from the block's left border edge: [from, to).
+function barSpan(shadow: string, space: Record<string, string>): [number, number] {
+  if (/,(?![^(]*\))/.test(shadow)) throw new Error(`one shadow only: "${shadow}"`)
+  const words = shadow.replace(/var\(--c-[\w-]+\)/, '').trim().split(/\s+/)
+  const inset = words[0] === 'inset'
+  const [x, , blur = '0', spread = '0'] = inset ? words.slice(1) : words
+  const [dx, b, s] = [px(x, space), px(blur, space), px(spread, space)]
+  if (b !== 0 || s !== 0) throw new Error(`the bar is a hard edge with no blur or spread: "${shadow}"`)
+  if (inset && dx > 0) return [0, dx]
+  if (!inset && dx < 0) return [dx, 0]
+  throw new Error(`the bar is not on the block's left edge: "${shadow}"`)
+}
+
+test('the highlight bar lies beside a changed task item’s checkbox, never under it', async () => {
+  const {decls, space} = await cssModel()
+  const clash = (s: string) => s.includes('[data-clash]')
+  const bar = barSpan(decls((s) => s === '.kb-col .blocks [data-clash]')['box-shadow'], space)
+  // The changed checklist is ul.tasks[data-clash]; its first item is a flex row whose first box is .cb.
+  const list = decls((s) => s === '.blocks ul.tasks' || (clash(s) && s.endsWith('[data-clash]')))
+  const item = decls((s) => s === '.blocks ul.tasks > li' || (clash(s) && / li$/.test(s)))
+  const box = decls((s) => s === '.blocks .cb' || (clash(s) && s.endsWith('.cb')))
+  const from = px(left(list, 'padding'), space) + px(list['border-left-width'], space) + px(left(item, 'margin'), space) + px(left(item, 'padding'), space) + px(left(box, 'margin'), space)
+  const checkbox = [from, from + px(box.width, space)]
+  assert.ok(checkbox[1] > checkbox[0], 'the checkbox has a width')
+  assert.ok(bar[1] <= checkbox[0] || bar[0] >= checkbox[1], `the bar [${bar}] and the checkbox [${checkbox}] overlap, so the bar is hidden behind the checkbox`)
+  // The bar is drawn outside the block, in the column's padding: it must fit there and nothing may clip it.
+  const col = decls((s) => s === '.kb-col')
+  assert.ok(-bar[0] <= px(left(col, 'padding'), space), `the bar (${-bar[0]}px) fits in the column's left padding`)
+  for (const sel of ['.kb-col', '.kb-col .blocks', '.blocks'])
+    for (const p of ['overflow', 'overflow-x', 'contain', 'clip-path'])
+      assert.ok(!(p in decls((s) => s === sel)) || /^(visible|none)$/.test(decls((s) => s === sel)[p]), `${sel} sets ${p}, which could clip the bar`)
+})
+
+test('the guard reads where a bar lies and throws on what it cannot read', () => {
+  const space = {'sp-hair': '2px', 'sp-1': '4px'}
+  assert.deepEqual(barSpan('-2px 0 0 var(--c-warn-fg)', space), [-2, 0])
+  assert.deepEqual(barSpan('inset 2px 0 0 var(--c-warn-fg)', space), [0, 2])
+  assert.throws(() => barSpan('2px 0 0 var(--c-warn-fg)', space), /not on the block's left edge/)
+  assert.throws(() => barSpan('-2px 0 4px var(--c-warn-fg)', space), /no blur or spread/)
+  assert.throws(() => barSpan('-2px 0 0 var(--c-warn-fg), 0 1px 0 red', space), /one shadow only/)
+  assert.throws(() => barSpan('calc(-1 * var(--sp-hair)) 0 0 var(--c-warn-fg)', space), /cannot read/)
+  assert.equal(px('var(--sp-1)', space), 4)
+})
+
+test('a changed checklist is marked on its ul.tasks, and each item starts with its .cb box', async (t) => {
+  const theirs: Block = {id: 'b1', type: 'list', task: true, items: [{checked: true, text: 'Pack boots'}, {text: 'Pack socks'}]}
+  const changed: Conflict = {_key: 'a', by: 'dev-x', at: AT, title: 'Mine', body: {blocks: [theirs, para('b2', 'Same.')]}, clash: ['body:b1']}
+  await start(t, [changed])
+  const marked = all('[data-testid=conflict-other] [data-clash]')
+  assert.equal(marked.length, 1)
+  assert.ok(marked[0].matches('ul.tasks'), `the marked block is ${marked[0].tagName.toLowerCase()}.${marked[0].className}, which the CSS guard above does not model`)
+  for (const li of all(':scope > li', marked[0])) assert.ok((li.firstElementChild as unknown as HTMLElement).matches('.cb'), 'each item starts with its checkbox')
 })
