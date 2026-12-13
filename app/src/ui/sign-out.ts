@@ -40,6 +40,10 @@ const timer: Later = (run, ms) => {
 
 export type Leaving = {
   count: () => Promise<number | null>
+  // A fresh look, at the time of the press, at whether this device's copy is already gone: no
+  // owner entry, no replica database, and no edits held in memory. true only when all three are
+  // seen; any doubt is false.
+  wiped: () => Promise<boolean>
   ask: (question: string) => boolean
   forget: () => Promise<unknown>
   post: () => Promise<boolean>
@@ -49,7 +53,7 @@ export type Leaving = {
 
 export type Leaver = ReturnType<typeof leaver>
 
-export function leaver({count, ask, forget, post, go, later = timer}: Leaving) {
+export function leaver({count, wiped, ask, forget, post, go, later = timer}: Leaving) {
   let step: Step = 'idle'
   // The number of unsynced changes the user last said yes to losing. null: they agreed
   // without a count, which never covers a later press.
@@ -67,14 +71,19 @@ export function leaver({count, ask, forget, post, go, later = timer}: Leaving) {
   async function press() {
     if (busy(step)) return
     set('checking')
-    const pending = await count().catch(() => null)
-    const covered = pending === 0 || (pending !== null && agreed !== null && pending <= agreed)
-    if (!covered) {
-      if (!ask(lossWarning(pending))) return set('stayed')
-      agreed = pending
+    // After a wipe that landed but a sign-out request that didn't, nothing is left here to lose:
+    // the retry only sends the request again. Read now, never from an earlier press.
+    if (await wiped().catch(() => false)) set('leaving')
+    else {
+      const pending = await count().catch(() => null)
+      const covered = pending === 0 || (pending !== null && agreed !== null && pending <= agreed)
+      if (!covered) {
+        if (!ask(lossWarning(pending))) return set('stayed')
+        agreed = pending
+      }
+      set('leaving')
+      await forget()
     }
-    set('leaving')
-    await forget()
     const slow = later(() => void (step === 'leaving' && set('slow')), SLOW_AFTER_MS)
     const done = await post().catch(() => false)
     slow()

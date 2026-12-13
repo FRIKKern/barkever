@@ -19,7 +19,9 @@ const {act} = await import('react')
 const {createRoot} = await import('react-dom/client')
 const warn = console.warn
 console.warn = () => {}
-const {SignOut} = await import('./SignOut.tsx')
+const {SignOut, wipedNow} = await import('./SignOut.tsx')
+const {nameReplica} = await import('../replica/db.ts')
+const {markDirty} = await import('../lib/saver.ts')
 console.warn = warn
 await unregister()
 
@@ -32,11 +34,12 @@ const held = <T>(): Held<T> => {
 const settle = () => act(() => new Promise((r) => setTimeout(r, 0)))
 
 function fake(over: Partial<Leaving> = {}) {
-  const calls = {count: 0, ask: [] as string[], forget: 0, post: 0, go: 0}
+  const calls = {count: 0, wiped: 0, ask: [] as string[], forget: 0, post: 0, go: 0}
   const timers: {run: () => void; ms: number; off: boolean}[] = []
   let answer = true
   const deps: Leaving = {
     count: () => (calls.count++, Promise.resolve(0)),
+    wiped: () => (calls.wiped++, Promise.resolve(false)),
     ask: (q) => (calls.ask.push(q), answer),
     forget: () => (calls.forget++, Promise.resolve()),
     post: () => (calls.post++, Promise.resolve(true)),
@@ -55,8 +58,97 @@ function fake(over: Partial<Leaving> = {}) {
     answer: (yes: boolean) => void (answer = yes),
     fireTimers: () => timers.filter((t) => !t.off).forEach((t) => ((t.off = true), t.run())),
     pending: () => timers.filter((t) => !t.off).map((t) => t.ms),
+    said: () => `count ${calls.count}, wipe reads ${calls.wiped}, asked ${calls.ask.length}, forget ${calls.forget}, post ${calls.post}, go ${calls.go}`,
   }
 }
+
+const turn = () => new Promise((r) => setTimeout(r, 0))
+
+// Offline: the wipe runs and lands, the sign-out request does not. Each press reads the wipe
+// afresh through a deferred promise, so the test decides what the device looks like at that press.
+function offline(over: Partial<Leaving> = {}) {
+  const reads: Held<boolean>[] = []
+  const posts: Held<boolean>[] = []
+  const f = fake({
+    count: () => (f.calls.count++, Promise.resolve(f.calls.forget ? null : 2)),
+    wiped: () => (f.calls.wiped++, reads[reads.push(held<boolean>()) - 1].promise),
+    post: () => (f.calls.post++, posts[posts.push(held<boolean>()) - 1].promise),
+    ...over,
+  })
+  return {...f, reads, posts}
+}
+
+test('(a) offline sign-out: the wipe lands, the request fails, and Try again sends only the request: no second question, one more server attempt', async () => {
+  const f = offline()
+  const first = f.flow.press()
+  f.reads[0].resolve(false)
+  await turn()
+  assert.equal(f.flow.step(), 'leaving')
+  f.posts[0].resolve(false)
+  await first
+  assert.equal(f.flow.step(), 'unsure')
+  assert.equal(f.said(), 'count 1, wipe reads 1, asked 1, forget 1, post 1, go 0')
+
+  const again = f.flow.press()
+  assert.equal(f.flow.step(), 'checking')
+  f.reads[1].resolve(true)
+  await turn()
+  assert.equal(f.flow.step(), 'leaving')
+  assert.equal(f.said(), 'count 1, wipe reads 2, asked 1, forget 1, post 2, go 0')
+  f.posts[1].resolve(false)
+  await again
+  assert.equal(f.flow.step(), 'unsure', 'a retry that fails again still says you may still be signed in')
+  assert.deepEqual(f.calls.ask, [lossWarning(2)])
+
+  const last = f.flow.press()
+  f.reads[2].resolve(true)
+  await turn()
+  f.posts[2].resolve(true)
+  await last
+  assert.equal(f.said(), 'count 1, wipe reads 3, asked 1, forget 1, post 3, go 1')
+})
+
+for (const [why, read] of [
+  ['the device copy is still there', (h: Held<boolean>) => h.resolve(false)],
+  ['the read of the device copy fails', (h: Held<boolean>) => h.resolve(Promise.reject(new Error('no listing')) as never)],
+] as const) {
+  test(`(a) when ${why} after a failed sign-out, Try again asks as before and wipes again`, async () => {
+    const f = offline()
+    const first = f.flow.press()
+    f.reads[0].resolve(false)
+    await turn()
+    f.posts[0].resolve(false)
+    await first
+    assert.equal(f.flow.step(), 'unsure')
+
+    f.answer(true)
+    const again = f.flow.press()
+    read(f.reads[1])
+    await turn()
+    assert.deepEqual(f.calls.ask, [lossWarning(2), lossWarning(null)])
+    f.posts[1].resolve(true)
+    await again
+    assert.equal(f.said(), 'count 2, wipe reads 2, asked 2, forget 2, post 2, go 1')
+  })
+}
+
+test('(b) a wipe seen on an earlier press is not trusted later: a new read that sees the copy back asks again', async () => {
+  const f = offline()
+  const first = f.flow.press()
+  f.reads[0].resolve(true)
+  await turn()
+  f.posts[0].resolve(false)
+  await first
+  assert.equal(f.said(), 'count 0, wipe reads 1, asked 0, forget 0, post 1, go 0')
+
+  f.answer(false)
+  const again = f.flow.press()
+  f.reads[1].resolve(false)
+  await again
+  assert.equal(f.flow.step(), 'stayed')
+  assert.deepEqual(f.calls.ask, [lossWarning(2)])
+  assert.equal(f.said(), 'count 1, wipe reads 2, asked 1, forget 0, post 1, go 0')
+})
 
 test('(d) a second press while the first is checking asks once, forgets once and signs out once', async () => {
   const counted = held<number | null>()
@@ -270,4 +362,41 @@ test('(e) focus stays where you put it while it checks and after you stay', asyn
   assert.equal(f.flow.step(), 'stayed')
   assert.equal(document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.id, 'search')
   act(() => m.root.unmount())
+})
+
+test('the real wipe read looks afresh at each press: owner entry, edits held in memory and the replica database must all be gone', async () => {
+  let listing: (() => Promise<{name: string}[]>) | undefined
+  const stubs = {localStorage: win.localStorage, indexedDB: {get databases() { return listing }}}
+  const before = Object.fromEntries(Object.keys(stubs).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]))
+  for (const [k, v] of Object.entries(stubs)) Object.defineProperty(globalThis, k, {value: v, configurable: true, writable: true})
+  const warn = console.warn
+  console.warn = () => {}
+  try {
+    assert.equal(await wipedNow(), false, 'no replica named in this tab: cannot tell')
+    nameReplica('replica-here')
+    const listed = (...names: string[]) => (listing = () => Promise.resolve(names.map((name) => ({name}))))
+
+    win.localStorage.setItem('barkever-owner', 'kept')
+    listed()
+    assert.equal(await wipedNow(), false, 'the owner entry is still there')
+    win.localStorage.removeItem('barkever-owner')
+    assert.equal(await wipedNow(), true, 'owner entry, held edits and database all gone')
+
+    listed('replica-here', 'replica-other')
+    assert.equal(await wipedNow(), false, 'the replica database is listed again')
+    listed('replica-other')
+    assert.equal(await wipedNow(), true)
+
+    listing = undefined
+    assert.equal(await wipedNow(), false, 'no database listing in this browser')
+    listing = () => Promise.reject(new Error('listing failed'))
+    assert.equal(await wipedNow().catch(() => false), false, 'a failed listing')
+
+    listed()
+    markDirty('note-typed-after-the-wipe', 'body')
+    assert.equal(await wipedNow(), false, 'an edit typed after the wipe is held in memory')
+  } finally {
+    console.warn = warn
+    for (const [k, d] of Object.entries(before)) d ? Object.defineProperty(globalThis, k, d) : delete (globalThis as Record<string, unknown>)[k]
+  }
 })

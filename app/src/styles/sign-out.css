@@ -3,5 +3,11 @@
 .sign-out .icon-btn[aria-disabled="true"] { cursor: progress; }
 .sign-out-said { position: absolute; z-index: 1; right: 0; bottom: calc(100% + var(--sp-2)); width: max-content; max-width: 16rem; padding: var(--sp-2) var(--sp-3); font-size: var(--fs-s); line-height: 1.4; text-align: left; color: var(--c-text); background: var(--c-raised); border: 1px solid var(--c-border); border-radius: var(--r-m); box-shadow: var(--shadow-pop); }
 .sign-out-said:empty { padding: 0; border: 0; box-shadow: none; }
+/* The sidebar (var(--w-sidebar) on a desktop) is narrower than the 16rem bubble, so in its foot the bubble
+   belongs to the whole foot: right edge in line with the button, never wider than the foot. It then
+   stays inside the sidebar, and so inside the viewport, at every width (WCAG 1.4.10). */
+.side-foot { position: relative; }
+.side-foot .sign-out { position: static; }
+.side-foot .sign-out-said { right: var(--sp-2); max-width: min(16rem, calc(100% - 2 * var(--sp-2))); }
 .stuck-opening .sign-out { flex-direction: column; align-items: center; gap: var(--sp-2); }
 .stuck-opening .sign-out-said { position: static; max-width: 24rem; text-align: center; }

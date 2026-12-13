@@ -1,14 +1,25 @@
 import {useSyncExternalStore} from 'react'
 import {forgetDevice} from '../replica/local'
-import {unsyncedNow} from '../lib/saver'
-import {forgetOwner} from '../lib/owner'
+import {replicaListed} from '../replica/db'
+import {heldNow, unsyncedNow} from '../lib/saver'
+import {forgetOwner, ownerKept} from '../lib/owner'
 import {Icon} from './icons'
 import {SAID, busy, leaver, postSignOut, type Leaver} from './sign-out'
 
 const FORGET_LIMIT_MS = 5000
 
+// Read at each press. Gone only when the owner entry, the held edits and the replica database are
+// all seen gone; a database listing that is slow, missing or failing counts as not gone.
+export async function wipedNow() {
+  if (ownerKept() || heldNow() > 0) return false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const listed = await Promise.race([replicaListed(), new Promise<null>((done) => (timer = setTimeout(() => done(null), FORGET_LIMIT_MS)))]).finally(() => clearTimeout(timer))
+  return listed === false
+}
+
 const leaving = leaver({
   count: unsyncedNow,
+  wiped: wipedNow,
   ask: (question) => confirm(question),
   forget: () => Promise.race([Promise.allSettled([forgetDevice(), forgetOwner()]), new Promise((done) => setTimeout(done, FORGET_LIMIT_MS))]),
   post: () => postSignOut(),
