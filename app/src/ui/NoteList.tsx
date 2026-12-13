@@ -167,7 +167,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
       <div className="search-status" role="status" aria-atomic="true">{announcement.alternate ? announcement.text : ''}</div>
       <ImportLine io={io} />
       <div className="rows" role={shown.length ? 'listbox' : undefined} aria-label={shown.length ? 'Notes' : undefined} ref={rowsRef} onKeyDown={onKeys}>
-        {notes.length === 0 && <div className="empty">{searching ? noMatches : 'No notes here yet. Press N to write one.'}</div>}
+        {notes.length === 0 && <div className="empty">{searching ? noMatches : keys ? 'No notes here yet. Press N to write one.' : 'No notes here yet.'}</div>}
         {shown.map((n) => {
           const d = w.links.degree(n.id)
           const nb = w.shelf.byId.get(n.notebook ?? '')

@@ -52,7 +52,7 @@ const text = (n: Node): string =>
   n.nodeType === 3 ? n.textContent ?? '' : (n as Element).getAttribute?.('aria-hidden') === 'true' ? '' : [...n.childNodes].map(text).join('')
 const nameOf = (el: Element) => (el.getAttribute('aria-label') ?? text(el)).replace(/\s+/g, ' ').trim()
 
-async function render(t: TestContext, keys: boolean) {
+async function render(t: TestContext, keys: boolean, notes: Note[] = lib.notes) {
   localStorage.setItem('barkever.single-keys', keys ? 'on' : 'off')
   const router = createRouter({routeTree: createRootRoute(), history: createMemoryHistory({initialEntries: ['/']}), isServer: false})
   const client = new QueryClient()
@@ -69,7 +69,7 @@ async function render(t: TestContext, keys: boolean) {
   const s = {}
   const views = [
     createElement(Sidebar, {w, s, reach: 'online' as never, localCopy: false, modal: false, onNew() {}, onToday() {}, onPick() {}}),
-    createElement(NoteList, {w, s, found: visibleNotes(lib.notes, s, w.shelf), onMenu() {}, onNew: null, onOpen() {}}),
+    createElement(NoteList, {w, s, found: visibleNotes(notes, s, w.shelf), onMenu() {}, onNew: null, onOpen() {}}),
     createElement(Cluster, {w, note}),
     createElement(Palette, {w, s, canNew: true, onPick() {}, onClose() {}}),
   ]
@@ -133,6 +133,15 @@ test('with single-key shortcuts off, no hint is shown and no control claims a ke
   }
   assert.equal(host.querySelectorAll('[role="option"][aria-keyshortcuts]').length, 0)
   assert.deepEqual([...host.querySelectorAll('kbd')].map((k) => k.textContent).filter((k) => /^[NTM/]$/.test(k ?? '')), [])
+})
+
+// An empty list says how to write a note. «Press N» only while N works; with single keys off it says what is empty,
+// like the note pane's «Pick a note.» (#177).
+test('the empty list mentions N only while single-key shortcuts are on', async (t) => {
+  for (const [keys, line] of [[true, 'No notes here yet. Press N to write one.'], [false, 'No notes here yet.']] as const) {
+    const host = await render(t, keys, [])
+    assert.equal(host.querySelector('.list .empty')?.textContent, line, `single keys ${keys ? 'on' : 'off'}`)
+  }
 })
 
 test.after(() => {
