@@ -28,6 +28,9 @@ test('J07 in the Mac app: the bridge runs fake claude, falls back to fake codex,
   const run = await launchPlain(data, 'mock', {fake, overrides: {ANTHROPIC_API_KEY: 'e2e-not-a-key', OPENAI_API_KEY: 'e2e-not-a-key', CLAUDECODE: '1'}})
   const {page} = run
   await signIn(page)
+  // Hosted macos-15 holds the 1280-wide window to 1024, under the 1180 px rail breakpoint (app/src/styles/mobile.css).
+  // Open the rail as its own toggle would (barkever.rail), so the Ask tab shows at any width.
+  await page.evaluate(() => localStorage.setItem('barkever.rail', 'open'))
   await page.emulateMedia({colorScheme: 'dark'})
   await page.goto(`${new URL(page.url()).origin}/?n=fx-note-10`)
   await page.getByTestId('ask-tab').click()

@@ -24,6 +24,9 @@ test('J08 in the Mac app: AI Edit runs fake claude on the selection, writes only
   const run = await launchPlain(data, 'mock', {fake, overrides: {ANTHROPIC_API_KEY: 'e2e-not-a-key', CLAUDECODE: '1'}})
   const {page} = run
   await signIn(page)
+  // Hosted macos-15 holds the 1280-wide window to 1024, under the 1180 px rail breakpoint (app/src/styles/mobile.css).
+  // Open the rail as its own toggle would (barkever.rail), so the Ask tab shows at any width.
+  await page.evaluate(() => localStorage.setItem('barkever.rail', 'open'))
   await page.goto(`${new URL(page.url()).origin}/?n=${id}`)
   await expect(page.getByTestId('title')).toHaveValue('AI Edit mac', {timeout: 20_000})
   await selectBlocks(page, block(id, 'p0'), block(id, 'p1'))
@@ -70,6 +73,9 @@ test('J08 in the Mac app: an AI edit that signs itself with an email the note an
   const run = await launchPlain(data, 'mock', {fake})
   const {page} = run
   await signIn(page)
+  // Hosted macos-15 holds the 1280-wide window to 1024, under the 1180 px rail breakpoint (app/src/styles/mobile.css).
+  // Open the rail as its own toggle would (barkever.rail), so the Ask tab shows at any width.
+  await page.evaluate(() => localStorage.setItem('barkever.rail', 'open'))
   await page.goto(`${new URL(page.url()).origin}/?n=${id}`)
   await expect(page.getByTestId('title')).toHaveValue('AI Edit mac', {timeout: 20_000})
   await selectBlocks(page, block(id, 'p0'), block(id, 'p1'))
