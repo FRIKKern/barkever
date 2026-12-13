@@ -86,15 +86,16 @@ const start = async (t: {after: (fn: () => Promise<void>) => void}, conflicts: C
   return v
 }
 
-test('each Keep and Dismiss is described by the version it acts on, inside a group named by that version', async (t) => {
+test('each Keep and Dismiss is named by the version it acts on, inside a group named by that version', async (t) => {
   const v = await start(t, [copy('a', deviceId(), 'From this device'), copy('b', 'dev-y', 'From the laptop')])
-  for (const kind of ['keep', 'dismiss']) {
+  for (const [kind, word] of [['keep', 'Keep this'], ['dismiss', 'Dismiss']]) {
     const labels = v.buttons(kind).map((button) => {
-      const label = document.getElementById(button.getAttribute('aria-describedby')!)!
+      const [self, label] = button.getAttribute('aria-labelledby')!.split(' ').map((id) => document.getElementById(id)!)
+      assert.equal(self, button)
       assert.equal(button.closest('[role=group]')!.getAttribute('aria-labelledby'), label.id)
-      return label.textContent
+      return `${self.textContent} ${label.textContent}`
     })
-    assert.deepEqual(labels.sort(), [`Other version · ${when(AT)}`, `Your version · ${when(AT)}`])
+    assert.deepEqual(labels.sort(), [`${word} Other version · ${when(AT)}`, `${word} Your version · ${when(AT)}`])
   }
   const mine = document.querySelector('[data-testid=conflict-mine]')!
   assert.equal(mine.getAttribute('role'), 'group')

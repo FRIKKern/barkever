@@ -90,6 +90,11 @@ const editFor = ({patch: p}: Owed): Edit => (isTitle(p) ? overTitle(p.shown ?? '
 
 export const owesWords = (id: string) => owed.has(id)
 
+export const owedEdits = (id: string) => owed.get(id)?.length ?? 0
+
+// How many body blocks the owed edits would write, so a test can see that a joined edit does not grow on each join.
+export const owedBlocks = (id: string) => (owed.get(id) ?? []).reduce((n, o) => n + (o.patch.after?.length ?? 0), 0)
+
 const owedTitles = new Set<string>()
 
 export const owesTitle = (id: string) => owedTitles.has(id)
@@ -170,6 +175,15 @@ export const restoreNote = (id: string) => edit(id, (note) => {
   const {trashed: _, ...n} = note
   return n
 })
+
+// Where a note stands after a write that failed: still in Trash, out of it, or unknown when it cannot be read.
+export async function trashState(id: string): Promise<'trash' | 'out' | undefined> {
+  try {
+    return (await (await db()).get('notes', id))?.trashed ? 'trash' : 'out'
+  } catch {
+    return undefined
+  }
+}
 
 export const savedTitle = async (id: string) => (await (await db()).get('notes', id))?.title ?? ''
 

@@ -6,12 +6,13 @@ import {when} from '../lib/when'
 import {deviceId} from '../replica/db'
 import {recorded} from '../lib/saver'
 import {dismissVersion, keepVersion} from '../replica/local'
+import {useDay} from './day-clock'
 import {NoteDocument} from './NoteDocument'
 import type {World} from './world'
 
 const yours = (by?: string) => !!by && (by === deviceId() || by === `${deviceId()}~tab`)
 
-type Version = {label: string; title?: string; tags?: string[]; notebook?: string | null; blocks: Block[]; clash: Set<string>}
+type Version = {label: string; apart?: string; title?: string; tags?: string[]; notebook?: string | null; blocks: Block[]; clash: Set<string>}
 type Display = {s: Search; title: Title; notebookName: (id: string | null | undefined) => string}
 type Kind = 'keep' | 'dismiss'
 // `wrote` is what the write answered: true when this press removed the version, false when it was already gone
@@ -34,6 +35,21 @@ export const resolve: Resolve = (kind, note, c) =>
 
 const shown = (root: ParentNode | null, kind: Kind) => [...(root?.querySelectorAll<HTMLElement>(`[data-testid=${kind}-version]`) ?? [])].filter((b) => !b.closest('details:not([open])'))
 
+export function differs(clash: Set<string>, blocks: Block[]) {
+  const places = blocks.filter((b) => clash.has(`body:${b.id}`)).length
+  const parts = [...(['title', 'notebook', 'tags'] as const).filter((p) => clash.has(p)), ...(places ? [`${places} ${places === 1 ? 'place' : 'places'} in the text`] : [])]
+  return parts.length ? `Differs here: ${parts.join(', ')}.` : ''
+}
+
+export function apart(labels: string[]) {
+  return labels.map((label, i) => {
+    const of = labels.filter((l) => l === label).length
+    return of > 1 ? ` · copy ${labels.slice(0, i + 1).filter((l) => l === label).length} of ${of}` : ''
+  })
+}
+
+const named = (c: Conflict) => `${yours(c.by) ? 'Your version' : 'Other version'} · ${when(c.at)}`
+
 const lost = () => !document.activeElement || document.activeElement === document.body
 
 function Column({v, id, testId, display, children}: {v: Version; id: string; testId: string; display: Display; children?: ReactNode}) {
@@ -42,7 +58,9 @@ function Column({v, id, testId, display, children}: {v: Version; id: string; tes
     <div className="kb-col" role="group" aria-labelledby={id} data-testid={testId}>
       <div className="kb-label" id={id}>
         {v.label}
+        {v.apart && <span style={UNSEEN}>{v.apart}</span>}
       </div>
+      {differs(v.clash, v.blocks) && <span style={UNSEEN} data-testid="kb-differs">{differs(v.clash, v.blocks)}</span>}
       <div className={`kb-title${mark('title')}`}>{v.title || UNTITLED}</div>
       {v.clash.has('notebook') && <div className="kb-part clash" data-testid="kb-notebook">{display.notebookName(v.notebook)}</div>}
       {v.clash.has('tags') && <div className="kb-part clash" data-testid="kb-tags">{v.tags?.length ? v.tags.map((t) => `#${t}`).join(' ') : 'No tags'}</div>}
@@ -63,16 +81,16 @@ export const noRepeat = (e: {repeat: boolean; key: string; preventDefault: () =>
   if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault()
 }
 
-function Copy({c, display, onAct}: {c: Conflict; display: Display; onAct: (kind: Kind, c: Conflict, button: HTMLElement) => void}) {
+function Copy({c, extra, display, onAct}: {c: Conflict; extra: string; display: Display; onAct: (kind: Kind, c: Conflict, button: HTMLElement) => void}) {
   const id = useId()
-  const v = {label: `${yours(c.by) ? 'Your version' : 'Other version'} · ${when(c.at)}`, title: c.title, tags: c.tags, notebook: c.notebook?._ref, blocks: c.body?.blocks ?? [], clash: new Set(c.clash)}
+  const v = {label: named(c), apart: extra, title: c.title, tags: c.tags, notebook: c.notebook?._ref, blocks: c.body?.blocks ?? [], clash: new Set(c.clash)}
   return (
     <Column v={v} id={id} testId="conflict-other" display={display}>
       <div className="kb-acts">
-        <button className="kb-act" onClick={(e) => onAct('keep', c, e.currentTarget)} onKeyDown={noRepeat} aria-describedby={id} data-testid="keep-version">
+        <button className="kb-act" id={`${id}-keep`} onClick={(e) => onAct('keep', c, e.currentTarget)} onKeyDown={noRepeat} aria-labelledby={`${id}-keep ${id}`} data-testid="keep-version">
           Keep this
         </button>
-        <button className="kb-act" onClick={(e) => onAct('dismiss', c, e.currentTarget)} onKeyDown={noRepeat} aria-describedby={id} data-testid="dismiss-version">
+        <button className="kb-act" id={`${id}-dismiss`} onClick={(e) => onAct('dismiss', c, e.currentTarget)} onKeyDown={noRepeat} aria-labelledby={`${id}-dismiss ${id}`} data-testid="dismiss-version">
           Dismiss
         </button>
       </div>
@@ -87,7 +105,10 @@ export function ConflictView({note, w, s, onKeep, onGone, act = resolve}: Props)
   const pending = useRef<Pending | null>(null)
   const [said, setSaid] = useState<{n: number; text: string} | null>(null)
   const mineId = useId()
+  useDay()
   const lanes = groups(note.conflicts)
+  const order = lanes.flatMap(({latest, earlier}) => [latest, ...earlier])
+  const extras = new Map(apart(order.map(named)).map((x, i) => [order[i]._key, x]))
   const keys = note.conflicts.map((c) => c._key).join('\n')
   const left = lanes.length ? `${lanes.length + 1} versions kept.` : 'No other versions left.'
   const leftNow = useRef(left)
@@ -157,12 +178,12 @@ export function ConflictView({note, w, s, onKeep, onGone, act = resolve}: Props)
             <Column v={mine} id={mineId} testId="conflict-mine" display={display} />
             {lanes.map(({latest, earlier}) => (
               <div className="kb-lane" key={latest._key} data-testid="conflict-lane">
-                <Copy c={latest} display={display} onAct={onAct} />
+                <Copy c={latest} extra={extras.get(latest._key)!} display={display} onAct={onAct} />
                 {earlier.length > 0 && (
                   <details className="kb-earlier">
-                    <summary>{earlier.length} earlier</summary>
+                    <summary>{earlier.length} earlier {earlier.length === 1 ? 'version' : 'versions'}</summary>
                     {earlier.map((c) => (
-                      <Copy key={c._key} c={c} display={display} onAct={onAct} />
+                      <Copy key={c._key} c={c} extra={extras.get(c._key)!} display={display} onAct={onAct} />
                     ))}
                   </details>
                 )}

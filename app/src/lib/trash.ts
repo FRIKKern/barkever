@@ -53,4 +53,19 @@ export const notRestoredLine = (note: Note) => `Couldn’t restore ${named(note)
 
 export const notDeletedLine = (note: Note) => `Couldn’t delete ${named(note)} on this device.`
 
-export const emptiedLine = (gone: number, failed: number) => (failed ? `Couldn’t delete ${plural(failed, 'note', 'notes')} on this device.` : `Deleted ${plural(gone, 'note', 'notes')} forever.`)
+// A write that failed may still have landed (it can fail after it was stored), so a failure line only says
+// “Couldn’t” once the note is read back and found still in Trash; when it cannot be read back it says it cannot tell.
+export const unsureRestoredLine = (note: Note) => `Couldn’t tell whether ${named(note)} was restored.`
+
+export const unsureDeletedLine = (note: Note) => `Couldn’t tell whether ${named(note)} was deleted.`
+
+export const outLine = (note: Note) => `${named(note)} is no longer in Trash.`
+
+export const emptiedLine = (gone: number, failed: number, unsure = 0) =>
+  unsure
+    ? `Couldn’t tell whether ${plural(failed + unsure, 'note was', 'notes were')} deleted.`
+    : failed
+      ? `Couldn’t delete ${plural(failed, 'note', 'notes')} on this device.`
+      : `Deleted ${plural(gone, 'note', 'notes')} forever.`
+
+export const emptyTrashLine = 'Trash is empty. Notes you delete wait here until you restore them or delete them forever.'

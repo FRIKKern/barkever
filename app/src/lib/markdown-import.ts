@@ -17,7 +17,12 @@ export async function readImport(files: Picked[], notes: Note[], newId: () => st
   const {take, skip} = sortFiles(files)
   const ready: Ready[] = []
   for (const f of take) {
-    const text = decodeText(await f.bytes())
+    const bytes = await f.bytes().catch(() => null)
+    if (!bytes) {
+      skip.push({name: f.name, why: 'could not be opened'})
+      continue
+    }
+    const text = decodeText(bytes)
     if (text === null) {
       skip.push({name: f.name, why: 'not text'})
       continue

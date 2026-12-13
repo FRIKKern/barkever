@@ -143,8 +143,15 @@ test('a star set offline survives reconnect and reload; a star whose answer was 
   await failed
   await page.waitForEvent('requestfailed', (r) => starCall(r.postData() ?? '', 'fx-note-07'))
   expect(await pendingStars(page)).toEqual({'fx-note-07': on})
+  // Reconnecting sends the star at once, not after the 4 s backoff. Measured on the send the app makes, not on two
+  // Barkpark round trips (the app's write and this test's read), which made the old 1.5 s poll flake on CI.
+  const resent = page.waitForRequest((r) => starCall(r.postData() ?? '', 'fx-note-07'))
+  const back = Date.now()
   await context.setOffline(false)
-  await expect.poll(onServer, {timeout: 1_500}).toBe(on)
+  const request = await resent
+  expect(Date.now() - back, 'reconnect sends the queued star at once').toBeLessThan(1_500)
+  expect((await request.response())?.ok()).toBe(true)
+  expect(await onServer()).toBe(on)
   await expect.poll(() => pendingStars(page)).toEqual({})
   expect((await keptShortcuts(page)).includes('fx-note-07')).toBe(on)
   await page.reload()
@@ -392,7 +399,7 @@ test("starring a note again clears its \"Couldn't star\" line at once", async ({
   await writePrefs(userToken(), kept)
 })
 
-test('a star that fails for a while (signed out, then a 503 twice) stays queued and retries on its own, backing off', async ({page, context}) => {
+test('a star that fails for a while (signed out, cut off once, then a 503 twice) stays queued and retries on its own, backing off', async ({page, context}) => {
   await unstarOnServer('fx-note-07')
   await openNote(page, 'fx-note-07')
   const star = page.getByTestId('star')
@@ -401,12 +408,20 @@ test('a star that fails for a while (signed out, then a 503 twice) stays queued 
   const session = await context.cookies()
   await context.clearCookies()
   await star.click()
-  await expect.poll(() => warned.filter((w) => w.startsWith('stars: fx-note-07 did not reach Barkpark')).length).toBe(1)
+  // #155: signed out, the star call answers {moved: null}; the tab sends nothing more, keeps the star and goes to sign-in.
+  await page.waitForURL(/\/sign-in/)
+  await expect(page.getByLabel('Email', {exact: true})).toBeVisible()
   expect(await pendingStars(page)).toEqual({'fx-note-07': true})
   expect(await starredOnServer('fx-note-07')).toBe(false)
   await context.addCookies(session)
+  let cut = 0
+  await page.route('**/_serverFn/**', (route) => (starCall(route.request().postData() ?? '', 'fx-note-07') && !cut++ ? route.abort() : route.continue()))
+  await openNote(page, 'fx-note-07')
+  await expect.poll(() => warned.filter((w) => w.startsWith('stars: fx-note-07 did not reach Barkpark')).length).toBe(1)
+  expect(await pendingStars(page)).toEqual({'fx-note-07': true})
   await expect.poll(() => starredOnServer('fx-note-07'), {timeout: 10_000}).toBe(true)
   await expect.poll(() => pendingStars(page)).toEqual({})
+  await page.unrouteAll({behavior: 'wait'})
 
   const at: number[] = []
   await page.route('**/_serverFn/**', async (route) => {
@@ -480,7 +495,7 @@ test('the theme toggle flips light and dark and remembers the pick', async ({pag
   await page.goto('/')
   const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor)
   const dark = await bg()
-  await page.getByRole('button', {name: 'Toggle theme'}).click()
+  await page.getByRole('button', {name: 'Toggle theme', exact: true}).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   const light = await bg()
   expect(light).not.toBe(dark)

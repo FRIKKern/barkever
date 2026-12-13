@@ -53,7 +53,7 @@ test('J04 organize: notebooks with stacks, tags, shortcuts and recents, each one
   await page.getByTestId('tag-add').fill(TAG)
   await page.getByTestId('tag-add').press('Enter')
   await expect(page.getByTestId('note-tag')).toHaveText([/#harbor/, /#design/, new RegExp(`#${TAG}`)])
-  await page.getByRole('button', {name: 'Remove tag design'}).click()
+  await page.getByRole('button', {name: 'Remove tag design', exact: true}).click()
   await expect(page.getByTestId('note-tag')).toHaveText([/#harbor/, new RegExp(`#${TAG}`)])
   await expect.poll(async () => (await onServer()).tags, {timeout: 20_000}).toEqual(['harbor', TAG])
   await page.getByTestId('tag-add').fill('HARBOR')
