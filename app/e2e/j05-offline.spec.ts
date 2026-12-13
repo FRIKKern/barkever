@@ -142,16 +142,16 @@ test('J05/J10: conflicting offline edits keep live wiki links in both versions a
     await expect(main).toContainText('Northbound')
     await expect(kept).toContainText('Southbound')
     for (const [column, name, id] of [[main, 'North beacon', local], [kept, 'South beacon', remote]] as const) {
-      await expect(column.getByRole('link', {name: 'Beacon timetable'})).toHaveAttribute('href', new RegExp(`n=${shared}`))
-      await expect(column.getByRole('link', {name})).toHaveAttribute('href', new RegExp(`n=${id}`))
+      await expect(column.getByRole('link', {name: 'Beacon timetable', exact: true})).toHaveAttribute('href', new RegExp(`n=${shared}`))
+      await expect(column.getByRole('link', {name, exact: true})).toHaveAttribute('href', new RegExp(`n=${id}`))
     }
     await view.screenshot({path: info.outputPath('j05-j10-linked-conflict.png')})
     await b.getByTestId('delete-note').click()
     for (const column of [main, kept]) await expect(column.locator('.wl.missing')).toHaveText('Beacon schedule')
     await b.getByTestId('trash-undo').click()
-    for (const column of [main, kept]) await expect(column.getByRole('link', {name: 'Beacon timetable'})).toBeVisible()
+    for (const column of [main, kept]) await expect(column.getByRole('link', {name: 'Beacon timetable', exact: true})).toBeVisible()
 
-    await kept.getByRole('link', {name: 'South beacon'}).click()
+    await kept.getByRole('link', {name: 'South beacon', exact: true}).click()
     await expect(a).toHaveURL((url) => url.searchParams.get('n') === remote)
     await connections(a, source)
     await open(a, source)

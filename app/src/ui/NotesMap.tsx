@@ -1,17 +1,22 @@
-import {useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent} from 'react'
+import {useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent} from 'react'
 import {useLocation, useNavigate} from '@tanstack/react-router'
 import {layoutNotesMap, mapLabels, readingOrder, ZOOMS, type NotesMap as Layout} from '../lib/map-layout'
 import {curve} from '../lib/mini-map'
 import type {Search} from '../lib/scope'
 import {sizePx} from '../styles/tokens'
 import {Icon} from './icons'
+import {forText, mapKey} from './keys'
+import {useSingleKeys} from './local-prefs'
 import {MapCard} from './MapCard'
 import {nodeName, zoomWords} from './map-words'
 import {clampStep, useGestures, zoomAt, type View} from './map-gestures'
 import type {World} from './world'
+import {WHY} from './MapEmpty'
 
 type Size = {w: number; h: number}
-type Props = {w: World; onLeave: () => void; from?: string}
+// `none` is what the map shows while there are no notes; the bar (Notes, and New note when `onNew` is given) stays the
+// same element in both states, so focus on it survives the first note arriving.
+type Props = {w: World; onLeave: () => void; from?: string; onNew?: (() => void) | null; none?: ReactNode}
 
 const ONE = ZOOMS.indexOf(1)
 const MARGIN = 48
@@ -30,7 +35,6 @@ const WALK: Record<string, (order: string[], i: number) => string | undefined> =
 }
 const kept = new Map<number, View>()
 
-const typingIn = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
 const idOf = (t: EventTarget | null) => (t instanceof Element ? t.closest('[data-id]')?.getAttribute('data-id') : null) ?? null
 
 function fit(map: Layout, size: Size): View {
@@ -58,13 +62,14 @@ function nearest(map: Layout, id: string, [dx, dy]: [number, number]): string | 
   return best
 }
 
-export function NotesMap({w, onLeave, from}: Props) {
+export function NotesMap({w, onLeave, from, onNew, none}: Props) {
   const navigate = useNavigate()
   const at = useLocation({select: (l) => l.state.__TSR_index})
   const svg = useRef<SVGSVGElement>(null)
   const map = useMemo(() => layoutNotesMap(w.lib, w.links), [w.lib, w.links])
   const order = useMemo(() => readingOrder(map), [map])
   const [size, setSize] = useState<Size | null>(null)
+  const [keys] = useSingleKeys()
   const [view, setView] = useState<View | null>(null)
   const [hover, setHover] = useState<string | null>(null)
   const [focus, setFocus] = useState<string | null>(from ?? null)
@@ -75,15 +80,19 @@ export function NotesMap({w, onLeave, from}: Props) {
   const lit = hover ?? focus
   const k = ZOOMS[view?.step ?? ONE]
   const radius = (r: number) => Math.max(r, 4 / k)
+  const hollow = none !== undefined && !map.nodes.length
+  const back = useRef<HTMLButtonElement>(null)
+  const make = useRef<HTMLButtonElement>(null)
 
   useLayoutEffect(() => {
-    const el = svg.current!
+    const el = svg.current
+    if (!el) return
     const measure = () => setSize({w: el.clientWidth, h: el.clientHeight})
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [])
+  }, [hollow])
   const empty = !map.nodes.length
   const placedEmpty = useRef(true)
   useLayoutEffect(() => {
@@ -105,15 +114,20 @@ export function NotesMap({w, onLeave, from}: Props) {
   const fitAll = () => size && (setView(fit(map, size)), setAsked({fit: true}))
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (typingIn(e.target) || e.metaKey || e.ctrlKey || e.altKey) return
-      if (e.key === 'Escape') (e.preventDefault(), onLeave())
-      else if (e.key === '+' || e.key === '=') zoomBy(1)
-      else if (e.key === '-') zoomBy(-1)
-      else if (e.key === '0') fitAll()
+      if (forText(e.target) || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.key === 'Escape') return void (e.preventDefault(), onLeave())
+      const step = mapKey(e)
+      if (step === 0) fitAll()
+      else if (step) zoomBy(step)
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
   })
+  // An empty map opened from nowhere puts focus on its first action. It never takes focus from anywhere else.
+  useEffect(() => {
+    const on = document.activeElement
+    if (hollow && (!on || on === document.body)) (make.current ?? back.current)?.focus()
+  }, [])
 
   const open = (id: string) => navigate({to: '/', search: (prev: Search) => ({...prev, n: id, view: undefined})})
   const reveal = (id: string) => {
@@ -177,14 +191,38 @@ export function NotesMap({w, onLeave, from}: Props) {
     </marker>
   )
 
+  // Rendered at the same place in both returns below, so React keeps these buttons, and focus on them, across 0 → N notes.
+  const leave = (
+    <button ref={back} className="btn" onClick={onLeave} aria-keyshortcuts="Escape" data-testid="map-leave">
+      <Icon name="back" />
+      Notes <kbd aria-hidden>Esc</kbd>
+    </button>
+  )
+  const newNote = onNew && (
+    <button ref={make} className="btn map-new" onClick={onNew} aria-keyshortcuts={keys ? 'N' : undefined} aria-describedby={hollow ? WHY : undefined} data-testid="map-new">
+      <Icon name="plus" />
+      <span className="map-new-t">New note</span>
+      {keys && <kbd aria-hidden="true">N</kbd>}
+    </button>
+  )
+  if (hollow)
+    return (
+      <section className="map" aria-label="Map" data-testid="map">
+        <div className="bar map-bar">
+          {leave}
+          <b>Map</b>
+          {newNote}
+        </div>
+        {none}
+      </section>
+    )
+
   return (
     <section className="map" aria-label="Map" data-testid="map">
       <div className="bar map-bar">
-        <button className="btn" onClick={onLeave} data-testid="map-leave">
-          <Icon name="back" />
-          Notes <kbd>Esc</kbd>
-        </button>
+        {leave}
         <b>Map</b>
+        {newNote}
         <span className="muted map-stat">
           {map.nodes.length} notes · {map.areas.length} notebooks · {w.links.total} links
         </span>
@@ -258,7 +296,6 @@ export function NotesMap({w, onLeave, from}: Props) {
           </>
         )}
       </svg>
-      {empty && <div className="map-empty">No notes yet. Press N for a new one.</div>}
       {litNote && <MapCard w={w} note={litNote} />}
       <div className="map-hint" id="map-keys">Scroll or pinch to zoom · drag to pan · arrows move · Enter opens · Home and End go to the first and last note</div>
     </section>

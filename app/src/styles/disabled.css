@@ -1,0 +1,10 @@
+/* A disabled button is dimmer than a working one, never faded below readable, and hover does not light it up. Words stay at 4.5:1, glyphs at 3:1 (disabled.test.ts). */
+:disabled { cursor: default; }
+.btn:disabled, .btn:disabled:hover { color: var(--c-muted); background: none; }
+.icon-btn:disabled, .icon-btn:disabled:hover { color: var(--c-faint); background: none; }
+.new-note:disabled, .new-note:disabled:hover { color: var(--c-muted); border-color: var(--c-border); }
+.si:disabled { color: var(--c-muted); }
+.si:disabled .ico { color: var(--c-faint); }
+.si:disabled:not(.on):hover { background: none; }
+.sign-go:disabled { background: var(--c-hover); color: var(--c-text-2); }
+.sign-link:disabled { color: var(--c-muted); }

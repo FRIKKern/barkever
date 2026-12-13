@@ -17,7 +17,7 @@
 .si .ico { color: var(--c-muted); }
 .tags { display: flex; flex-wrap: wrap; gap: var(--sp-1); padding: var(--sp-1) var(--sp-3); }
 .tags a:hover { color: var(--c-text); }
-.tags a.on { background: var(--c-select); color: var(--c-text); }
+.tags a.on { background: var(--c-select); color: var(--c-text); box-shadow: inset 0 0 0 1px var(--c-accent); }
 .mini { margin: var(--sp-3) var(--sp-2) 0; padding: var(--sp-2); border: 1px solid var(--c-border); border-radius: var(--r-l); background: var(--c-surface); }
 .mini-h { display: flex; align-items: center; font-size: var(--fs-xs); color: var(--c-muted); margin-bottom: var(--sp-1); }
 .mini-h b { color: var(--c-text-2); font-weight: var(--fw-bold); margin-right: auto; }
@@ -32,3 +32,5 @@
 .side-foot .icon-btn { margin-left: auto; }
 .tags .more-tags { color: var(--c-muted); background: none; }
 .tags .more-tags:hover { color: var(--c-text); background: var(--c-hover); }
+.side-set { flex: none; display: flex; align-items: center; padding: var(--sp-2) var(--sp-4); border-top: 1px solid var(--c-border); }
+.side-set .switch { margin-left: 0; font-size: var(--fs-s); }

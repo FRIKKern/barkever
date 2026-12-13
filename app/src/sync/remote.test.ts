@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
 import {test} from 'node:test'
 import {setImmediate} from 'node:timers/promises'
-import {newDevice, use} from '../chaos/fake-db.ts'
+import {newDevice, replicaKey, use} from '../chaos/fake-db.ts'
 
 const serverFn = 'data:text/javascript,' + encodeURIComponent(`
   export const createServerFn = () => ({
@@ -17,12 +17,17 @@ const requestContext = 'data:text/javascript,' + encodeURIComponent(`
   export const useSignal = (next) => { signal = next }
   export const getRequest = () => ({signal})
 `)
+const session = 'data:text/javascript,' + encodeURIComponent(`
+  import {replicaKey} from ${JSON.stringify(new URL('../chaos/fake-db.ts', import.meta.url).href)}
+  export const sessionToken = () => "fixture-session", sharedToken = () => false, currentReplica = async () => replicaKey()
+  export const movedFrom = async (replica) => replica === replicaKey() ? undefined : {moved: "fixture-other-account"}
+`)
 const hooks = registerHooks({
   resolve(specifier, context, next) {
     if (specifier === '@tanstack/react-start') return {url: serverFn, shortCircuit: true}
     if (specifier === '@tanstack/react-start/server') return {url: requestContext, shortCircuit: true}
-    if ((specifier === './session' && context.parentURL?.endsWith('/server/barkpark.ts')) || (specifier === '../server/session' && context.parentURL?.endsWith('/sync/remote.ts'))) {
-      return {url: 'data:text/javascript,export const sessionToken = () => "fixture-session", sharedToken = () => false, currentReplica = async () => "fixture-replica"', shortCircuit: true}
+    if ((specifier === './session' && /\/server\/(barkpark|sync)\.ts$/.test(context.parentURL ?? '')) || (specifier === '../server/session' && context.parentURL?.endsWith('/sync/remote.ts'))) {
+      return {url: session, shortCircuit: true}
     }
     const found = next(/^\.\.?\/[a-z/-]+$/.test(specifier) ? `${specifier}.ts` : specifier, context)
     return found.url.endsWith('/replica/db.ts') ? {...found, url: new URL('../chaos/fake-db.ts', import.meta.url).href} : found
@@ -36,6 +41,7 @@ hooks.deregister()
 const lookup = (documents: unknown, hasMore = false) => ({result: {documents, hasMore}})
 
 test('a malformed delete rejects the whole RPC before contacting Barkpark', async (t) => {
+  use(newDevice('malformed-delete'))
   const env = process.env
   process.env = {BARKPARK_URL: 'https://backend.invalid'}
   t.after(() => { process.env = env })
@@ -43,13 +49,13 @@ test('a malformed delete rejects the whole RPC before contacting Barkpark', asyn
   const create = {create: {_id: 'n2', _type: 'note'}}
   for (const bad of [{force: 'false'}, {ifRevisionID: null}, {id: 'n1,n2'}]) {
     const deleteNote = {delete: {id: 'n1', type: 'note', ...bad}}
-    assert.equal((await pushMutations({data: {mutations: [create, deleteNote]}})).status, 400)
+    assert.equal((await pushMutations({data: {mutations: [create, deleteNote], replica: replicaKey()}})).status, 400)
   }
   assert.equal(fetch.mock.callCount(), 0)
   const deletion = {delete: {id: 'n1', type: 'note', ifRevisionID: 'r1', force: false}}
-  assert.deepEqual(await pushMutations({data: {mutations: [deletion]}}), {status: 200, docs: [null]})
+  assert.deepEqual(await pushMutations({data: {mutations: [deletion], replica: replicaKey()}}), {status: 200, docs: [null]})
   assert.equal(fetch.mock.callCount(), 1)
-  assert.deepEqual(await pullDocs({data: {type: 'note', ids: ['n1']}}), [])
+  assert.deepEqual(await pullDocs({data: {type: 'note', ids: ['n1'], replica: replicaKey()}}), [])
 })
 
 test('an invalid lookup keeps queued deletes and rejects refetches', async (t) => {
@@ -85,7 +91,7 @@ test('an invalid lookup keeps queued deletes and rejects refetches', async (t) =
         assert.deepEqual([...d.stores.outbox.values()], [entry])
       })
       await t.test('refetch lookup', async () => {
-        await assert.rejects(pullDocs({data: {type: 'note', ids: [row._id]}}), /invalid lookup reply/)
+        await assert.rejects(pullDocs({data: {type: 'note', ids: [row._id], replica: replicaKey()}}), /invalid lookup reply/)
       })
       assert.deepEqual(fetch.mock.calls.map(({arguments: [, init]}) => init?.method), ['GET', 'GET'])
     })
@@ -152,7 +158,7 @@ test('sync RPCs bound stalled Barkpark response bodies across delete lookup and 
     return response
   })
 
-  const deletion = pushMutations({data: {mutations: [{delete: {id: 'n1', type: 'note'}}]}})
+  const deletion = pushMutations({data: {mutations: [{delete: {id: 'n1', type: 'note'}}], replica: replicaKey()}})
   await setImmediate()
   assert.equal(calls.length, 2)
   assert.ok(calls[0])
@@ -161,9 +167,20 @@ test('sync RPCs bound stalled Barkpark response bodies across delete lookup and 
   t.mock.timers.tick(15_000)
   await expired
 
-  const read = pullDocs({data: {type: 'note', ids: ['n1']}})
+  const read = pullDocs({data: {type: 'note', ids: ['n1'], replica: replicaKey()}})
   await setImmediate()
   const canceled = assert.rejects(read, {name: 'AbortError'})
   request.abort()
   await canceled
+})
+
+test('a push or read carrying another account’s replica key never reaches Barkpark and names the account instead', async (t) => {
+  use(newDevice('alice'))
+  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('reached Barkpark'))
+  const create = {create: {_id: 'n2', _type: 'note'}}
+  for (const replica of ['chaos-bob', undefined]) {
+    assert.deepEqual(await pushMutations({data: {mutations: [create], replica} as {mutations: unknown[]; replica: string}}), {status: 409, docs: [], moved: 'fixture-other-account'})
+    assert.deepEqual(await pullDocs({data: {type: 'note', ids: ['n1'], replica} as {type: 'note'; ids: string[]; replica: string}}), {moved: 'fixture-other-account'})
+  }
+  assert.equal(fetch.mock.callCount(), 0)
 })

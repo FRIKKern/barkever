@@ -31,4 +31,5 @@
   .tk { padding: var(--sp-1) 0; }
   .tk .go { display: none; }
   .tk .cb { width: var(--h-tap); height: var(--h-tap); margin: 0 calc((var(--icon) - var(--h-tap)) / 2); }
+  .import-line .icon-btn { flex: none; width: var(--h-tap); height: var(--h-tap); }
 }

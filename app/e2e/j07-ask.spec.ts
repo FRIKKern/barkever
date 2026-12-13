@@ -5,7 +5,7 @@ type Sent = {question: string; notes: {id: string; title: string; text: string}[
 type Mode = 'claude' | 'codex' | 'error' | 'missing' | 'reject' | 'slow' | {error: string}
 
 const ask = async (page: Page, question: string) => {
-  await page.getByLabel('Ask about your notes').fill(question)
+  await page.getByLabel('Ask about your notes', {exact: true}).fill(question)
   await page.keyboard.press('Enter')
 }
 const asks = (page: Page) => page.evaluate(() => (window as unknown as {asks: Sent[]}).asks)
@@ -126,7 +126,7 @@ test('J07 Ask answers from the notes it read, cites each one, says when nothing 
   await expect(page.getByTestId('ask-answer').last()).toHaveText('Not in your notes.No date is written down.Checked 2 notes · fake-sonnet · your login · ≈ $0.001')
 
   const turns = await page.locator('.q').count()
-  await page.getByLabel('Ask about your notes').fill('   ')
+  await page.getByLabel('Ask about your notes', {exact: true}).fill('   ')
   await page.keyboard.press('Enter')
   await expect(page.locator('.q')).toHaveCount(turns)
 
@@ -169,7 +169,7 @@ test('J09 Ask on a clean Mac account names the missing CLI or login and the exac
   const none = page.getByTestId('ask-error').last()
   await expect(none).toContainText(`Ask failed.${plain(NONE).split(CLAUDE_INSTALL)[0].trim()}`)
   await expect(none.getByTestId('fix-command')).toHaveText([CLAUDE_INSTALL, 'codex login'])
-  const copy = none.getByRole('button', {name: `Copy ${CLAUDE_INSTALL}`})
+  const copy = none.getByRole('button', {name: `Copy ${CLAUDE_INSTALL}`, exact: true})
   await copy.focus()
   await expect(copy).toBeFocused()
   await page.keyboard.press('Enter')

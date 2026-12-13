@@ -5,6 +5,7 @@
 import {randomBytes} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {createServer, type IncomingMessage, type Server, type ServerResponse} from 'node:http'
+import type {AddressInfo} from 'node:net'
 import {barkpark, type Server as DocServer} from '../src/chaos/server.ts'
 import type {NoteDoc} from '../src/replica/note.ts'
 import type {ServerDoc} from '../src/server/sync.ts'
@@ -49,7 +50,16 @@ export async function freePort(from: number): Promise<number> {
   }
 }
 
+const allowed = (port: number) => Number.isSafeInteger(port) && port > 18000 && port <= 65_535 && !RESERVED.has(port)
+
 async function claim(server: Server, from: number): Promise<number> {
+  if (from === 0) {
+    await listen(server, 0)
+    const {port} = server.address() as AddressInfo
+    if (allowed(port)) return port
+    await new Promise((done) => server.close(done))
+    throw new Error(`The system gave port ${port}; the stand-in uses ports above 18000, never 8792 or 8793.`)
+  }
   if (!Number.isSafeInteger(from) || from <= 18000 || from > 65_000) throw new Error(`The stand-in uses ports above 18000, not ${from}.`)
   for (let port = from; port < from + 200; port++) {
     if (RESERVED.has(port)) continue
@@ -292,6 +302,8 @@ export async function startStandin(options: StandinOptions = {}) {
   return {
     url,
     port,
+    /** Where the socket is really bound, from the kernel, not from `url`. */
+    address: () => server.address() as AddressInfo,
     token,
     dataset: STANDIN_DATASET,
     events,
