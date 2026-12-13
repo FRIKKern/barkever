@@ -42,7 +42,7 @@ export function heard(was: Sync, now: Sync, armed: boolean): {say?: string; arme
 
 const checking = (s: Sync) => s.reach === 'online' && s.localCopy
 
-export type Carry = {settled: Sync; armed: boolean; stalled: boolean; dipped: boolean; quiet: boolean}
+export type Carry = {settled: Sync; armed: boolean; stalled: boolean; dipped: boolean; quiet: boolean; cold?: boolean}
 export type TellerOptions = {wait?: number; stall?: number; from?: Carry}
 
 export function syncTeller(first: Sync, say: (text: string) => void, {wait = SETTLE_MS, stall = STALL_MS, from}: TellerOptions = {}) {
@@ -55,6 +55,10 @@ export function syncTeller(first: Sync, say: (text: string) => void, {wait = SET
   let timer: ReturnType<typeof setTimeout> | undefined
   let stallTimer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
+  // A cold start already offline (or unable to reach Barkpark) has nothing that said it yet: the save label leaves
+  // those two states to this line. So a first teller says its first state once it has held for `wait`, like any drop.
+  // A teller that carries on from another inherits whether that is still owed, so a remount neither drops nor repeats it.
+  let cold = from ? !!from.cold : first.reach !== 'online'
   const stillChecking = () => {
     stallTimer = undefined
     if (!checking(latest)) return
@@ -82,6 +86,8 @@ export function syncTeller(first: Sync, say: (text: string) => void, {wait = SET
       quiet = false
       next = armed && now.pending === 0 ? {say: HEARD.allSent, armed: false} : {armed}
     } else next = heard(was, now, armed)
+    if (cold && !next.say && now.reach !== 'online' && now.reach === was.reach) next = {say: HEARD[now.reach], armed: next.armed}
+    cold = false
     if (!checking(now)) quiet = false
     settled = now
     armed = next.armed
@@ -103,10 +109,11 @@ export function syncTeller(first: Sync, say: (text: string) => void, {wait = SET
       clearTimeout(timer)
       clearTimeout(stallTimer)
       timer = stallTimer = undefined
-      return {settled, armed, stalled, dipped, quiet}
+      return {settled, armed, stalled, dipped, quiet, cold}
     },
   }
   watchCheck()
   teller.see(first)
+  if (cold && !timer) timer = setTimeout(settle, wait)
   return teller
 }
