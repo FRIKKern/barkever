@@ -267,6 +267,10 @@ test('the server gets Barkpark defaults, the secret and no tokens', () => {
   assert.deepEqual(env, {NODE_ENV: 'production', PATH: '/usr/bin', BARKPARK_URL: 'https://guerrilla.barkpark.cloud', BARKEVER_SESSION_SECRET: 's'.repeat(43), BARKEVER_BROWSER_SIGN_IN: '1', BARKPARK_DATASET: 'fixtures', HOME: home})
 })
 
+test('the server keeps its signed-out list in the app’s data folder', () => {
+  assert.equal(serverEnv({}, 's'.repeat(43), '/usr/bin', '/fixture/Barkever').BARKEVER_DATA_DIR, '/fixture/Barkever')
+})
+
 test('the Mac server keeps the E2E guard and the test target across the process boundary', () => {
   const testTarget = {
     BARKEVER_E2E: '1',

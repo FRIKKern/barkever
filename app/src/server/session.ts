@@ -1,16 +1,22 @@
 import '@tanstack/react-start/server-only'
 import {randomBytes} from 'node:crypto'
-import {deleteCookie, getCookie, setCookie, setResponseHeader} from '@tanstack/react-start/server'
+import {deleteCookie as dropCookie, getCookie, setCookie, setResponseHeader} from '@tanstack/react-start/server'
 import {replicaName} from '../replica/name.ts'
 import {seal, unseal} from './seal'
+import {isGeneration, openSignedOut, type SignedOut} from './signed-out.ts'
 import {barkparkConfig} from './config.ts'
 import {requireProductionDenial} from './e2e-isolation.ts'
-import {appTokenStatus, cancel, poll, revoke, start, type Polled, type Started} from './browser-sign-in.ts'
+import {appTokenStatus, CALL_MS, cancel, poll, revoke, start, type Polled, type Started} from './browser-sign-in.ts'
 
 export const COOKIE = 'bk_session'
 const MAX_AGE = 60 * 60 * 24 * 30
 
-type Session = {email: string; token: string; exp: number; kind?: 'app'}
+// `gen` is the signed-out list generation the session was sealed in (signed-out.ts); only the list's current generation
+// passes. Compatibility rule: a cookie sealed before generations has no `gen` and counts as generation 0, so it stays
+// valid while the list is at generation 0 and is refused from the first bump on. A `gen` that is not a whole number of
+// 0 or more is refused.
+type Session = {email: string; token: string; exp: number; kind?: 'app'; gen?: number}
+const generationOf = (s: Session) => s.gen ?? 0
 export type Me = {email: string | null; replica: string} | null
 export type SignIn = {email: string; password: string; code?: string}
 type SignInResult = {ok: true} | {ok: false; mfa: boolean; message: string}
@@ -30,16 +36,44 @@ function sessionSecret(): string {
   return (secret = set || randomBytes(32).toString('base64url'))
 }
 
+let ended: {dir: string | undefined; list: SignedOut} | undefined
+function signedOut(): SignedOut {
+  const dir = process.env.BARKEVER_DATA_DIR?.trim() || undefined
+  if (!ended || ended.dir !== dir) ended = {dir, list: openSignedOut(dir)}
+  return ended.list
+}
+// Load the list when the server starts, so a corrupt list moves to its new generation before any new cookie is issued.
+if (process.env.BARKEVER_DATA_DIR?.trim()) signedOut()
+
+function sealedHere(raw: string | undefined): Session | undefined {
+  const s = raw ? unseal<Session>(raw, sessionSecret()) : undefined
+  return s && usableEmail(s.email) && usableToken(s.token) && Number.isSafeInteger(s.exp) && (s.gen === undefined || isGeneration(s.gen)) ? s : undefined
+}
+
+function opened(raw: string | undefined): Session | undefined {
+  const s = sealedHere(raw)
+  return s && s.exp * 1000 > Date.now() ? s : undefined
+}
+
 function readSession(): Session | undefined {
   const raw = getCookie(COOKIE)
-  const s = raw ? unseal<Session>(raw, sessionSecret()) : undefined
-  return s && usableEmail(s.email) && usableToken(s.token) && Number.isSafeInteger(s.exp) && s.exp * 1000 > Date.now() ? s : undefined
+  const s = opened(raw)
+  return s && !signedOut().refuses(raw!, s.exp, generationOf(s)) ? s : undefined
+}
+
+// A cookie this clock calls expired is handed to the list too: the clock may run ahead, and the list must see that clock
+// to move on when it goes back (signed-out.ts).
+const deleteCookie: typeof dropCookie = (name, options) => {
+  const raw = getCookie(name)
+  const s = name === COOKIE ? sealedHere(raw) : undefined
+  if (s) signedOut().add(raw!, s.exp, generationOf(s))
+  dropCookie(name, options)
 }
 
 export const sessionToken = () => readSession()?.token
 
 const auth = async (path: string, init: RequestInit = {}) =>
-  fetch(`${barkparkConfig().origin}/v1/auth${path}`, {...init, redirect: 'error', signal: AbortSignal.timeout(10_000)})
+  fetch(`${barkparkConfig().origin}/v1/auth${path}`, {...init, redirect: 'error', signal: AbortSignal.timeout(CALL_MS)})
 
 const replicaOf = (email: string | null) => replicaName(email, barkparkConfig().dataset)
 
@@ -47,6 +81,20 @@ export async function currentReplica(): Promise<string | null> {
   if (sharedToken()) return replicaOf(null)
   const s = readSession()
   return s ? replicaOf(s.email) : null
+}
+
+export type Moved = {moved: string | null}
+
+export async function movedFrom(replica: unknown): Promise<Moved | undefined> {
+  const current = await currentReplica()
+  return current !== null && replica === current ? undefined : {moved: current}
+}
+
+// For calls whose old client drops its queued work on any answer: a tab still running the code from before the replica
+// check names no replica, so it gets an error instead of {moved}, keeps what it queued and retries until it is reloaded.
+export async function movedOrStale(replica: unknown): Promise<Moved | undefined> {
+  if (typeof replica !== 'string') throw new Error('this tab runs older Barkever code; reload it')
+  return movedFrom(replica)
 }
 
 export async function whoAmI(): Promise<Me> {
@@ -88,7 +136,11 @@ export async function signIn({email, password, code}: SignIn): Promise<SignInRes
 }
 
 function keep(s: Omit<Session, 'exp'>) {
-  const session: Session = {...s, exp: Math.floor(Date.now() / 1000) + MAX_AGE}
+  // The list must be open before a cookie is issued, so the cookie carries the generation the list is at (a corrupt list
+  // has moved to its new one by then). A new session lives MAX_AGE from now and never longer: nothing on the list can
+  // stretch it.
+  const gen = signedOut().generation()
+  const session: Session = {...s, exp: Math.floor(Date.now() / 1000) + MAX_AGE, gen}
   setCookie(COOKIE, seal(session, sessionSecret()), {httpOnly: true, sameSite: 'lax', secure: import.meta.env.PROD, path: '/', maxAge: MAX_AGE})
 }
 
@@ -98,10 +150,22 @@ export const cancelInBrowser = (flow: string): BrowserStep => cancel(flow)
 
 export const pollInBrowser = (flow: string): Promise<BrowserStep> => poll(flow, (email, token) => keep({email, token, kind: 'app'}))
 
-const endSession = (token: string) => auth('/logout', {method: 'DELETE', headers: {authorization: `Bearer ${token}`}}).catch(() => undefined)
+const failure = (e: unknown) => (e instanceof Error ? e.name : 'error')
 
+const endSession = (token: string): Promise<string | undefined> =>
+  auth('/logout', {method: 'DELETE', headers: {authorization: `Bearer ${token}`}}).then((res) => (void res.body?.cancel(), res.ok ? undefined : `HTTP ${res.status}`), failure)
+
+// The longest the sign-out answer can wait for Barkpark: the logout and the revoke each abort
+// after this. ui/sign-out.ts POST_LIMIT_MS (25 s) must stay clearly above it, so a hung
+// Barkpark still lets the cookie deletion reach the browser.
+export const UPSTREAM_ABORT_MS = CALL_MS
+
+// The answer waits until Barkpark has ended the session (or refused, failed or aborted), so the
+// 303 never goes out while the sealed cookie's token still works at Barkpark.
 export async function signOut() {
   const s = readSession()
   deleteCookie(COOKIE, {path: '/'})
-  if (s) await (s.kind === 'app' ? revoke(s.token) : endSession(s.token))
+  if (!s) return
+  const why = await (s.kind === 'app' ? revoke(s.token) : endSession(s.token))
+  if (why) console.warn(`[session] sign-out: this browser is signed out, but Barkpark has not confirmed it ${s.kind === 'app' ? 'revoked the app token' : 'ended the session'} (${why})`)
 }

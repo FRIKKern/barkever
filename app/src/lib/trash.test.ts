@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {leaveNote, listOf, parseSearch, sameList, scopeName} from './scope.ts'
-import {emptyAsk, foreverAsk, linkedFrom, newestTrashed, split, withFresh} from './trash.ts'
+import {deletedLine, emptiedLine, emptyAsk, foreverAsk, linkedFrom, newestTrashed, nextInPlace, notDeletedLine, notRestoredLine, outLine, restoredLine, split, unsureDeletedLine, unsureRestoredLine, withFresh} from './trash.ts'
 import {toNote} from './note-docs.ts'
 import type {Note} from './model.ts'
 
@@ -78,4 +78,29 @@ test('Back from a trashed note opened by a link returns to Trash; Back from a no
   assert.equal(sameList({view: 'trash'}, {view: 'trash', n: 'a'}), true)
   assert.equal(sameList({}, {view: 'trash', n: 'a'}), false)
   assert.equal(sameList({view: 'tasks'}, {n: 'a'}), true)
+})
+
+test('after a row leaves Trash, the place moves to the next row still there, else the one before, else nowhere', () => {
+  const before = ['a', 'b', 'c', 'd']
+  assert.equal(nextInPlace(before, 'b', ['a', 'c', 'd']), 'c')
+  assert.equal(nextInPlace(before, 'b', ['a', 'd']), 'd')
+  assert.equal(nextInPlace(before, 'd', ['a', 'b', 'c']), 'c')
+  assert.equal(nextInPlace(before, 'c', ['a']), 'a')
+  assert.equal(nextInPlace(before, 'a', []), undefined)
+  assert.equal(nextInPlace(before, 'x', ['c', 'd']), 'c')
+})
+
+test('Trash says what each action did, naming untitled notes, and says when this device could not do it', () => {
+  assert.equal(restoredLine(note('a', {title: 'Harbour plan'})), 'Restored “Harbour plan”.')
+  assert.equal(deletedLine(note('a', {title: ''})), 'Deleted “Untitled” forever.')
+  assert.equal(notRestoredLine(note('a', {title: 'Harbour plan'})), 'Couldn’t restore “Harbour plan” on this device.')
+  assert.equal(notDeletedLine(note('a', {title: 'Harbour plan'})), 'Couldn’t delete “Harbour plan” on this device.')
+  assert.equal(emptiedLine(1, 0), 'Deleted 1 note forever.')
+  assert.equal(emptiedLine(3, 0), 'Deleted 3 notes forever.')
+  assert.equal(emptiedLine(1, 2), 'Couldn’t delete 2 notes on this device.')
+  assert.equal(emptiedLine(1, 1, 1), 'Couldn’t tell whether 2 notes were deleted.')
+  assert.equal(emptiedLine(0, 0, 1), 'Couldn’t tell whether 1 note was deleted.')
+  assert.equal(unsureRestoredLine(note('a', {title: 'Harbour plan'})), 'Couldn’t tell whether “Harbour plan” was restored.')
+  assert.equal(unsureDeletedLine(note('a', {title: ''})), 'Couldn’t tell whether “Untitled” was deleted.')
+  assert.equal(outLine(note('a', {title: 'Harbour plan'})), '“Harbour plan” is no longer in Trash.')
 })

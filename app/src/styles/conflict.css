@@ -13,7 +13,7 @@
 .kb-col .blocks { --bp-body-size: var(--fs-s); --bp-body-lh: var(--lh-ui); }
 .kb-col .blocks [data-block-id] { margin: 0 0 var(--sp-1); color: var(--c-text-2); overflow-wrap: anywhere; }
 .kb-col .blocks .wl { white-space: normal; }
-.keep-both .clash, .kb-col .blocks [data-clash] { background: var(--c-mark); border-radius: var(--r-s); color: var(--c-text); }
+.keep-both .clash, .kb-col .blocks [data-clash] { background: var(--c-mark); border-radius: var(--r-s); color: var(--c-text); box-shadow: -2px 0 0 var(--c-warn-fg); }
 .kb-acts { display: flex; gap: var(--sp-1); margin-top: var(--sp-2); }
 .kb-act { font-size: var(--fs-xs); color: var(--c-text-2); padding: var(--sp-hair) var(--sp-2); border-radius: var(--r-s); border: 1px solid var(--c-border-soft); }
 .kb-act:hover { background: var(--c-hover); color: var(--c-text); }

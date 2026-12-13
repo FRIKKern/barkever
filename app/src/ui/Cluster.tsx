@@ -1,19 +1,22 @@
 import {useMemo, useState, type KeyboardEvent} from 'react'
 import {useNavigate} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {CLUSTER, clusterLabels, layoutCluster} from '../lib/cluster-layout'
 import {curve} from '../lib/mini-map'
 import {UNTITLED, type Note} from '../lib/model'
 import type {Search} from '../lib/scope'
+import {useSingleKeys} from './local-prefs'
 import type {World} from './world'
 
 export function Cluster({w, note}: {w: World; note: Note}) {
   const navigate = useNavigate()
   const [hover, setHover] = useState<string | null>(null)
+  const [keys] = useSingleKeys()
   const g = useMemo(() => layoutCluster(note.id, w.links), [note.id, w.links])
   const labels = useMemo(() => clusterLabels(g, w.links.title), [g, w.links])
   const at = new Map(g.nodes.map((n) => [n.id, n]))
   const near = new Set(hover ? [hover, ...g.edges.filter((e) => e.a === hover || e.b === hover).flatMap((e) => [e.a, e.b])] : [])
-  const open = (id: string) => navigate({to: '/', search: (prev: Search) => ({...prev, n: id})})
+  const open = (id: string) => navigate({to: '/', search: (prev: Search) => ({...prev, n: id}), ...opensNote})
   const openMap = () => navigate({to: '/', search: (prev: Search): Search => ({...prev, view: 'map'})})
   const press = (id: string) => (e: KeyboardEvent) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), open(id))
 
@@ -64,8 +67,8 @@ export function Cluster({w, note}: {w: World; note: Note}) {
         <span>
           {g.nodes.length - 1} within two links{g.more > 0 && ` · ${g.more} more on the map`}
         </span>
-        <button className="btn" onClick={openMap} data-testid="cluster-open-map">
-          Open the map <kbd>M</kbd>
+        <button className="btn" onClick={openMap} aria-keyshortcuts={keys ? 'M' : undefined} data-testid="cluster-open-map">
+          Open the map {keys && <kbd aria-hidden="true">M</kbd>}
         </button>
       </div>
     </div>

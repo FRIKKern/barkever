@@ -1,5 +1,6 @@
 import {forwardRef, useImperativeHandle, useRef} from 'react'
 import {Link} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {summary} from '../lib/board'
 import {recorded} from '../lib/saver'
 import {tick} from '../replica/local'
@@ -40,7 +41,7 @@ export const Board = forwardRef<BoardHandle, Props>(function Board({w, onMenu}, 
               </div>
               {col.cards.map((card) => (
                 <div key={`${card.note}/${card.block}`} className="card" data-testid="task-card">
-                  <Link className="card-t" to="/" search={{n: card.note}}>
+                  <Link className="card-t" to="/" search={{n: card.note}} {...opensNote}>
                     {card.title}
                   </Link>
                   {card.tasks.map((t, i) => (
@@ -48,7 +49,7 @@ export const Board = forwardRef<BoardHandle, Props>(function Board({w, onMenu}, 
                       <button type="button" className="cb" role="checkbox" aria-checked={t.done} aria-label={t.text} onClick={() => void recorded(card.note, tick(card.note, t.box))}>
                         <i />
                       </button>
-                      <Link className="tl" to="/" search={{n: card.note, line: t.line}} title="Open at this line" data-testid="task">
+                      <Link className="tl" to="/" search={{n: card.note, line: t.line}} {...opensNote} title="Open at this line" data-testid="task">
                         <span className="tt">{t.text}</span>
                         <span className="go" aria-hidden>
                           ↗ line

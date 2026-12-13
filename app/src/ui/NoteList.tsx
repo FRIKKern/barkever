@@ -6,9 +6,12 @@ import {scopeName, withOpenAt, type Search} from '../lib/scope'
 import {terms, type Found} from '../lib/search'
 import {groups} from '../lib/versions'
 import {when} from '../lib/when'
+import {useDay} from './day-clock'
 import {useLeave} from './history'
 import {Icon} from './icons'
+import {opensNote} from './note-place'
 import {ImportLine, ListFiles, useDropFiles} from './ListFiles'
+import {useSingleKeys} from './local-prefs'
 import {useImport} from './markdown-files'
 import type {World} from './world'
 
@@ -33,6 +36,7 @@ type Props = {w: World; s: Search; found: Found; onMenu: () => void; onNew: (() 
 
 export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, found, onMenu, onNew, onOpen}, handle) {
   const {marks: words} = found
+  useDay()
   const navigate = useNavigate()
   const searchRef = useRef<HTMLInputElement>(null)
   const menuRef = useRef<HTMLButtonElement>(null)
@@ -66,26 +70,35 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
     if (row && step) (e.preventDefault(), (row[step] as HTMLElement | null)?.focus())
     else if (row && e.key === 'Enter') {
       e.preventDefault()
-      navigate({to: '/', search: {...s, n: row.dataset.noteId}})
+      navigate({to: '/', search: {...s, n: row.dataset.noteId}, ...opensNote})
       onOpen(row.dataset.noteId!)
     }
   }
   const [q, setQ] = useState(s.q ?? '')
-  useEffect(() => setQ(s.q ?? ''), [s.q])
+  const [keys] = useSingleKeys()
+  const sent = useRef<string[]>([])
+  useEffect(() => {
+    const now = s.q ?? ''
+    const at = sent.current.indexOf(now)
+    sent.current = at === -1 ? [] : sent.current.slice(at + 1)
+    if (at === -1) setQ(now)
+  }, [s.q])
   const query = s.q?.trim() ?? ''
   const searching = terms(query).length > 0
   const count = `${notes.length} note${notes.length === 1 ? '' : 's'}`
   const noMatches = `Nothing matches “${query}”.`
   const result = notes.length ? `${count} match${notes.length === 1 ? 'es' : ''} “${query}”.` : noMatches
   const [announcement, setAnnouncement] = useState({text: '', alternate: false})
+  const latest = useRef(result)
+  latest.current = result
   useEffect(() => {
     if (q !== (s.q ?? '')) return
     if (!searching) return setAnnouncement((previous) => previous.text ? {...previous, text: ''} : previous)
     const timer = setTimeout(() => {
-      setAnnouncement((previous) => ({text: result, alternate: !previous.alternate}))
+      setAnnouncement((previous) => ({text: latest.current, alternate: !previous.alternate}))
     }, ANNOUNCE_AFTER_MS)
     return () => clearTimeout(timer)
-  }, [q, s.q, searching, result])
+  }, [q, s.q, searching])
   const scopeDot = !searching && s.nb
   const {shown, more} = useShown(notes, s, rowsRef)
   const re = useMemo(() => marker(words), [words])
@@ -93,6 +106,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
   const drop = useDropFiles(io)
   const setQuery = (v: string) => {
     setQ(v)
+    sent.current.push(v)
     navigate({to: '/', search: (prev: Search) => ({...prev, q: v || undefined}), replace: true})
   }
   const clearSearch = () => {
@@ -132,6 +146,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
               autoComplete="off"
               spellCheck={false}
               aria-label="Search notes"
+              aria-keyshortcuts={keys ? '/' : undefined}
               value={q}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onSearchKeys}
@@ -139,7 +154,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
             />
           </label>
           {q && <button type="button" className="icon-btn search-clear" aria-label="Clear search" onClick={clearSearch}>×</button>}
-          <kbd aria-hidden>/</kbd>
+          {keys && <kbd aria-hidden="true">/</kbd>}
         </div>
       </div>
       <div className="list-h" data-testid="list-head">
@@ -153,12 +168,12 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
       <div className="search-status" role="status" aria-atomic="true">{announcement.alternate ? announcement.text : ''}</div>
       <ImportLine io={io} />
       <div className="rows" role={shown.length ? 'listbox' : undefined} aria-label={shown.length ? 'Notes' : undefined} ref={rowsRef} onKeyDown={onKeys}>
-        {notes.length === 0 && <div className="empty">{searching ? noMatches : 'No notes here yet. Press N to write one.'}</div>}
+        {notes.length === 0 && <div className="empty">{searching ? noMatches : keys ? 'No notes here yet. Press N to write one.' : 'No notes here yet.'}</div>}
         {shown.map((n) => {
           const d = w.links.degree(n.id)
           const nb = w.shelf.byId.get(n.notebook ?? '')
           return (
-            <Link key={n.id} to="/" search={{...s, n: n.id}} className={`row${n.id === s.n ? ' sel' : ''}`} role="option" aria-selected={n.id === s.n} tabIndex={n.id === active ? 0 : -1} onFocus={() => setCursor(n.id)} data-testid="note-row" data-note-id={n.id}>
+            <Link key={n.id} to="/" search={{...s, n: n.id}} {...opensNote} className={`row${n.id === s.n ? ' sel' : ''}`} role="option" aria-selected={n.id === s.n} tabIndex={n.id === active ? 0 : -1} onFocus={() => setCursor(n.id)} data-testid="note-row" data-note-id={n.id}>
               <div className="row-top">
                 <span className={`row-title${n.title ? '' : ' untitled'}`} data-testid="note-title">
                   {highlight(n.title || UNTITLED, re)}

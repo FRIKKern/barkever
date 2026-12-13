@@ -11,3 +11,9 @@
 .bar { height: var(--h-bar); flex: none; display: flex; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-3) 0 var(--sp-4); border-bottom: 1px solid var(--c-border); }
 .mhead { display: none; }
 .behind { display: contents; }
+.notices { position: fixed; z-index: 35; left: 50%; bottom: var(--sp-5); transform: translateX(-50%); width: max-content; max-width: calc(100vw - 2 * var(--sp-4)); display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); pointer-events: none; }
+.notices > * { pointer-events: auto; max-width: 100%; }
+.make-failed { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-4); border-radius: var(--r-l); background: var(--c-raised); border: 1px solid var(--c-border); box-shadow: var(--shadow-pop); font-size: var(--fs-m); color: var(--c-text); }
+.make-failed .t { flex: 1 1 16em; min-width: 0; }
+.make-failed .btn { color: var(--c-accent); }
+.heard { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }

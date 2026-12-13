@@ -1,5 +1,5 @@
-import {useEffect, useRef, useState, type DragEvent} from 'react'
-import {exportNotebook, type Import} from './markdown-files'
+import {useEffect, useRef, useState, type DragEvent, type MouseEvent} from 'react'
+import {importLines, type Import} from './markdown-files'
 import {Icon} from './icons'
 import type {World} from './world'
 
@@ -20,7 +20,7 @@ export function ListFiles({w, nb, io}: {w: World; nb?: string; io: Import}) {
         <Icon name="upload" />
       </button>
       {nb && (
-        <button className="icon-btn" onClick={() => exportNotebook(nb, w)} title="Export notebook" aria-label="Export notebook" data-testid="export-notebook">
+        <button className="icon-btn" onClick={() => io.exportNotebook(nb)} title="Export notebook" aria-label="Export notebook" data-testid="export-notebook">
           <Icon name="download" />
         </button>
       )}
@@ -28,15 +28,42 @@ export function ListFiles({w, nb, io}: {w: World; nb?: string; io: Import}) {
   )
 }
 
-export const ImportLine = ({io}: {io: Import}) =>
-  io.line && (
-    <div className="import-line" role="status" data-testid="import-line">
-      <span>{io.line}</span>
-      <button className="icon-btn" onClick={io.clear} aria-label="Dismiss">
-        ×
-      </button>
-    </div>
+const backTo = (testid: string) => (e: MouseEvent<HTMLButtonElement>) =>
+  e.currentTarget.closest('section')?.querySelector<HTMLElement>(`[data-testid="${testid}"]`)?.focus()
+
+export function ImportLine({io}: {io: Import}) {
+  const {head, files} = importLines(io.state)
+  const {exported, busy} = io.state
+  return (
+    <>
+      <div className={head ? 'import-line' : undefined} data-testid={head ? 'import-line' : undefined}>
+        <div className="import-say" role="status">
+          {head && <span>{head}</span>}
+          {files.length > 0 && (
+            <ul>
+              {files.map((line, i) => (
+                <li key={i} data-testid="import-file">{line}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+        {head && !busy && (
+          <button className="icon-btn" onClick={(e) => (backTo('import-markdown')(e), io.clear())} aria-label="Dismiss import message">
+            ×
+          </button>
+        )}
+      </div>
+      <div className={exported ? 'import-line' : undefined} data-testid={exported ? 'export-line' : undefined}>
+        <div className="import-say" role="status">{exported}</div>
+        {exported && (
+          <button className="icon-btn" onClick={(e) => (backTo('export-notebook')(e), io.clearExport())} aria-label="Dismiss export message">
+            ×
+          </button>
+        )}
+      </div>
+    </>
   )
+}
 
 const carriesFiles = (e: DragEvent | globalThis.DragEvent) => !!e.dataTransfer?.types.includes('Files')
 

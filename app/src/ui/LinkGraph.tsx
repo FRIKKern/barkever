@@ -1,5 +1,6 @@
-import {useMemo, useRef, useState, type KeyboardEvent} from 'react'
+import {useId, useMemo, useRef, useState, type KeyboardEvent} from 'react'
 import {useNavigate} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {edgePath, GRAPH, layoutGraph, wrapLabel} from '../lib/graph-layout'
 import {snippet, UNTITLED, type Note} from '../lib/model'
 import type {Search} from '../lib/scope'
@@ -7,12 +8,13 @@ import {sizePx} from '../styles/tokens'
 import type {World} from './world'
 
 type Tip = {id: string; left: number; top: number}
-type Props = {w: World; note: Note; hover: string | null; onHover: (id: string | null) => void}
+type Props = {w: World; note: Note; hover: string | null; onHover: (id: string | null) => void; onOpen?: (id: string) => void}
 
 const TIP_W = sizePx('w-tip')
 
-export function LinkGraph({w, note, hover, onHover}: Props) {
+export function LinkGraph({w, note, hover, onHover, onOpen}: Props) {
   const navigate = useNavigate()
+  const tipId = useId()
   const wrap = useRef<HTMLDivElement>(null)
   const [tip, setTip] = useState<Tip | null>(null)
   const g = useMemo(() => layoutGraph(note.id, w.links), [note.id, w.links])
@@ -26,15 +28,19 @@ export function LinkGraph({w, note, hover, onHover}: Props) {
     if (id !== note.id) setTip({id, left: Math.min(Math.max(dot.left - box.left - TIP_W / 2 + dot.width / 2, 8), box.width - TIP_W - 8), top: dot.bottom - box.top + 34})
   }
   const leave = () => (onHover(null), setTip(null))
-  const open = (id: string) => (leave(), navigate({to: '/', search: (prev: Search) => ({...prev, n: id})}))
+  const open = (id: string) => (leave(), onOpen?.(id), navigate({to: '/', search: (prev: Search) => ({...prev, n: id}), ...opensNote}))
   const button = (id: string, label: string) => ({
     role: 'button',
     tabIndex: 0,
     'aria-label': label,
+    'aria-describedby': tip?.id === id ? tipId : undefined,
     onFocus: (e: {currentTarget: SVGGElement}) => enter(id, e.currentTarget),
     onBlur: leave,
     onClick: () => open(id),
-    onKeyDown: (e: KeyboardEvent) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), open(id)),
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && tip) (e.preventDefault(), setTip(null))
+      else if (e.key === 'Enter' || e.key === ' ') (e.preventDefault(), open(id))
+    },
   })
   const tipNote = tip && w.links.byId.get(tip.id)
 
@@ -98,7 +104,7 @@ export function LinkGraph({w, note, hover, onHover}: Props) {
         )}
       </svg>
       {tip && tipNote && (
-        <div className="tip" style={{left: tip.left, top: tip.top}} data-testid="graph-tip">
+        <div className="tip" id={tipId} style={{left: tip.left, top: tip.top}} data-testid="graph-tip">
           <span className="nbline">
             <span className="dot" style={{background: w.shelf.colour(tipNote.notebook)}} />
             {w.shelf.path(tipNote.notebook).join(' › ')} · {w.links.degree(tipNote.id)} link{w.links.degree(tipNote.id) === 1 ? '' : 's'}
