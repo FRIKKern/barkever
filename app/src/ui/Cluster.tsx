@@ -4,11 +4,13 @@ import {CLUSTER, clusterLabels, layoutCluster} from '../lib/cluster-layout'
 import {curve} from '../lib/mini-map'
 import {UNTITLED, type Note} from '../lib/model'
 import type {Search} from '../lib/scope'
+import {useSingleKeys} from './local-prefs'
 import type {World} from './world'
 
 export function Cluster({w, note}: {w: World; note: Note}) {
   const navigate = useNavigate()
   const [hover, setHover] = useState<string | null>(null)
+  const [keys] = useSingleKeys()
   const g = useMemo(() => layoutCluster(note.id, w.links), [note.id, w.links])
   const labels = useMemo(() => clusterLabels(g, w.links.title), [g, w.links])
   const at = new Map(g.nodes.map((n) => [n.id, n]))
@@ -65,7 +67,7 @@ export function Cluster({w, note}: {w: World; note: Note}) {
           {g.nodes.length - 1} within two links{g.more > 0 && ` · ${g.more} more on the map`}
         </span>
         <button className="btn" onClick={openMap} data-testid="cluster-open-map">
-          Open the map <kbd>M</kbd>
+          Open the map {keys && <kbd>M</kbd>}
         </button>
       </div>
     </div>

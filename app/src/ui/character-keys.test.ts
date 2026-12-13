@@ -18,10 +18,11 @@ import type {World} from './world.ts'
 
 const unregister = register({tsconfig: new URL('../../tsconfig.json', import.meta.url).pathname})
 const {useMakers} = await import('./makers.ts')
-const {capturesKey, plainKey, todayKey, GRACE_MS} = await import('./keys.ts')
+const {capturesKey, plainKey, todayKey, mapKey, opensPalette, setSingleKeys, singleKeysOn, GRACE_MS} = await import('./keys.ts')
+const {useSingleKeys} = await import('./local-prefs.ts')
 
 const win = new Window({url: 'http://localhost/', settings: {disableCSSFileLoading: true, disableJavaScriptEvaluation: true}})
-const globals = {window: win, document: win.document, navigator: win.navigator, HTMLElement: win.HTMLElement, Element: win.Element, Node: win.Node, Event: win.Event, KeyboardEvent: win.KeyboardEvent, MouseEvent: win.MouseEvent, IS_REACT_ACT_ENVIRONMENT: true}
+const globals = {window: win, document: win.document, navigator: win.navigator, HTMLElement: win.HTMLElement, Element: win.Element, Node: win.Node, Event: win.Event, KeyboardEvent: win.KeyboardEvent, MouseEvent: win.MouseEvent, localStorage: win.localStorage, IS_REACT_ACT_ENVIRONMENT: true}
 for (const [k, v] of Object.entries(globals)) Object.defineProperty(globalThis, k, {value: v, configurable: true, writable: true})
 after(() => win.happyDOM.close())
 
@@ -91,6 +92,7 @@ function mount(t: TestContext) {
     else if (todayKey(e) && seen.openToday) (e.preventDefault(), did.push('today'), seen.openToday())
     else if (plainKey(e, '/')) (e.preventDefault(), did.push('search'))
     else if (plainKey(e, 'm') && !e.repeat) (e.preventDefault(), did.push('map'))
+    else if (mapKey(e) !== undefined) (e.preventDefault(), did.push(`zoom ${e.key}`))
   }
   win.addEventListener('keydown', onKey as never)
   act(() => root.render(createElement(QueryClientProvider, {client: new QueryClient()}, createElement(RouterContextProvider, {router, children: createElement(Harness)}))))
@@ -201,4 +203,80 @@ test('T opens Today; «omorrow» typed before today’s note has focus does not 
   m.focus('row')
   assert.equal(m.type('m'), 'm')
   assert.deepEqual(m.did, ['today', 'map'])
+})
+
+// Single-key shortcuts can be turned off (WCAG 2.1.4 (a)). Off, no plain letter or map key does anything; ⌘ and Ctrl
+// shortcuts stay. The switch is kept on this device, like the AI switch.
+const LETTERS = 'TtMm/Nn'
+const MAP_KEYS = '+=-0'
+const mod = () => (/Mac|iPhone|iPad|iPod/.test(navigator.platform) ? {metaKey: true} : {ctrlKey: true})
+
+function Switch({seen}: {seen: {toggle?: () => void}}) {
+  seen.toggle = useSingleKeys()[1]
+  return null
+}
+
+function mountSwitch(t: TestContext) {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const seen: {toggle?: () => void} = {}
+  act(() => root.render(createElement(Switch, {seen})))
+  t.after(() => act(() => root.unmount()))
+  return seen
+}
+
+const fresh = (t: TestContext) => {
+  localStorage.clear()
+  setSingleKeys(true)
+  t.after(() => (localStorage.clear(), setSingleKeys(true)))
+}
+
+test('single-key shortcuts off: each letter and each map key does nothing', async (t) => {
+  fresh(t)
+  const m = mount(t)
+  const sw = mountSwitch(t)
+  act(() => sw.toggle!())
+  assert.equal(singleKeysOn(), false)
+  m.focus('row')
+  for (const key of LETTERS + MAP_KEYS) assert.equal(m.type(key), '', `${key} was taken as a shortcut with single-key shortcuts off`)
+  assert.deepEqual(m.did, [])
+  assert.equal(m.days.length + m.notes.length, 0)
+})
+
+test('single-key shortcuts off: ⌘ or Ctrl shortcuts still work', (t) => {
+  fresh(t)
+  setSingleKeys(false)
+  const key = (k: string) => new win.KeyboardEvent('keydown', {key: k, ...mod()}) as unknown as KeyboardEvent
+  assert.ok(capturesKey(key('n')), '⌘N / Ctrl+N stopped making a note')
+  assert.ok(opensPalette(key('k')), '⌘K / Ctrl+K stopped opening Go to')
+})
+
+test('single-key shortcuts on, the default: letters and map keys work as before', async (t) => {
+  fresh(t)
+  const m = mount(t)
+  mountSwitch(t)
+  assert.equal(singleKeysOn(), true)
+  m.focus('row')
+  assert.equal(m.type('/m') + m.type(MAP_KEYS), '/m' + MAP_KEYS)
+  assert.equal(m.type('t'), 't')
+  m.days[0].resolve()
+  await settle()
+  m.focus('title')
+  m.focus('row')
+  assert.equal(m.type('n'), 'n')
+  assert.deepEqual(m.did, ['search', 'map', 'zoom +', 'zoom =', 'zoom -', 'zoom 0', 'today', 'new'])
+})
+
+test('single-key shortcuts off stays off after a reload, and on again after a reload', (t) => {
+  fresh(t)
+  const first = mountSwitch(t)
+  act(() => first.toggle!())
+  setSingleKeys(true)
+  mountSwitch(t)
+  assert.equal(singleKeysOn(), false, 'off was not kept')
+  act(() => first.toggle!())
+  setSingleKeys(false)
+  mountSwitch(t)
+  assert.equal(singleKeysOn(), true, 'on again was not kept')
 })

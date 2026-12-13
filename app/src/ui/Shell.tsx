@@ -16,7 +16,7 @@ import {recorded} from '../lib/saver'
 import {Board, type BoardHandle} from './Board'
 import {Editor} from './Editor'
 import {useBackStep, useLeave, useLeaveView} from './history'
-import {useRail} from './local-prefs'
+import {useRail, useSingleKeys} from './local-prefs'
 import {MapEmpty} from './MapEmpty'
 import {NoteList, type ListHandle} from './NoteList'
 import {NotesMap} from './NotesMap'
@@ -37,6 +37,7 @@ export function Shell({s}: {s: Search}) {
   const reach = useReach()
   const localCopy = useLocalCopy() && reach === 'online'
   const [rail, toggleRail] = useRail()
+  useSingleKeys()
   const [drawer, setDrawer] = useState(false)
   const [focusTitle, setFocusTitle] = useState<{id: string}>()
   const [focusBody, setFocusBody] = useState<{id: string}>()

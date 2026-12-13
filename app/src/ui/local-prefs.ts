@@ -1,9 +1,11 @@
 import {useCallback, useEffect, useState, useSyncExternalStore} from 'react'
 import {bridge} from '../lib/ask'
 import {THEME_KEY} from '../styles/tokens'
+import {setSingleKeys} from './keys'
 
 const RAIL_KEY = 'barkever.rail'
 const AI_KEY = 'barkever.ai'
+const SINGLE_KEYS_KEY = 'barkever.single-keys'
 
 const read = (k: string) => {
   try {
@@ -39,23 +41,28 @@ export function useRail(): [boolean | null, () => void] {
   return [rail, toggle]
 }
 
-const aiWatchers = new Set<() => void>()
-let aiOn = true
-
-const setAiOn = (on: boolean) => {
-  aiOn = on
-  void bridge()?.setAi(on)
-  aiWatchers.forEach((w) => w())
+// A switch that is on unless this device turned it off. Kept in localStorage, like the theme and the rail: it works
+// offline and is not tied to the account.
+function onUnlessOff(key: string, apply: (on: boolean) => void) {
+  const watchers = new Set<() => void>()
+  let on = true
+  const set = (v: boolean) => {
+    on = v
+    apply(v)
+    watchers.forEach((w) => w())
+  }
+  const watch = (w: () => void) => (watchers.add(w), () => void watchers.delete(w))
+  return function useSwitch(): [boolean, () => void] {
+    const shown = useSyncExternalStore(watch, () => on, () => true)
+    useEffect(() => set(read(key) !== 'off'), [])
+    const toggle = useCallback(() => {
+      write(key, on ? 'off' : 'on')
+      set(!on)
+    }, [])
+    return [shown, toggle]
+  }
 }
 
-const watchAi = (w: () => void) => (aiWatchers.add(w), () => void aiWatchers.delete(w))
+export const useAi = onUnlessOff(AI_KEY, (on) => void bridge()?.setAi(on))
 
-export function useAi(): [boolean, () => void] {
-  const on = useSyncExternalStore(watchAi, () => aiOn, () => true)
-  useEffect(() => setAiOn(read(AI_KEY) !== 'off'), [])
-  const toggle = useCallback(() => {
-    write(AI_KEY, aiOn ? 'off' : 'on')
-    setAiOn(!aiOn)
-  }, [])
-  return [on, toggle]
-}
+export const useSingleKeys = onUnlessOff(SINGLE_KEYS_KEY, setSingleKeys)

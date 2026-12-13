@@ -33,15 +33,27 @@ export function textComing(): (opened: boolean) => void {
 // Keys here are text, not shortcuts: focus is in a text field, or on its way to one.
 export const forText = (t: EventTarget | null) => !!waiting || typingIn(t)
 
+// Single-key shortcuts can be turned off in the sidebar (WCAG 2.1.4). Off, a plain letter or map key does nothing;
+// shortcuts with ⌘ or Ctrl stay.
+let single = true
+export const singleKeysOn = () => single
+export const setSingleKeys = (on: boolean) => void (single = on)
+const bare = (t: EventTarget | null) => single && !forText(t)
+
 export const primaryKey = (e: KeyboardEvent) => (onMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)
 
 export function capturesKey(e: KeyboardEvent): boolean {
   if (e.key.toLowerCase() !== 'n' || e.altKey || e.repeat) return false
-  return e.metaKey || e.ctrlKey ? primaryKey(e) && !e.shiftKey : !forText(e.target)
+  return e.metaKey || e.ctrlKey ? primaryKey(e) && !e.shiftKey : bare(e.target)
 }
 
 export const opensPalette = (e: KeyboardEvent) => e.key.toLowerCase() === 'k' && primaryKey(e) && !e.altKey && !e.shiftKey
 
-export const plainKey = (e: KeyboardEvent, key: string) => e.key === key && !e.metaKey && !e.ctrlKey && !e.altKey && !forText(e.target)
+export const plainKey = (e: KeyboardEvent, key: string) => e.key === key && !e.metaKey && !e.ctrlKey && !e.altKey && bare(e.target)
 
 export const todayKey = (e: KeyboardEvent) => e.key.toLowerCase() === 't' && !e.shiftKey && !e.repeat && plainKey(e, e.key)
+
+const ZOOM = new Map([['+', 1], ['=', 1], ['-', -1], ['0', 0]])
+
+// The map's zoom step for a plain key: 1 in, -1 out, 0 to fit all.
+export const mapKey = (e: KeyboardEvent) => (plainKey(e, e.key) ? ZOOM.get(e.key) : undefined)

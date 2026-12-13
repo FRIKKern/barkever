@@ -5,7 +5,8 @@ import {curve} from '../lib/mini-map'
 import type {Search} from '../lib/scope'
 import {sizePx} from '../styles/tokens'
 import {Icon} from './icons'
-import {forText} from './keys'
+import {forText, mapKey} from './keys'
+import {useSingleKeys} from './local-prefs'
 import {MapCard} from './MapCard'
 import {clampStep, useGestures, zoomAt, type View} from './map-gestures'
 import type {World} from './world'
@@ -56,6 +57,7 @@ export function NotesMap({w, onLeave, from, onNew, none}: Props) {
   const svg = useRef<SVGSVGElement>(null)
   const map = useMemo(() => layoutNotesMap(w.lib, w.links), [w.lib, w.links])
   const [size, setSize] = useState<Size | null>(null)
+  const [keys] = useSingleKeys()
   const [view, setView] = useState<View | null>(null)
   const [hover, setHover] = useState<string | null>(null)
   const [focus, setFocus] = useState<string | null>(from ?? null)
@@ -92,10 +94,10 @@ export function NotesMap({w, onLeave, from, onNew, none}: Props) {
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (forText(e.target) || e.metaKey || e.ctrlKey || e.altKey) return
-      if (e.key === 'Escape') (e.preventDefault(), onLeave())
-      else if (e.key === '+' || e.key === '=') zoomBy(1)
-      else if (e.key === '-') zoomBy(-1)
-      else if (e.key === '0') fitAll()
+      if (e.key === 'Escape') return void (e.preventDefault(), onLeave())
+      const step = mapKey(e)
+      if (step === 0) fitAll()
+      else if (step) zoomBy(step)
     }
     addEventListener('keydown', onKey)
     return () => removeEventListener('keydown', onKey)
@@ -170,10 +172,10 @@ export function NotesMap({w, onLeave, from, onNew, none}: Props) {
     </button>
   )
   const newNote = onNew && (
-    <button ref={make} className="btn map-new" onClick={onNew} aria-keyshortcuts="N" aria-describedby={hollow ? WHY : undefined} data-testid="map-new">
+    <button ref={make} className="btn map-new" onClick={onNew} aria-keyshortcuts={keys ? 'N' : undefined} aria-describedby={hollow ? WHY : undefined} data-testid="map-new">
       <Icon name="plus" />
       <span className="map-new-t">New note</span>
-      <kbd aria-hidden>N</kbd>
+      {keys && <kbd aria-hidden>N</kbd>}
     </button>
   )
   if (hollow)
