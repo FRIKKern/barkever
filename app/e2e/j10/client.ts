@@ -36,9 +36,9 @@ export async function readReplica(page: Page): Promise<Replica> {
 export async function signIn(page: Page) {
   await page.goto('/')
   await expect(page).toHaveURL(/\/sign-in/)
-  await page.getByLabel('Email').fill(ACCOUNT.email)
-  await page.getByLabel('Password').fill(ACCOUNT.password)
-  await page.getByRole('button', {name: 'Sign in'}).click()
+  await page.getByLabel('Email', {exact: true}).fill(ACCOUNT.email)
+  await page.getByLabel('Password', {exact: true}).fill(ACCOUNT.password)
+  await page.getByRole('button', {name: 'Sign in', exact: true}).click()
   await expect(page.getByTestId('note-row').first()).toBeVisible({timeout: 20_000})
 }
 
