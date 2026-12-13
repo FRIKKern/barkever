@@ -66,6 +66,8 @@ test('an open app keeps its notes through an outage and opens another note from 
   await serve('a')
   const page = await context.newPage()
   await loadOnline(page)
+  // The second note opens from this device only once the worker has kept the editor (sw.ts fill()); stopping first raced it.
+  await expect.poll(() => kept(page)).toMatchObject({controlled: true, editor: true})
   await stop()
   await context.setOffline(true)
   await expect(page.getByTestId('offline')).toHaveText(/^Offline\./)
