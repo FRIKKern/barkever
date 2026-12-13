@@ -203,25 +203,38 @@ test('Try again pressed twice while the first is still writing writes once and s
   await m.done()
 })
 
-test('an older New note that lands late does not hide a newer one that failed', async () => {
+test('a New note that lands late does not hide a Try again that failed after it started', async () => {
   hush()
   const io = fake()
   const answer = gated(io)
   const m = mount(io)
   act(() => m.seen.capture!())
+  await settle()
   act(() => m.seen.capture!())
   await settle()
-  assert.equal(io.notes.length, 2)
-  await answer(false, 1)
-  assert.ok(m.q('make-failed'), 'the newer note failed')
-  await answer(true)
-  assert.ok(m.q('make-failed'), 'the older note landing late does not take the newer failure off the screen')
-  assert.equal(m.at(), io.notes[0], 'the older note still opens')
+  assert.equal(io.notes.join(), io.notes[0], 'a second press while the first is in flight does nothing')
+  await answer(false)
+  assert.ok(m.q('make-failed'), 'the first note failed')
+  const a = io.notes[0]
+
+  act(() => m.seen.capture!())
+  await settle()
+  const b = io.notes[1]
+  assert.equal(b !== a, true, 'once the first has answered, New note makes a new note')
   act(() => m.q('make-retry')!.click())
   await settle()
-  assert.deepEqual(io.notes.slice(2), [io.notes[1]], 'Try again is for the newer note')
+  assert.equal(io.notes.join(), [a, b, a].join(), 'Try again for the first note writes while the new one is still writing')
+  await answer(false, 1)
+  assert.ok(m.q('make-failed'), 'the retry failed again')
   await answer(true)
-  assert.equal(m.q('make-failed'), null, 'the newer note landing clears it')
+  assert.ok(m.q('make-failed'), 'the new note landing late does not take the retry’s failure off the screen')
+  assert.equal(m.at(), b, 'the new note still opens')
+
+  act(() => m.q('make-retry')!.click())
+  await settle()
+  assert.equal(io.notes.slice(3).join(), a, 'Try again is still for the first note')
+  await answer(true)
+  assert.equal(m.q('make-failed') === null, true, 'its own retry landing clears it')
   await m.done()
 })
 
