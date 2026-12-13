@@ -2,15 +2,19 @@ import assert from 'node:assert/strict'
 import {registerHooks} from 'node:module'
 import {test, type TestContext} from 'node:test'
 
+const session = 'data:text/javascript,' + encodeURIComponent(`
+  export const sessionToken = () => "fixture-session", sharedToken = () => false
+  export const movedFrom = async (replica) => replica === "fixture-replica" ? undefined : {moved: "fixture-replica"}
+`)
 const hooks = registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === './session' && context.parentURL?.endsWith('/server/barkpark.ts')) {
-      return {url: 'data:text/javascript,export const sessionToken = () => "fixture-session", sharedToken = () => false', shortCircuit: true}
+    if (specifier === './session' && /\/server\/(barkpark|sync)\.ts$/.test(context.parentURL ?? '')) {
+      return {url: session, shortCircuit: true}
     }
     return next(/^\.\/[a-z-]+$/.test(specifier) ? `${specifier}.ts` : specifier, context)
   },
 })
-const {counts, docsById, manifest, mutate} = await import('./sync.ts')
+const {counts, docsById, listen, manifest, mutate} = await import('./sync.ts')
 hooks.deregister()
 
 const note = {_id: 'packing', _type: 'note', _rev: 'r1'}
@@ -84,4 +88,18 @@ test('a null or malformed refusal preserves its HTTP status for retry and confli
   backend(t, Response.json(null, {status: 412}), Response.json({error: {code: 7}}, {status: 429}))
   assert.deepEqual(await mutate([create]), {status: 412, docs: [], error: 'http 412'})
   assert.deepEqual(await mutate([create]), {status: 429, docs: [], error: 'http 429'})
+})
+
+test('a stream asked for with another account’s replica key never opens Barkpark’s stream and names the account instead', async (t) => {
+  const calls = backend(t, new Response('event: welcome\ndata: {}\n\n'))
+  for (const replica of ['someone-else', null]) {
+    const refused = await listen('10', replica, new AbortController().signal)
+    assert.equal(refused.headers.get('content-type'), 'text/event-stream')
+    assert.equal(await refused.text(), 'event: moved\ndata: {"moved":"fixture-replica"}\n\n')
+  }
+  assert.equal(calls.callCount(), 0)
+  const opened = await listen('10', 'fixture-replica', new AbortController().signal)
+  assert.match(await opened.text(), /welcome/)
+  assert.equal(calls.callCount(), 1)
+  assert.equal(new Headers(calls.calls[0].arguments[1]?.headers).get('last-event-id'), '10')
 })

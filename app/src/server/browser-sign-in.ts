@@ -33,6 +33,7 @@ const usableToken = (v: unknown): v is string => typeof v === 'string' && /^[a-z
 const MAC_ONLY = 'Sign in with Barkpark works only in the Barkever Mac app. Use email and password.'
 
 let flow: Flow | undefined
+let attempt: string | undefined
 
 export const offered = () => process.env.BARKEVER_BROWSER_SIGN_IN === '1'
 
@@ -56,14 +57,13 @@ async function call(url: string, init: RequestInit & {json?: unknown; bearer?: s
 
 export async function start(): Promise<Started> {
   if (!offered()) return failed(MAC_ONLY)
+  const id = randomBytes(16).toString('base64url')
+  attempt = id
   flow = undefined
   const {cloud} = barkparkConfig()
-  let res: Reply
-  try {
-    res = await call(`${cloud}/v1/auth/device/start`, {method: 'POST', json: {client_name: `Barkever on ${hostname()}`}})
-  } catch {
-    return stop('offline')
-  }
+  const res = await call(`${cloud}/v1/auth/device/start`, {method: 'POST', json: {client_name: `Barkever on ${hostname()}`}}).catch(() => undefined)
+  if (attempt !== id) return stop('cancelled')
+  if (!res) return stop('offline')
   if (res.status === 429) return failed('Too many sign-ins just now. Wait a minute, then try again.')
   if (!res.ok) return failed(`Barkpark could not start a sign-in (${res.status}). Try again.`)
   const {device_code: device, user_code: code, verification_uri: bare, verification_uri_complete: complete, interval, expires_in: ttl} = res.body
@@ -73,7 +73,7 @@ export async function start(): Promise<Started> {
   const every = Number.isInteger(interval) && (interval as number) > 0 ? (interval as number) : BACK_OFF_S
   const now = Date.now()
   const expires = now + (Number.isInteger(ttl) && (ttl as number) > 0 ? (ttl as number) : 600) * 1000
-  flow = {id: randomBytes(16).toString('base64url'), device: text(device), expires, every, next: now + every * 1000}
+  flow = {id, device: text(device), expires, every, next: now + every * 1000}
   return {state: 'started', flow: flow.id, code: text(code), url, every}
 }
 

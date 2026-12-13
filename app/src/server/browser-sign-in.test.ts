@@ -10,7 +10,7 @@ const APP = 'bpapp_fixture-app-token-0001'
 
 type Call = {method: string; url: string; auth: string | null; team: string | null; body: unknown}
 type Answer = Response | 'offline'
-type World = {start?: () => Answer; poll: Answer[]; workspace?: number; mint?: () => Answer}
+type World = {start?: () => Answer | Promise<Answer>; poll: Answer[] | ((device: string) => Answer); workspace?: number; mint?: () => Answer}
 
 const kept: string[] = []
 const keep: Keep = (_email, token) => void kept.push(token)
@@ -26,17 +26,17 @@ function world(t: TestContext, w: World) {
     const headers = new Headers(init.headers)
     const method = init.method ?? 'GET'
     calls.push({method, url, auth: headers.get('authorization'), team: headers.get('x-barkpark-team'), body: init.body ? JSON.parse(String(init.body)) : undefined})
-    const answer = route(w, method, url)
+    const answer = await route(w, method, url, init.body ? JSON.parse(String(init.body)) : undefined)
     if (answer === 'offline') throw new TypeError('fetch failed')
     return answer
   })
   return calls
 }
 
-function route(w: World, method: string, url: string): Answer {
+function route(w: World, method: string, url: string, body: {device_code?: string} = {}): Answer | Promise<Answer> {
   const path = url.replace(CLOUD, 'cloud:').replace(BOX, 'box:')
   if (path === 'cloud:/v1/auth/device/start') return (w.start ?? opened)()
-  if (path === 'cloud:/v1/auth/device/poll') return w.poll.shift() ?? Response.json({status: 'pending'})
+  if (path === 'cloud:/v1/auth/device/poll') return typeof w.poll === 'function' ? w.poll(String(body.device_code)) : (w.poll.shift() ?? Response.json({status: 'pending'}))
   if (path === 'cloud:/v1/me') return Response.json({user: {email: 'ada@example.test'}})
   if (path === 'cloud:/v1/barkparks?scope=all') return Response.json({barkparks: [{id: 'other', url: 'https://elsewhere.invalid'}, {id: 'bp-1', url: BOX, host: 'box.invalid', team: {id: 'team-1'}}]})
   if (path === 'cloud:/v1/barkparks/bp-1/app-token') return w.mint?.() ?? Response.json({token: APP, workspace_id: 'ws-1'})
@@ -127,6 +127,79 @@ test('a new start replaces the old flow', async (t) => {
   assert.notEqual(first.flow, second.flow)
   assert.equal((await after(t, 5, first.flow)).state, 'stopped')
   assert.equal((await poll(second.flow, keep)).state, 'waiting')
+})
+
+const LATE_DEVICE = 'fixture-device-code-0002'
+const lateOpened = () => Response.json({device_code: LATE_DEVICE, user_code: 'WXYZ-6789', verification_uri_complete: 'https://cloud.invalid/activate?code=WXYZ-6789', interval: 5, expires_in: 600})
+
+function deferred() {
+  let answer!: (a: Answer) => void
+  const promise = new Promise<Answer>((done) => (answer = done))
+  return {promise, answer}
+}
+
+const orders = [
+  ['the older start answers after the newer one', ['newer', 'older']],
+  ['the older start answers before the newer one', ['older', 'newer']],
+] as const
+
+async function twoStarts(t: TestContext, order: readonly ('older' | 'newer')[], pollBy: (device: string) => Answer = () => Response.json({status: 'pending'})) {
+  const answers = {older: deferred(), newer: deferred()}
+  const queue = [answers.older, answers.newer]
+  const calls = world(t, {start: () => queue.shift()!.promise, poll: pollBy})
+  const pending = {older: start(), newer: start()}
+  const done: Partial<Record<'older' | 'newer', Started>> = {}
+  for (const which of order) {
+    answers[which].answer(which === 'older' ? lateOpened() : opened())
+    done[which] = await pending[which]
+  }
+  return {calls, older: done.older!, newer: done.newer!}
+}
+
+const polledDevices = (calls: Call[]) => calls.filter((c) => c.url.endsWith('/device/poll')).map((c) => String((c.body as {device_code?: unknown}).device_code)).join(' ')
+
+for (const [name, order] of orders) {
+  test(`two starts in flight, ${name}: the newer flow stays current and keeps waiting`, async (t) => {
+    const {calls, older, newer} = await twoStarts(t, order)
+    assert.equal(older.state === 'stopped' && older.why, 'cancelled')
+    assert.equal(newer.state, 'started')
+    const step = await after(t, 5, (newer as Extract<Started, {state: 'started'}>).flow)
+    assert.equal(step.state, 'waiting')
+    assert.equal(polledDevices(calls), DEVICE)
+  })
+
+  for (const cancelOlder of [true, false]) {
+    test(`two starts in flight, ${name}, the older cancel ${cancelOlder ? 'lands' : 'is lost'}: the older attempt leaves nothing to poll and never signs in`, async (t) => {
+      const {calls, older, newer} = await twoStarts(t, order, (device) => (device === LATE_DEVICE ? approved() : Response.json({status: 'pending'})))
+      if (cancelOlder && older.state === 'started') cancel(older.flow)
+      const flows = [older, newer].flatMap((s) => (s.state === 'started' ? [s.flow] : []))
+      t.mock.timers.tick(5000)
+      const steps = await Promise.all(flows.map((f) => poll(f, keep)))
+      assert.equal(steps.some((s) => s.state === 'signed-in'), false)
+      assert.equal(kept.join(' '), '')
+      assert.equal(polledDevices(calls).includes(LATE_DEVICE), false)
+    })
+  }
+
+  test(`two starts in flight, ${name}: only the current attempt gets a page to open`, async (t) => {
+    const {older, newer} = await twoStarts(t, order)
+    const pages = [older, newer].flatMap((s) => (s.state === 'started' ? [s.url] : []))
+    assert.equal(pages.join(' '), 'https://cloud.invalid/activate?code=WXYZ-2345')
+  })
+}
+
+test('an older start that fails after a newer one began reports cancelled, not offline, and leaves the newer flow alone', async (t) => {
+  const answers = [deferred(), deferred()]
+  const queue = [...answers]
+  world(t, {start: () => queue.shift()!.promise, poll: []})
+  const older = start()
+  const newer = start()
+  answers[1]!.answer(opened())
+  const current = await newer
+  answers[0]!.answer('offline')
+  const late = await older
+  assert.equal(late.state === 'stopped' && late.why, 'cancelled')
+  assert.equal((await after(t, 5, (current as Extract<Started, {state: 'started'}>).flow)).state, 'waiting')
 })
 
 test('network errors: start says offline; a failed poll keeps waiting, backs off and recovers', async (t) => {

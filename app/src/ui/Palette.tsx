@@ -5,6 +5,8 @@ import type {Search} from '../lib/scope'
 import {Icon} from './icons'
 import {highlight, marker} from './NoteList'
 import type {World} from './world'
+import {opensPalette} from './keys'
+import {useSingleKeys} from './local-prefs'
 
 type Back = {el: HTMLElement; range?: Range}
 
@@ -15,8 +17,6 @@ function remember(): Back | undefined {
   const r = sel?.rangeCount ? sel.getRangeAt(0) : undefined
   return {el, range: r && el.isContentEditable && el.contains(r.startContainer) ? r.cloneRange() : undefined}
 }
-
-const opensPalette = (e: KeyboardEvent) => e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey
 
 export function usePalette() {
   const [open, setOpen] = useState(false)
@@ -60,6 +60,7 @@ type Props = {w: World; s: Search; canNew: boolean; onPick: (p: Pick) => void; o
 export function Palette({w, s, canNew, onPick, onClose}: Props) {
   const [q, setQ] = useState('')
   const [at, setAt] = useState(0)
+  const [keys] = useSingleKeys()
   const id = useId()
   const {picks, marks} = useMemo(() => rank({q, here: s, notes: w.lib.notes, shelf: w.shelf, tags: w.tags, recents: w.prefs.recents, canNew}), [q, s, w.lib.notes, w.shelf, w.tags, w.prefs.recents, canNew])
   const re = useMemo(() => marker(marks), [marks])
@@ -111,6 +112,7 @@ export function Palette({w, s, canNew, onPick, onClose}: Props) {
               id={opt(k)}
               role="option"
               aria-selected={k === i}
+              aria-keyshortcuts={keys ? KEYS[p.key] : undefined}
               className={`pal-row${k === i ? ' on' : ''}`}
               onMouseMove={() => k !== i && setAt(k)}
               onMouseDown={(e) => e.preventDefault()}
@@ -119,7 +121,7 @@ export function Palette({w, s, canNew, onPick, onClose}: Props) {
               data-key={p.key}
             >
               <Row p={p} w={w} re={re} marks={marks} />
-              <span className="pal-k">{KEYS[p.key] ? <kbd>{KEYS[p.key]}</kbd> : recent && p.note ? 'Recent' : KIND[p.kind]}</span>
+              <span className="pal-k">{keys && KEYS[p.key] ? <kbd aria-hidden="true">{KEYS[p.key]}</kbd> : recent && p.note ? 'Recent' : KIND[p.kind]}</span>
             </div>
           ))}
         </div>

@@ -39,7 +39,7 @@ test.describe('at 390 px', () => {
   test('offline on a phone, the banner takes its own space: the top bar stays whole and its buttons answer, scrolled or not', async ({page}) => {
     await offline(page)
     const scroll = (y: number) => page.locator('.app').evaluate((e, y) => e.scrollTo(0, y), y)
-    const menu = page.getByRole('button', {name: 'Notebooks'})
+    const menu = page.getByRole('button', {name: 'Notebooks', exact: true})
     const title = page.locator('.list .mhead .mt')
     const back = page.locator('.editor .mhead .back')
     const facts: string[] = []

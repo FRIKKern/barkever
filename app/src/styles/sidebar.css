@@ -32,3 +32,5 @@
 .side-foot .icon-btn { margin-left: auto; }
 .tags .more-tags { color: var(--c-muted); background: none; }
 .tags .more-tags:hover { color: var(--c-text); background: var(--c-hover); }
+.side-set { flex: none; display: flex; align-items: center; padding: var(--sp-2) var(--sp-4); border-top: 1px solid var(--c-border); }
+.side-set .switch { margin-left: 0; font-size: var(--fs-s); }
