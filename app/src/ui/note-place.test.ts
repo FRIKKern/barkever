@@ -315,7 +315,7 @@ function reactPage() {
   function Note({id, focusTitle}: Props) {
     const main = useRef<HTMLElement>(null)
     const title = useRef<HTMLTextAreaElement>(null)
-    useNotePlace(main, id, !focusTitle)
+    useNotePlace(main, id, true)
     useEffect(() => void (focusTitle && openAtTitle(main.current, title.current)), [focusTitle])
     return createElement(
       'main',
@@ -333,25 +333,25 @@ function reactPage() {
   return {port, show, close, title: () => document.querySelector('.doc-title') as unknown as HTMLTextAreaElement, blocks: () => document.querySelector('.blocks') as unknown as HTMLElement}
 }
 
-test('React: a keyboard open puts the caret in the title, and leaving keeps the old place', async () => {
+test('React: a keyboard open of a note saved at 900 opens it at 900 with the focus on its scroller, and leaving keeps the place', async () => {
   remember('a', 900)
   const r = reactPage()
   await r.show({id: 'a', focusTitle: true})
-  assert.equal(document.activeElement, r.title(), 'the title focus fired focusin inside the note')
-  assert.equal(r.port().scrollTop, 0, 'a keyboard open is at the top')
+  assert.equal(document.activeElement, r.port(), 'the focus is on the note\'s scroller, in view at the place')
+  assert.equal(r.port().scrollTop, 900, 'a keyboard open lands at the place, as a mouse open does')
   await r.show({id: 'b'})
   assert.equal(placeOf('a'), 900)
   await r.close()
 })
 
-test('React: a Go to open (the title focus a frame late) and leaving keeps the old place', async () => {
+test('React: a Go to open (the focus a frame late) of a note saved at 900 stays at 900, the focus on its scroller, and leaving keeps the place', async () => {
   remember('a', 900)
   const r = reactPage()
   await r.show({id: 'a'})
-  assert.equal(r.port().scrollTop, 900, 'put back before Go to reaches the title')
+  assert.equal(r.port().scrollTop, 900, 'put back before Go to asks for the focus')
   await r.show({id: 'a', focusTitle: true})
-  assert.equal(document.activeElement, r.title())
-  assert.equal(String(r.port().scrollTop), '0', 'the focused title is in view')
+  assert.equal(document.activeElement, r.port())
+  assert.equal(String(r.port().scrollTop), '900', 'the focused scroller is in view at the place')
   await r.show({id: 'b'})
   assert.equal(placeOf('a'), 900)
   await r.close()
@@ -385,21 +385,21 @@ test('React: you move focus into the body yourself, and that counts as yours', a
 const has = (el: object) => (document.activeElement as unknown) === el
 const title4230 = (r: ReturnType<typeof reactPage>) => ({focused: has(r.title()), top: String(r.port().scrollTop)})
 
-test('Air 5: Enter on a row of a note saved at 4230 puts the caret in the title, and the note is at the top', async () => {
+test('Air 6 (the rule of Air 5 changed): Enter on a row of a note saved at 4230 opens it at 4230, the focus on its scroller, not the title', async () => {
   remember('a', 4230)
   const r = reactPage()
   await r.show({id: 'a', focusTitle: true})
-  assert.deepEqual(title4230(r), {focused: true, top: '0'})
+  assert.deepEqual({...title4230(r), scroller: has(r.port())}, {focused: false, top: '4230', scroller: true})
   await r.close()
 })
 
-test('Air 5: the place was put back before the title focus arrived (route first, focus a render later): the focus still wins', async () => {
+test('Air 6: the place was put back before the keyboard focus arrived (route first, focus a render later): it stays at 4230, the focus on its scroller', async () => {
   remember('a', 4230)
   const r = reactPage()
   await r.show({id: 'a'})
   assert.equal(String(r.port().scrollTop), '4230')
   await r.show({id: 'a', focusTitle: true})
-  assert.deepEqual(title4230(r), {focused: true, top: '0'})
+  assert.deepEqual({...title4230(r), scroller: has(r.port())}, {focused: false, top: '4230', scroller: true})
   await r.show({id: 'b'})
   assert.equal(String(placeOf('a')), '4230', 'the keyboard open did not erase the place')
   await r.close()
@@ -437,17 +437,17 @@ test('?line= scrolls to its line: no saved place is put back over it, even after
   kept.stop()
 })
 
-test('(b) a late swap to the live editor does not move the scroll after the title focus', async () => {
+test('(b) a keyboard open while the read-only copy is short: the scroller has the focus at a clamped 500, and the place lands at 4230 once the page grows and goes live', async () => {
   remember('long', 4230)
   const p = page(1000)
   const kept = keepPlace(p.editor, 'long', true)
   assert.equal(String(p.view.top), '500', 'the read-only copy is short: the place has not landed yet')
   openAtTitle(p.editor, p.title)
-  assert.deepEqual({focused: has(p.title), top: String(p.view.top)}, {focused: true, top: '0'})
+  assert.deepEqual({focused: has(p.title), scroller: has(p.port), top: String(p.view.top)}, {focused: false, scroller: true, top: '500'})
   p.view.height = 6000
   await p.goLive()
   resize()
-  assert.deepEqual({focused: has(p.title), top: String(p.view.top)}, {focused: true, top: '0'})
+  assert.deepEqual({focused: has(p.title), scroller: has(p.port), top: String(p.view.top)}, {focused: false, scroller: true, top: '4230'})
   kept.stop()
   assert.equal(String(placeOf('long')), '4230')
 })
@@ -462,12 +462,12 @@ test('(e) you clicked into the body before the title focus arrived: neither focu
   await r.close()
 })
 
-test('Enter on the row of the note you are reading: it opens at the title, and where you were is kept for next time', async () => {
+test('Enter on the row of the note you are reading at 3000: it stays at 3000, the focus on its scroller, and 3000 is kept for next time', async () => {
   const p = page(6000)
   const kept = keepPlace(p.editor, 'long', true)
   p.wheel(3000)
   openAtTitle(p.editor, p.title)
-  assert.deepEqual({focused: has(p.title), top: String(p.view.top)}, {focused: true, top: '0'})
+  assert.deepEqual({title: has(p.title), scroller: has(p.port), top: String(p.view.top)}, {title: false, scroller: true, top: '3000'})
   kept.stop()
   assert.equal(String(placeOf('long')), '3000')
 })
@@ -477,7 +477,7 @@ test('Enter on the row of the note you are reading: it opens at the title, and w
 async function routerPage(at: string, phone = false) {
   document.body.innerHTML = '<div id="root"></div>'
   const tops = new WeakMap<object, number>()
-  const written: {el: object; top: number}[] = []
+  const written: {el: object; top: number; on: boolean}[] = []
   const proto = window.HTMLElement.prototype
   const before = Object.getOwnPropertyDescriptor(proto, 'scrollTop')
   Object.defineProperty(proto, 'scrollTop', {
@@ -487,7 +487,7 @@ async function routerPage(at: string, phone = false) {
     },
     // Like a browser: a scrollTop that changes fires scroll, which is how the router learns which elements to put back.
     set(this: HTMLElement, v: number) {
-      written.push({el: this, top: v})
+      written.push({el: this, top: v, on: this.isConnected})
       const top = Math.max(0, Math.min(v, 9000))
       if (top === (tops.get(this) ?? 0)) return
       tops.set(this, top)
@@ -504,11 +504,13 @@ async function routerPage(at: string, phone = false) {
   type S = {n?: string; view?: string}
   const NOTES = ['a', 'b', 'c']
   // A [[link]] in the body opens its note as BodyCanvas does.
-  function Note({id, focusTitle}: {id: string; focusTitle: boolean}) {
+  // As the Editor: focusTitle is Shell's object, so Enter on the row of the note you are reading runs the title effect again,
+  // and the place is asked for whatever opened the note (the keyboard open decides in openAtTitle).
+  function Note({id, focusTitle}: {id: string; focusTitle?: {id: string}}) {
     const main = useRef<HTMLElement>(null)
     const title = useRef<HTMLTextAreaElement>(null)
     const navigate = R.useNavigate()
-    useNotePlace(main, id, !focusTitle)
+    useNotePlace(main, id, true)
     useEffect(() => void (focusTitle && openAtTitle(main.current, title.current)), [focusTitle])
     const follow = (e: {target: EventTarget; preventDefault: () => void}) => {
       const to = (e.target as HTMLElement).closest?.('[data-note-link]')?.getAttribute('data-note-link')
@@ -557,7 +559,7 @@ async function routerPage(at: string, phone = false) {
       {className: 'app', ...appScroller(s.n)},
       createElement('nav', {className: 'side'}, ...side, map),
       createElement('div', {className: 'rows', onKeyDown}, ...rows),
-      s.n ? createElement(Note, {key: s.n, id: s.n, focusTitle: focusTitle?.id === s.n}) : null,
+      s.n ? createElement(Note, {key: s.n, id: s.n, focusTitle: focusTitle?.id === s.n ? focusTitle : undefined}) : null,
       s.n ? createElement('aside', {className: 'rail'}, ...rail) : null,
     )
   }
@@ -626,24 +628,26 @@ async function routerPage(at: string, phone = false) {
   }
   // Every scrollTop written into the note's scroller now on the page, by anyone.
   const writes = () => written.filter((w) => w.el === port()).map((w) => w.top)
-  return {port, title, read, enter, escape, click, open, go, back, forward, press, writes, close, href: () => router.state.location.href}
+  // Every scrollTop written into an element that was off the page at the time: a note that had already left.
+  const detachedWrites = () => written.filter((w) => !w.on).length
+  return {port, title, read, enter, escape, click, open, go, back, forward, press, writes, detachedWrites, close, href: () => router.state.location.href}
 }
 
-test('Air 5, with the router: you read note a down to 3924, then Enter on the row of b (saved at 1000): b opens at its focused title', async () => {
+test('Air 6 (was Air 5), with the router: you read note a down to 3924, then Enter on the row of b (saved at 1000): b opens at 1000, the focus on its scroller', async () => {
   remember('b', 1000)
   const r = await routerPage('/?n=a')
   r.read(3924)
   await r.enter('b')
   assert.equal(r.href(), '/?n=b')
-  assert.deepEqual({focused: has(r.title()), top: String(r.port().scrollTop)}, {focused: true, top: '0'})
+  assert.deepEqual({focused: has(r.title()), scroller: has(r.port()), top: String(r.port().scrollTop)}, {focused: false, scroller: true, top: '1000'})
   await r.close()
 })
 
-test('Air 5, with the router: Enter on the row of the note you are reading at 3924 puts it at the focused title, and 3924 is kept', async () => {
+test('Air 6 (was Air 5), with the router: Enter on the row of the note you are reading at 3924 keeps it at 3924, the focus on its scroller, and 3924 is kept', async () => {
   const r = await routerPage('/?n=a')
   r.read(3924)
   await r.enter('a')
-  assert.deepEqual({focused: has(r.title()), top: String(r.port().scrollTop)}, {focused: true, top: '0'})
+  assert.deepEqual({focused: has(r.title()), scroller: has(r.port()), top: String(r.port().scrollTop)}, {focused: false, scroller: true, top: '3924'})
   await r.click('b')
   assert.equal(String(placeOf('a')), '3924')
   await r.close()
@@ -659,16 +663,16 @@ test('with the router: a click on the row of b (saved at 4230), coming from a re
   await r.close()
 })
 
-test('Air 5c, with the router: a opens at its place 7521, Escape to its row and Enter put it at the title; b, then a again: a is back at 7521', async () => {
+test('Air 6 (was Air 5c), with the router: a opens at its place 7521, Escape to its row and Enter keep it at 7521; b, then a again: a is back at 7521', async () => {
   remember('a', 7521)
   const r = await routerPage('/?n=b')
   await r.click('a')
   assert.equal(String(r.port().scrollTop), '7521')
   r.escape('a')
   await r.enter('a')
-  assert.deepEqual({focused: has(r.title()), top: String(r.port().scrollTop)}, {focused: true, top: '0'})
+  assert.deepEqual({focused: has(r.title()), top: String(r.port().scrollTop)}, {focused: false, top: '7521'})
   await r.click('b')
-  assert.equal(String(placeOf('a')), '7521', 'the title focus did not take 0 as the place')
+  assert.equal(String(placeOf('a')), '7521', 'the keyboard open did not take 0 as the place')
   await r.click('a')
   assert.deepEqual({focused: has(r.title()), top: String(r.port().scrollTop)}, {focused: false, top: '7521'})
   await r.close()
@@ -713,7 +717,7 @@ test('with the router: Back after Enter on the row of the note you are reading s
   await r.click('b')
   r.read(2000)
   await r.enter('b')
-  assert.equal(String(r.port().scrollTop), '0')
+  assert.equal(String(r.port().scrollTop), '2000')
   forgetPlaces()
   await r.back()
   assert.equal(r.href(), '/?n=a')
@@ -830,4 +834,153 @@ test('with the router: Back to a read down to 3924 puts it back at 3924, from th
   await r.back()
   assert.deepEqual({at: r.href(), top: String(r.port().scrollTop)}, {at: '/?n=a', top: '3924'})
   await r.close()
+})
+
+// Air 6 (#210): Enter on a's row, read down to 4000, leave a by Escape or by the app's back button, Enter on a's row again.
+// a opens where you left it, at 1280 and at 390, and the focus is on the note itself, in view, not on a title 4000 px up.
+const leaving: [string, (r: Awaited<ReturnType<typeof routerPage>>) => Promise<void>][] = [
+  ['Escape to its row', async (r) => r.escape('a')],
+  // The back button is in the note's head: a press in the note, then history.back(), as back.go() does when the list is behind.
+  ["the app's back button", async (r) => (r.press(), await r.back())],
+]
+for (const phone of [false, true])
+  for (const [how, leave] of leaving)
+    test(`${phone ? 'on a phone, ' : ''}Air 6, with the router: Enter on a, read to 4000, leave by ${how}, Enter on a again: a is back at 4000`, async () => {
+      const r = await routerPage('/', phone)
+      await r.enter('a')
+      assert.deepEqual({at: r.href(), top: String(r.port().scrollTop), title: has(r.title())}, {at: '/?n=a', top: '0', title: true}, 'first open: no place, the caret in the title')
+      r.read(4000)
+      await leave(r)
+      await r.enter('a')
+      const focus = document.activeElement as unknown as HTMLElement | null
+      assert.deepEqual(
+        {at: r.href(), top: String(r.port().scrollTop), title: has(r.title()), scroller: focus === document.querySelector('.ed-scroll'), tabindex: focus?.getAttribute?.('tabindex')},
+        {at: '/?n=a', top: '4000', title: false, scroller: true, tabindex: '-1'},
+      )
+      assert.equal(String(placeOf('a')), '4000')
+      assert.equal(r.detachedWrites(), 0, 'no scroll written into a note that left the page')
+      await r.close()
+    })
+
+test('Air 6, with the router: the newer place wins: back at 4000, read on to 5000, leave, Enter again: 5000, never the old 4000', async () => {
+  const r = await routerPage('/')
+  await r.enter('a')
+  r.read(4000)
+  await r.click('b')
+  await r.enter('a')
+  assert.equal(String(r.port().scrollTop), '4000')
+  r.read(5000)
+  await r.click('b')
+  assert.equal(String(placeOf('a')), '5000')
+  await r.enter('a')
+  assert.equal(String(r.port().scrollTop), '5000')
+  assert.equal(r.writes().includes(4000), false, `no write of the old 4000 into the reopened a: ${r.writes()}`)
+  assert.equal(r.detachedWrites(), 0)
+  await r.close()
+})
+
+test('Air 6: a keyboard open of a note with a place, the editor still loading: it lands, you read on, and the late swap does not pull you back', async () => {
+  remember('a', 4000)
+  const p = page(1000)
+  const kept = keepPlace(p.editor, 'a', true)
+  openAtTitle(p.editor, p.title)
+  assert.deepEqual({title: has(p.title), top: String(p.view.top)}, {title: false, top: '500'}, 'the read-only copy is short: clamped, not sent to 0')
+  p.view.height = 6000
+  resize()
+  assert.equal(String(p.view.top), '4000', 'lands once the page grows')
+  p.wheel(1200)
+  const writes = p.view.writes
+  await p.goLive()
+  resize()
+  assert.deepEqual({top: String(p.view.top), writes: p.view.writes}, {top: '1200', writes}, 'no jump back to 4000 after the await')
+  kept.stop()
+  assert.equal(String(placeOf('a')), '1200', 'where you read last, not the stale 4000')
+})
+
+test('Air 6: you leave a keyboard-opened note before it loaded: no write from the note that left, and its place stands', async () => {
+  remember('a', 4000)
+  const p = page(1000)
+  const kept = keepPlace(p.editor, 'a', true)
+  openAtTitle(p.editor, p.title)
+  kept.stop()
+  const writes = p.view.writes
+  p.view.height = 6000
+  await p.goLive()
+  resize()
+  assert.equal(p.view.writes, writes)
+  assert.equal(String(placeOf('a')), '4000', 'the clamped 500 is not your place')
+})
+
+test('Air 6: a keyboard open of a note with no place still puts the caret in the title, at the top', async () => {
+  const p = page(6000)
+  p.view.top = 3000
+  const kept = keepPlace(p.editor, 'c', true)
+  openAtTitle(p.editor, p.title)
+  assert.deepEqual({title: has(p.title), top: String(p.view.top)}, {title: true, top: '0'})
+  kept.stop()
+  assert.equal(placeOf('c'), undefined)
+})
+
+test('Air 6: the scroller is focusable (tabindex -1) only while it has the focus: a window switch keeps it, a move on drops it', async () => {
+  remember('a', 4000)
+  const p = page(6000)
+  const kept = keepPlace(p.editor, 'a', true)
+  assert.equal(p.port.hasAttribute('tabindex'), false, 'no Tab stop before a keyboard open')
+  openAtTitle(p.editor, p.title)
+  assert.deepEqual({scroller: has(p.port), tabindex: p.port.getAttribute('tabindex')}, {scroller: true, tabindex: '-1'})
+  // Another window takes the focus: the scroller hears blur, but it is still the page's active element.
+  p.port.dispatchEvent(new window.FocusEvent('blur') as unknown as Event)
+  assert.deepEqual({scroller: has(p.port), tabindex: p.port.getAttribute('tabindex')}, {scroller: true, tabindex: '-1'}, 'kept for the return')
+  p.search.focus()
+  assert.deepEqual({scroller: has(p.port), tabindex: p.port.hasAttribute('tabindex')}, {scroller: false, tabindex: false}, 'dropped once the focus moved on')
+  kept.stop()
+})
+
+test('the Editor asks for the place on every open, a keyboard open included, and its scroller is a named region (WCAG 4.1.2)', async () => {
+  const {readFileSync} = await import('node:fs')
+  const src = readFileSync(new URL('Editor.tsx', import.meta.url), 'utf8')
+  const calls = [...src.matchAll(/useNotePlace\([^)]*\)/g)].map((m) => m[0])
+  assert.equal(calls.length, 1, String(calls))
+  assert.doesNotMatch(calls[0], /focusTitle/, 'a keyboard open must not skip the place: openAtTitle decides where the focus goes')
+  const scroller = src.match(/<div className="ed-scroll"[^>]*>/)?.[0] ?? ''
+  assert.match(scroller, /\brole="region"/)
+  assert.match(scroller, /\baria-label=\{title \|\| 'Note text'\}/)
+})
+
+test('the focused scroller draws its ring inside its own box, so the app cannot clip it (WCAG 2.4.7)', async () => {
+  const {readFileSync} = await import('node:fs')
+  const css = readFileSync(new URL('../styles/editor.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  const rule = css.match(/(?:^|\})\s*\.ed-scroll:focus-visible\s*\{([^}]*)\}/)
+  assert.ok(rule, '.ed-scroll:focus-visible is missing from editor.css')
+  const offset = rule[1].match(/outline-offset:\s*(-?[\d.]+)px/)
+  assert.ok(offset && Number(offset[1]) < 0, `outline-offset must be negative: ${rule[1].trim()}`)
+})
+
+// A keyboard open asks the note on the page for its place only while that note still restores it.
+const keyboardOpen: [string, (kept: ReturnType<typeof keepPlace>) => void, boolean][] = [
+  ['?line= placed the note (no restore)', () => {}, false],
+  ['the restore was called off (cancel, as ?line= or a body focus arriving later)', (kept) => kept.cancel(), true],
+  ['the note has already left (stop)', (kept) => kept.stop(), true],
+]
+for (const [how, before, restore] of keyboardOpen)
+  test(`Air 6: a keyboard open after ${how} puts the caret in the title, not on the scroller`, async () => {
+    remember('a', 4000)
+    const p = page(6000)
+    const kept = keepPlace(p.editor, 'a', restore)
+    before(kept)
+    openAtTitle(p.editor, p.title)
+    assert.deepEqual({title: has(p.title), scroller: has(p.port), tabindex: p.port.hasAttribute('tabindex')}, {title: true, scroller: false, tabindex: false})
+    kept.stop()
+  })
+
+test('Air 6: the scroller takes the focus without the browser scrolling it into view (the place is set by keepPlace, not by focus)', async () => {
+  remember('a', 4000)
+  const p = page(6000)
+  const kept = keepPlace(p.editor, 'a', true)
+  const asked: unknown[] = []
+  const focus = p.port.focus.bind(p.port)
+  p.port.focus = (options?: FocusOptions) => (asked.push(options), focus(options))
+  openAtTitle(p.editor, p.title)
+  assert.deepEqual(asked, [{preventScroll: true}])
+  kept.stop()
 })

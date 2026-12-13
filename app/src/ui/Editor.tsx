@@ -44,7 +44,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
   const edit = useAiEdit(note, body)
   const [picked, setPicked] = useState<string[]>([])
   const [prompting, setPrompting] = useState(false)
-  useNotePlace(main, note.id, !focusTitle && !focusBody && !s.line && !!note.title)
+  useNotePlace(main, note.id, !focusBody && !s.line && !!note.title)
 
   useEffect(() => {
     if (prompting) return
@@ -138,7 +138,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
       </div>
       {prompting && <AiPrompt onRun={run} onCancel={() => setPrompting(false)} />}
       {edit.run && <AiBar w={w} s={s} edit={{...edit, run: edit.run}} />}
-      <div className="ed-scroll" {...noteScroller(note.id)}>
+      <div className="ed-scroll" role="region" aria-label={title || 'Note text'} {...noteScroller(note.id)}>
         <article className="doc">
           <textarea
             ref={titleRef}
