@@ -5,6 +5,10 @@ import {join} from 'node:path'
 export const FILE = 'signed-out.json'
 export const CAP = 10_000
 const PRUNE_MS = 60 * 60 * 1000
+// How far a saved cutoff may sit past what this clock can issue (now + maxAge) before it is treated as set by a clock that
+// ran ahead. NTP keeps healthy servers within seconds, so 5 minutes leaves room for a slow sync or a VM resume without
+// ever clamping a cutoff this server set honestly; past it, a cutoff would lock every new sign-in out until it passes.
+export const SKEW_S = 5 * 60
 
 type Saved = {v: 1; before: number; hashes: Record<string, number>}
 export type SignedOut = {refuses(cookie: string, exp: number): boolean; add(cookie: string, exp: number): void; prune(): void; cutoff(): number}
@@ -26,6 +30,8 @@ export function openSignedOut(dir: string | undefined, maxAge: number, now = () 
   const seconds = () => Math.floor(now() / 1000)
   let before = 0
   let hashes = new Map<string, number>()
+  let toldRefused = false
+  const iso = (s: number) => new Date(s * 1000).toISOString()
 
   const save = () => {
     if (!dir || !file) return
@@ -54,6 +60,16 @@ export function openSignedOut(dir: string | undefined, maxAge: number, now = () 
     return hashes.size !== size
   }
 
+  // A cutoff from a clock that ran ahead would refuse every new sign-in until it passes. Clamp it to what this clock issues
+  // now: every cookie from before the clamp still expires by it and stays refused; only cookies issued after it pass.
+  const clamp = () => {
+    const fresh = seconds() + maxAge
+    if (before <= fresh + SKEW_S) return
+    console.warn(`[session] The signed-out cutoff ${iso(before)} was more than ${SKEW_S} s ahead of this server's clock; it is now ${iso(fresh)}, so new sign-ins work again (reason: clock skew)`)
+    before = fresh
+    save()
+  }
+
   if (file) {
     try {
       const saved = parse(readFileSync(file, 'utf8'))
@@ -66,6 +82,7 @@ export function openSignedOut(dir: string | undefined, maxAge: number, now = () 
         save()
       }
     }
+    clamp()
     if (prune()) save()
   } else {
     console.warn('[session] BARKEVER_DATA_DIR is not set: sign-outs are remembered only until this server restarts')
@@ -73,7 +90,15 @@ export function openSignedOut(dir: string | undefined, maxAge: number, now = () 
   setInterval(() => prune() && save(), PRUNE_MS).unref()
 
   return {
-    refuses: (cookie, exp) => exp <= before || hashes.has(fingerprint(cookie)),
+    refuses(cookie, exp) {
+      clamp()
+      if (exp > before) return hashes.has(fingerprint(cookie))
+      if (!toldRefused) {
+        toldRefused = true
+        console.warn(`[session] A session was refused by the signed-out cutoff: cookies that expire by ${iso(before)} must sign in again (logged once per server start)`)
+      }
+      return true
+    },
     add(cookie, exp) {
       if (exp <= seconds()) return
       hashes.set(fingerprint(cookie), exp)
@@ -81,6 +106,6 @@ export function openSignedOut(dir: string | undefined, maxAge: number, now = () 
       save()
     },
     prune: () => void (prune() && save()),
-    cutoff: () => before,
+    cutoff: () => (clamp(), before),
   }
 }

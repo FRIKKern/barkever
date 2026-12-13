@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {test, type TestContext} from 'node:test'
 import {requestHandler} from '@tanstack/react-start/server'
 import {seal} from './seal.ts'
-import {FILE, openSignedOut} from './signed-out.ts'
+import {FILE, openSignedOut, SKEW_S} from './signed-out.ts'
 
 registerHooks({
   resolve: (specifier, context, next) => next(/^\.\/[a-z-]+$/.test(specifier) ? `${specifier}.ts` : specifier, context),
@@ -205,11 +205,69 @@ for (const when of ['at server start', 'only at the first sign-in'] as const) {
   })
 }
 
-test('a cutoff left by a clock that ran ahead never stretches a new session past its normal life: that cookie is refused instead', async (t) => {
-  const {dir} = world(t, async (path) => (path === '/v1/auth/login' ? Response.json({token: TOKEN, user: {email: EMAIL}}) : new Response(null, {status: 204})))
-  writeFileSync(join(dir, FILE), JSON.stringify({v: 1, before: Math.floor(now()) + MAX_AGE + 3600, hashes: {}}), {mode: 0o600})
+const signsIn: Upstream = async (path) => (path === '/v1/auth/login' ? Response.json({token: TOKEN, user: {email: EMAIL}}) : new Response(null, {status: 204}))
+const FROZEN = Date.UTC(2026, 11, 13, 12)
+const DAY_MS = 24 * 60 * 60 * 1000
+const iso = (seconds: number) => new Date(seconds * 1000).toISOString()
+const savedCutoff = (file: string) => iso(JSON.parse(readFileSync(file, 'utf8')).before)
+const clampLines = (logged: string[]) => logged.filter((line) => /ahead of this server's clock/.test(line))
+const refusedLines = (logged: string[]) => logged.filter((line) => /refused by the signed-out cutoff/.test(line))
+
+test('a cutoff left by a clock that ran ahead, but within the skew allowance, never stretches a new session past its normal life: that cookie is refused instead', async (t) => {
+  const {dir} = world(t, signsIn)
+  t.mock.timers.enable({apis: ['Date'], now: FROZEN})
+  writeFileSync(join(dir, FILE), JSON.stringify({v: 1, before: now() + MAX_AGE + SKEW_S, hashes: {}}), {mode: 0o600})
   const s = await boot()
   const fresh = setCookie(await run(() => s.signIn({email: EMAIL, password: 'fixture-password'})))!
   assert.ok(fresh)
   assert.equal(await who(s, fresh), null)
+})
+
+test('a cutoff saved while the clock ran 30 days ahead is clamped when the list loads: a new sign-in works, an earlier session stays refused, and it is logged once without secrets', async (t) => {
+  const {dir, logged} = world(t, signsIn)
+  t.mock.timers.enable({apis: ['Date'], now: FROZEN})
+  const file = join(dir, FILE)
+  writeFileSync(file, '{"v":1,"before":0,"hashes":{"x":')
+  const earlier = sealed()
+  const ahead = FROZEN + 30 * DAY_MS
+  openSignedOut(dir, MAX_AGE, () => ahead)
+  assert.equal(savedCutoff(file), iso(ahead / 1000 + MAX_AGE), 'the corrupt list is rewritten with the cutoff of a clock 30 days ahead')
+  const s = await boot()
+  assert.equal(savedCutoff(file), iso(now() + MAX_AGE), 'the clamped cutoff is saved')
+  const fresh = setCookie(await run(() => s.signIn({email: EMAIL, password: 'fixture-password'})))!
+  assert.equal((await who(s, fresh))?.email, EMAIL)
+  assert.equal(await who(s, earlier), null)
+  assert.equal(await who(s, earlier), null)
+  const restarted = await boot()
+  assert.equal((await who(restarted, fresh))?.email, EMAIL)
+  assert.equal(await who(restarted, earlier), null)
+  assert.equal(clampLines(logged).length === 1, true, logged.join('\n'))
+  assert.equal(clampLines(logged)[0]!.includes(`${iso(ahead / 1000 + MAX_AGE)} was more than ${SKEW_S} s ahead`), true)
+  assert.equal(clampLines(logged)[0]!.includes(`it is now ${iso(now() + MAX_AGE)}`), true)
+  assert.equal(refusedLines(logged).length === 2, true, 'one refusal line per server start')
+  assert.equal(statSync(file).mode & 0o777, 0o600)
+  noSecrets(readFileSync(file, 'utf8') + logged.join('\n'), earlier, fresh)
+})
+
+test('a cutoff within the skew allowance is left alone, and one past it is clamped before it is used, in the same process', (t) => {
+  const {dir, logged} = world(t)
+  const file = join(dir, FILE)
+  const at = FROZEN / 1000
+  writeFileSync(file, JSON.stringify({v: 1, before: at + MAX_AGE + SKEW_S, hashes: {}}), {mode: 0o600})
+  const kept = openSignedOut(dir, MAX_AGE, () => FROZEN)
+  assert.equal(iso(kept.cutoff()), iso(at + MAX_AGE + SKEW_S))
+  assert.equal(savedCutoff(file), iso(at + MAX_AGE + SKEW_S))
+  assert.equal(kept.refuses('v1.issued-now', at + MAX_AGE), true)
+  assert.equal(clampLines(logged).length === 0, true)
+
+  let clock = FROZEN + 30 * DAY_MS
+  writeFileSync(file, 'not a list')
+  const live = openSignedOut(dir, MAX_AGE, () => clock)
+  clock = FROZEN
+  assert.equal(live.refuses('v1.issued-before-detection', at + MAX_AGE - 60), true)
+  assert.equal(live.refuses('v1.issued-after-clamp', at + MAX_AGE + 1), false)
+  assert.equal(iso(live.cutoff()), iso(at + MAX_AGE))
+  assert.equal(savedCutoff(file), iso(at + MAX_AGE))
+  assert.equal(clampLines(logged).length === 1, true, logged.join('\n'))
+  noSecrets(readFileSync(file, 'utf8') + logged.join('\n'))
 })
