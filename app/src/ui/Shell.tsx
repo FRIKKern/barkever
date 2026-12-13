@@ -16,6 +16,7 @@ import {restoreNote} from '../replica/local'
 import {recorded} from '../lib/saver'
 import {Board, type BoardHandle} from './Board'
 import {Editor} from './Editor'
+import {EmptyPane} from './EmptyPane'
 import {useBackStep, useLeave, useLeaveView} from './history'
 import {useRail, useSingleKeys} from './local-prefs'
 import {MapEmpty} from './MapEmpty'
@@ -176,9 +177,7 @@ export function Shell({s}: {s: Search}) {
             ) : trashed ? (
               <TrashedNote w={w} s={s} note={trashed} back={back} />
             ) : (
-              <main className="editor" aria-label="Note">
-                <div className="empty-ed">{s.n ? 'That note is gone.' : trashOn ? 'Pick a note to restore it or delete it forever.' : 'Pick a note, or press N for a new one.'}</div>
-              </main>
+              <EmptyPane w={w} s={s} shown={found.notes.length} onNew={newNote} />
             )}
           </>
         )}
