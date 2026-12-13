@@ -60,6 +60,15 @@ export function openAtTitle(editor: HTMLElement | null, title: HTMLElement | nul
 // Back and Forward still go through the router.
 export const fromList = {resetScroll: false} as const
 
+// What the router keys a note's scroller by. Left alone, it keys a scroller by its place in the page, and that is the same for every
+// note: opening c (never scrolled) after reading a down to 3924 copied a's 3924 into c's history entry, so Back to c, or Forward to it,
+// put c at 3924, and a click in c then kept 3924 as c's place. With a key of its own, a's entry only finds a's scroller, and c's entry
+// only holds what you scrolled in c. On a desktop that is the note's .ed-scroll. On a phone the whole app scrolls (mobile.css), so the
+// app carries a key of its own for the open note, and another while no note is open, which keeps the list's place apart from the
+// notes'. The two keys differ: the router puts a place back on the first element that carries its key.
+export const noteScroller = (id: string) => ({'data-scroll-restoration-id': `note-${id}`})
+export const appScroller = (id: string | undefined) => ({'data-scroll-restoration-id': id ? `app-note-${id}` : 'app-list'})
+
 export type Place = {cancel: () => void; stop: () => void}
 
 export function keepPlace(editor: HTMLElement, id: string, restore: boolean): Place {

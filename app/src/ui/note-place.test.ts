@@ -36,7 +36,7 @@ Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
 })
 const unregister = register()
-const {byApp, fromList, keepPlace, openAtTitle, placeOf, remember, forgetPlaces, useNotePlace} = await import('./note-place.ts')
+const {appScroller, byApp, fromList, keepPlace, noteScroller, openAtTitle, placeOf, remember, forgetPlaces, useNotePlace} = await import('./note-place.ts')
 const {act, createElement, useEffect, useRef, useState} = await import('react')
 const {createRoot} = await import('react-dom/client')
 await unregister()
@@ -507,7 +507,7 @@ async function routerPage(at: string) {
     return createElement(
       'main',
       {ref: main, className: 'editor'},
-      createElement('div', {className: 'ed-scroll'}, createElement('article', {className: 'doc'}, createElement('textarea', {ref: title, className: 'doc-title'}), createElement('div', {className: 'doc-body live'}, createElement('div', {className: 'blocks', tabIndex: 0})))),
+      createElement('div', {className: 'ed-scroll', ...noteScroller(id)}, createElement('article', {className: 'doc'}, createElement('textarea', {ref: title, className: 'doc-title'}), createElement('div', {className: 'doc-body live'}, createElement('div', {className: 'blocks', tabIndex: 0})))),
     )
   }
   function App() {
@@ -526,8 +526,8 @@ async function routerPage(at: string) {
       void navigate({to: '/', search: {n: id}, ...fromList})
       setFocusTitle({id})
     }
-    const rows = ['a', 'b'].map((id) => createElement(R.Link, {key: id, to: '/', search: {n: id} as never, ...fromList, className: 'row', ...{'data-note-id': id}}, id))
-    return createElement('div', {className: 'app'}, createElement('div', {className: 'rows', onKeyDown}, ...rows), s.n ? createElement(Note, {key: s.n, id: s.n, focusTitle: focusTitle?.id === s.n}) : null)
+    const rows = ['a', 'b', 'c'].map((id) => createElement(R.Link, {key: id, to: '/', search: {n: id} as never, ...fromList, className: 'row', ...{'data-note-id': id}}, id))
+    return createElement('div', {className: 'app', ...appScroller(s.n)}, createElement('div', {className: 'rows', onKeyDown}, ...rows), s.n ? createElement(Note, {key: s.n, id: s.n, focusTitle: focusTitle?.id === s.n}) : null)
   }
   const router = R.createRouter({routeTree: R.createRootRoute({component: App}), history: R.createMemoryHistory({initialEntries: [at]}), scrollRestoration: true, isServer: false})
   const root = createRoot(document.getElementById('root') as unknown as HTMLElement)
@@ -562,12 +562,23 @@ async function routerPage(at: string) {
     blocks.dispatchEvent(new window.KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}) as unknown as Event)
     row(id).focus()
   }
+  // Back and Forward, as the browser buttons: the router puts back what it kept for that entry.
+  const back = async () => {
+    await act(async () => router.history.back())
+    await settle()
+  }
+  const forward = async () => {
+    await act(async () => router.history.forward())
+    await settle()
+  }
+  // A press in the body of the note, as a click into it: from here on the scroll counts as yours.
+  const press = () => (document.querySelector('.blocks') as unknown as HTMLElement).dispatchEvent(new window.PointerEvent('pointerdown', {bubbles: true}) as unknown as Event)
   const close = async () => {
     await act(async () => root.unmount())
     delete (area as {focus?: unknown}).focus
     if (before) Object.defineProperty(proto, 'scrollTop', before)
   }
-  return {port, title, read, enter, escape, click, close, href: () => router.state.location.href}
+  return {port, title, read, enter, escape, click, back, forward, press, close, href: () => router.state.location.href}
 }
 
 test('Air 5, with the router: you read note a down to 3924, then Enter on the row of b (saved at 1000): b opens at its focused title', async () => {
@@ -612,5 +623,43 @@ test('Air 5c, with the router: a opens at its place 7521, Escape to its row and 
   assert.equal(String(placeOf('a')), '7521', 'the title focus did not take 0 as the place')
   await r.click('a')
   assert.deepEqual({focused: has(r.title()), top: String(r.port().scrollTop)}, {focused: false, top: '7521'})
+  await r.close()
+})
+
+// The review, 3924: the router keyed every note's scroller by its place in the page, the same for all of them. Opening c (no place)
+// from a read down to 3924 copied a's 3924 into c's history entry, so Back to c and Forward to c put c at 3924, and a click in c then
+// kept 3924 as c's place. Each note's scroller now has its own key (noteScroller): c's entry only holds what was scrolled in c.
+test('with the router: a read to 3924, open c (never scrolled), open b, Back to c is at the top, and so is Forward to c', async () => {
+  const r = await routerPage('/?n=a')
+  r.read(3924)
+  await r.click('c')
+  assert.deepEqual({at: r.href(), top: String(r.port().scrollTop)}, {at: '/?n=c', top: '0'})
+  await r.click('b')
+  await r.back()
+  assert.deepEqual({at: r.href(), top: String(r.port().scrollTop)}, {at: '/?n=c', top: '0'}, 'Back to c')
+  await r.back()
+  assert.deepEqual({at: r.href(), top: String(r.port().scrollTop)}, {at: '/?n=a', top: '3924'}, 'Back to a')
+  await r.forward()
+  assert.deepEqual({at: r.href(), top: String(r.port().scrollTop)}, {at: '/?n=c', top: '0'}, 'Forward to c')
+  r.press()
+  await r.click('b')
+  assert.equal(placeOf('c'), undefined, 'a click in c and leaving keeps no place for c')
+  await r.back()
+  r.press()
+  await r.click('a')
+  assert.equal(placeOf('c'), undefined, 'Back to c, a click in c and leaving keeps no place for c')
+  await r.close()
+})
+
+test('with the router: Back to a read down to 3924 puts it back at 3924, from the router alone', async () => {
+  const r = await routerPage('/?n=a')
+  r.read(3924)
+  await r.click('c')
+  await r.click('b')
+  await r.back()
+  // The note's own saved place is gone, so what lands is the router's entry for a, under a's own key.
+  forgetPlaces()
+  await r.back()
+  assert.deepEqual({at: r.href(), top: String(r.port().scrollTop)}, {at: '/?n=a', top: '3924'})
   await r.close()
 })

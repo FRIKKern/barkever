@@ -7,6 +7,7 @@ import {deletedLine, emptiedLine, emptyAsk, foreverAsk, linkedFrom, nextInPlace,
 import {when} from '../lib/when'
 import {deleteForever, restoreNote} from '../replica/local'
 import {NoteDocument} from './NoteDocument'
+import {noteScroller} from './note-place'
 import type {BackStep} from './history'
 import {Icon} from './icons'
 import type {World} from './world'
@@ -187,7 +188,7 @@ export function TrashedNote({w, s, note, back}: {w: World; s: Search; note: Note
           Delete forever
         </button>
       </div>
-      <div className="ed-scroll">
+      <div className="ed-scroll" {...noteScroller(note.id)}>
         <article className="doc">
           <h1 className="doc-title" data-testid="title">
             {note.title || UNTITLED}

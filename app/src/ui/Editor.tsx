@@ -15,7 +15,7 @@ import {editable} from '../lib/ai-edit'
 import {AiBar, AiBody, AiEditButton, AiPrompt} from './AiEdit'
 import {useAi} from './local-prefs'
 import {useAiEdit} from './use-ai-edit'
-import {byApp, openAtTitle, useNotePlace} from './note-place'
+import {byApp, noteScroller, openAtTitle, useNotePlace} from './note-place'
 import {BodyCanvas, type BodyHandle} from './BodyCanvas'
 import {UnreadableBody, UnreadableNotice} from './UnreadableNote'
 import {lockedIn} from '../replica/malformed'
@@ -138,7 +138,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
       </div>
       {prompting && <AiPrompt onRun={run} onCancel={() => setPrompting(false)} />}
       {edit.run && <AiBar w={w} s={s} edit={{...edit, run: edit.run}} />}
-      <div className="ed-scroll">
+      <div className="ed-scroll" {...noteScroller(note.id)}>
         <article className="doc">
           <textarea
             ref={titleRef}
