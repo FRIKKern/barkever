@@ -1,4 +1,4 @@
-import {forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject} from 'react'
+import {forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject} from 'react'
 import {Link, useNavigate} from '@tanstack/react-router'
 import {inHeldOrder} from '../lib/held-order'
 import {hitLine, snippet, UNTITLED, type Note} from '../lib/model'
@@ -23,6 +23,11 @@ export const marker = (words: string[]) => (words.length ? new RegExp(`(${[...wo
 
 export const highlight = (text: string, re: RegExp | null): ReactNode => (re ? text.split(re).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part)) : text)
 
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
+const heard = (title: string, notebook: string | undefined, edited: string, versions: number, linked: number) =>
+  [title, notebook && `in ${notebook}`, edited && `edited ${edited}`, versions > 0 && plural(versions, 'version'), linked > 0 && plural(linked, 'linked note')].filter(Boolean).join(', ')
 
 const STEP: Record<string, 'nextElementSibling' | 'previousElementSibling'> = {ArrowDown: 'nextElementSibling', ArrowUp: 'previousElementSibling'}
 
@@ -85,7 +90,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
   }, [s.q])
   const query = s.q?.trim() ?? ''
   const searching = terms(query).length > 0
-  const count = `${notes.length} note${notes.length === 1 ? '' : 's'}`
+  const count = plural(notes.length, 'note')
   const noMatches = `Nothing matches “${query}”.`
   const result = notes.length ? `${count} match${notes.length === 1 ? 'es' : ''} “${query}”.` : noMatches
   const [announcement, setAnnouncement] = useState({text: '', alternate: false})
@@ -102,6 +107,8 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
   const scopeDot = !searching && s.nb
   const {shown, more} = useShown(notes, s, rowsRef)
   const re = useMemo(() => marker(words), [words])
+  const place = useMemo(() => new Map(notes.map((n, i) => [n.id, i + 1])), [notes])
+  const snipId = useId()
   const io = useImport(w, s)
   const drop = useDropFiles(io)
   const setQuery = (v: string) => {
@@ -167,25 +174,27 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
       <div className="search-status" role="status" aria-atomic="true">{announcement.alternate ? '' : announcement.text}</div>
       <div className="search-status" role="status" aria-atomic="true">{announcement.alternate ? announcement.text : ''}</div>
       <ImportLine io={io} />
-      <div className="rows" role={shown.length ? 'listbox' : undefined} aria-label={shown.length ? 'Notes' : undefined} ref={rowsRef} onKeyDown={onKeys}>
+      <div className="rows" role={shown.length ? 'listbox' : undefined} aria-label={shown.length ? `${searching ? `Notes matching “${query}”` : scopeName(s, w.shelf)}, ${count}` : undefined} ref={rowsRef} onKeyDown={onKeys}>
         {notes.length === 0 && <div className="empty">{searching ? noMatches : keys ? 'No notes here yet. Press N to write one.' : 'No notes here yet.'}</div>}
-        {shown.map((n) => {
+        {shown.map((n, i) => {
           const d = w.links.degree(n.id)
           const nb = w.shelf.byId.get(n.notebook ?? '')
+          const versions = n.conflicts.length > 0 ? groups(n.conflicts).length + 1 : 0
+          const edited = when(n.updatedAt)
           return (
-            <Link key={n.id} to="/" search={{...s, n: n.id}} {...opensNote} className={`row${n.id === s.n ? ' sel' : ''}`} role="option" aria-selected={n.id === s.n} tabIndex={n.id === active ? 0 : -1} onFocus={() => setCursor(n.id)} data-testid="note-row" data-note-id={n.id}>
+            <Link key={n.id} to="/" search={{...s, n: n.id}} {...opensNote} className={`row${n.id === s.n ? ' sel' : ''}`} role="option" aria-selected={n.id === s.n} aria-label={heard(n.title || UNTITLED, nb?.name, edited, versions, d)} aria-describedby={`${snipId}-${i}`} aria-setsize={notes.length} aria-posinset={place.get(n.id)} tabIndex={n.id === active ? 0 : -1} onFocus={() => setCursor(n.id)} data-testid="note-row" data-note-id={n.id}>
               <div className="row-top">
                 <span className={`row-title${n.title ? '' : ' untitled'}`} data-testid="note-title">
                   {highlight(n.title || UNTITLED, re)}
                 </span>
-                <span className="row-date">{when(n.updatedAt)}</span>
+                <span className="row-date">{edited}</span>
               </div>
               <div className="row-bot">
                 <span className="dot" style={{background: w.shelf.colour(n.notebook)}} title={nb?.name} data-testid="note-notebook" data-notebook={nb?.name ?? ''} />
-                <span className="row-snip">{highlight(hitLine(n, words, w.links.title) ?? snippet(n, w.links.title), re)}</span>
-                {n.conflicts.length > 0 && <span className="row-clash" title="Kept both versions" data-testid="note-conflict">{groups(n.conflicts).length + 1} versions</span>}
+                <span className="row-snip" id={`${snipId}-${i}`}>{highlight(hitLine(n, words, w.links.title) ?? snippet(n, w.links.title), re)}</span>
+                {versions > 0 && <span className="row-clash" title="Kept both versions" data-testid="note-conflict">{versions} versions</span>}
                 {d > 0 && (
-                  <span className={`lk${d >= HUB ? ' hub' : ''}`} title={`${d} linked notes`}>
+                  <span className={`lk${d >= HUB ? ' hub' : ''}`} title={plural(d, 'linked note')}>
                     <Icon name="link" />
                     {d}
                   </span>
