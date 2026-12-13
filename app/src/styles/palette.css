@@ -3,6 +3,7 @@
 .pal-bar { flex: none; display: flex; align-items: center; gap: var(--sp-2); height: var(--h-bar); padding: 0 var(--sp-4); border-bottom: 1px solid var(--c-border); color: var(--c-muted); }
 .pal-bar input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font-size: var(--fs-body); color: var(--c-text); }
 .pal-list { overflow: auto; padding: var(--sp-1); }
+.pal-empty { color: var(--c-text-2); }
 .pal-row { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--h-control); padding: var(--sp-1) var(--sp-3); border-radius: var(--r-m); cursor: pointer; }
 .pal-row.on { background: var(--c-select); }
 .pal-ico { flex: none; display: grid; place-items: center; width: var(--icon); color: var(--c-muted); }

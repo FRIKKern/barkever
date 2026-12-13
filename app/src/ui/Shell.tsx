@@ -2,6 +2,7 @@ import {useEffect, useMemo, useRef, useState} from 'react'
 import {flushSync} from 'react-dom'
 import {useQueryClient} from '@tanstack/react-query'
 import {useNavigate} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {rememberRecent} from '../lib/library'
 import {LOCAL_COPY, useLocalCopy} from '../lib/local-copy'
 import {UNTITLED} from '../lib/model'
@@ -19,6 +20,7 @@ import {useBackStep, useLeave, useLeaveView} from './history'
 import {useRail, useSingleKeys} from './local-prefs'
 import {MapEmpty} from './MapEmpty'
 import {NoteList, type ListHandle} from './NoteList'
+import {appScroller} from './note-place'
 import {NotesMap} from './NotesMap'
 import {Palette, usePalette} from './Palette'
 import {Rail} from './Rail'
@@ -98,7 +100,7 @@ export function Shell({s}: {s: Search}) {
     if (p.act === 'new') return newNote?.()
     if (p.act === 'today') return goToday?.()
     if (p.act === 'rail') return toggleRail()
-    void navigate({to: '/', search: p.to}).then(() => requestAnimationFrame(() => (p.note ? setFocusTitle({id: p.note.id}) : list.current?.row('') || palette.restore())))
+    void navigate({to: '/', search: p.to, ...(p.to?.n ? opensNote : undefined)}).then(() => requestAnimationFrame(() => (p.note ? setFocusTitle({id: p.note.id}) : list.current?.row('') || palette.restore())))
   }
 
   useEffect(() => {
@@ -135,13 +137,13 @@ export function Shell({s}: {s: Search}) {
   const undo = (id: string) => {
     setMoved(undefined)
     void recorded(id, restoreNote(id).then(() => true)).then((done) => {
-      if (done) void navigate({to: '/', search: {...s, view: undefined, n: id}})
+      if (done) void navigate({to: '/', search: {...s, view: undefined, n: id}, ...opensNote})
     })
   }
 
   const cls = ['app', open ? 'has-note' : 'no-note', (!note || rail === false) && 'no-rail', note && rail === true && 'rail-forced', drawer && 'drawer'].filter(Boolean).join(' ')
   return (
-    <div className={cls}>
+    <div className={cls} {...appScroller(open?.id)}>
       <Sidebar w={w} s={s} reach={reach} localCopy={localCopy} modal={drawer} onNew={newNote} onToday={goToday} onPick={pick} />
       <SyncHeard />
       {drawer && <div className="scrim" onClick={closeDrawer} />}
@@ -164,6 +166,7 @@ export function Shell({s}: {s: Search}) {
                   focusTitle={focusTitle?.id === note.id ? focusTitle : undefined}
                   focusBody={focusBody?.id === note.id ? focusBody : undefined}
                   back={back}
+                  rail={rail}
                   onEscape={() => list.current?.row(note.id) || back.go()}
                   onRail={toggleRail}
                   onTrashed={setMoved}

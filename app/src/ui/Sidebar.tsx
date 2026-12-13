@@ -1,14 +1,16 @@
-import {useEffect, useRef} from 'react'
+import {useRef} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {dismissDropped, droppedStarsQuery, stuckQuery} from '../lib/library'
 import {syncStatus} from '../lib/local-copy'
 import {useUnsynced} from '../lib/saver'
 import {useDay} from './day-clock'
 import {Link} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {UNTITLED, type Notebook} from '../lib/model'
 import type {Reach} from '../lib/online'
 import type {Search} from '../lib/scope'
 import {dayId, dayKey} from '../lib/today'
+import {useDrawer} from './drawer'
 import {Icon} from './icons'
 import {MiniMap} from './MiniMap'
 import {SideTags} from './SideTags'
@@ -23,9 +25,7 @@ type Props = {w: World; s: Search; reach: Reach; localCopy: boolean; modal: bool
 
 export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}: Props) {
   const self = useRef<HTMLElement>(null)
-  useEffect(() => {
-    if (modal) self.current?.querySelector<HTMLElement>('a[href], button:not(:disabled)')?.focus()
-  }, [modal])
+  useDrawer(self, modal, () => onPick())
   const pending = useUnsynced()
   const refused = useQuery(stuckQuery).data ?? []
   const tooBig = refused.filter((x) => x.why.includes(TOO_BIG))
@@ -49,7 +49,7 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
     const nb = shelf.byId.get(id)
     if (!n && !nb) return null
     return (
-      <Link key={id} to="/" search={n ? {...s, q: undefined, view: undefined, n: id} : {nb: id}} onClick={() => onPick(n && id)} className={`si${s.n === id ? ' on' : ''}`} data-testid={testid}>
+      <Link key={id} to="/" search={n ? {...s, q: undefined, view: undefined, n: id} : {nb: id}} {...(n ? opensNote : undefined)} onClick={() => onPick(n && id)} className={`si${s.n === id ? ' on' : ''}`} data-testid={testid}>
         <Icon name={icon} />
         <span className="t">{n ? n.title || UNTITLED : nb!.name}</span>
       </Link>
@@ -65,6 +65,11 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
           <Icon name="brand" />
           Barkever
         </div>
+        {modal && (
+          <button className="icon-btn drawer-close" onClick={() => onPick()} title="Close" aria-label="Close" data-testid="drawer-close">
+            <Icon name="close" />
+          </button>
+        )}
       </div>
       <button className="new-note" onClick={onNew ?? undefined} disabled={!onNew} aria-keyshortcuts={keys ? 'N' : undefined} data-testid="new-note">
         <Icon name="plus" />
@@ -112,7 +117,7 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
           </div>
         ))}
         {tooBig.map((x) => (
-          <Link key={x.id} to="/" search={{...s, q: undefined, n: x.id}} onClick={() => onPick(x.id)} className="side-dropped" data-testid="sync-too-big" role="status">
+          <Link key={x.id} to="/" search={{...s, q: undefined, n: x.id}} {...opensNote} onClick={() => onPick(x.id)} className="side-dropped" data-testid="sync-too-big" role="status">
             Too many versions of “{links.byId.get(x.id)?.title || UNTITLED}” to sync. Resolve some to continue.
           </Link>
         ))}

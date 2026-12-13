@@ -1,10 +1,12 @@
 import {useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode} from 'react'
 import {Link} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {linkContext, UNTITLED, type Note} from '../lib/model'
 import type {Search} from '../lib/scope'
 import {AskPanel} from './Ask'
 import {Cluster} from './Cluster'
 import {Icon} from './icons'
+import {hideRail, RAIL_ID} from './NoteTools'
 import {LinkGraph} from './LinkGraph'
 import type {World} from './world'
 
@@ -58,6 +60,7 @@ export function Rail({w, s, note, onRail}: Props) {
         <Link
           to="/"
           search={{...s, n: id}}
+          {...opensNote}
           className={`rel-row${hover === id ? ' hl' : ''}`}
           onClick={(e) => plainClick(e) && onFollow(id)}
           onMouseEnter={() => setHover(id)}
@@ -97,7 +100,7 @@ export function Rail({w, s, note, onRail}: Props) {
   )
 
   return (
-    <aside className="rail" aria-label="Connections panel">
+    <aside className="rail" id={RAIL_ID} aria-label="Connections panel">
       <div className="bar rail-bar">
         <div className="seg" role="tablist">
           {TABS.map((t) => (
@@ -107,7 +110,7 @@ export function Rail({w, s, note, onRail}: Props) {
             </button>
           ))}
         </div>
-        <button className="icon-btn" onClick={onRail} title="Hide connections" aria-label="Hide connections">
+        <button className="icon-btn" onClick={() => hideRail(onRail)} title="Hide connections" aria-label="Hide connections">
           <Icon name="rail" />
         </button>
       </div>

@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState, type FormEvent} from 'react'
 import {Link} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {asked, bridge, parts, pickNotes, type AskReply, type Asked} from '../lib/ask'
 import type {Note} from '../lib/model'
 import type {Search} from '../lib/scope'
@@ -14,7 +15,7 @@ const cost = (a: Asked) => (a.costUsd === null ? `${a.tokens.toLocaleString('en'
 function Answer({w, s, turn, a}: {w: World; s: Search; turn: Turn; a: Asked}) {
   const sent = new Map(turn.sent.map((n) => [n.id, n]))
   const cite = (i: number, key: number) => (
-    <Link key={key} to="/" search={{...s, n: a.citations[i - 1].id}} className="cite" data-testid="ask-cite">
+    <Link key={key} to="/" search={{...s, n: a.citations[i - 1].id}} {...opensNote} className="cite" data-testid="ask-cite">
       {i}
     </Link>
   )
@@ -26,7 +27,7 @@ function Answer({w, s, turn, a}: {w: World; s: Search; turn: Turn; a: Asked}) {
         {a.citations.map((c, i) => {
           const n = sent.get(c.id)!
           return (
-            <Link key={i} to="/" search={{...s, n: c.id}} className="src" data-testid="ask-source">
+            <Link key={i} to="/" search={{...s, n: c.id}} {...opensNote} className="src" data-testid="ask-source">
               <span className="t">
                 <span className="cite">{i + 1}</span>
                 <span className="dot" style={{background: w.shelf.colour(n.notebook)}} />

@@ -102,6 +102,38 @@ test('when the last tag disappears while focused, focus moves to the tag before 
   assert.ok(document.activeElement === link('buoy'), `focus is on ${document.activeElement?.tagName} ${document.activeElement?.textContent}`)
 })
 
+test('the tag that takes focus after a tag disappears shows a focus ring until focus or the pointer leaves it', async (t) => {
+  const {draw, outside} = await mount(t, TALLY)
+  link('tide').focus()
+  await draw(TALLY.filter(([tag]) => tag !== 'tide'))
+  assert.ok(document.activeElement === link('ferry'))
+  assert.ok(link('ferry').hasAttribute('data-focus-ring'), 'ferry is not marked for a focus ring')
+  assert.deepEqual(links().filter((a) => a.hasAttribute('data-focus-ring')).map((a) => a.textContent), ['#ferry'])
+  outside.focus()
+  assert.ok(!link('ferry').hasAttribute('data-focus-ring'), 'the ring mark stays after focus left')
+  link('kelp').focus()
+  await draw(TALLY.filter(([tag]) => tag !== 'tide' && tag !== 'kelp'))
+  assert.ok(link('gull').hasAttribute('data-focus-ring'))
+  await act(() => void link('gull').dispatchEvent(new dom.PointerEvent('pointerdown', {bubbles: true})))
+  assert.ok(!link('gull').hasAttribute('data-focus-ring'), 'the ring mark stays after a pointer press')
+})
+
+test('a mouse click on +2 more moves focus without forcing a ring', async (t) => {
+  await mount(t, TALLY)
+  more().focus()
+  await act(() => void more().click())
+  assert.ok(document.activeElement === link('dune'))
+  assert.ok(!link('dune').hasAttribute('data-focus-ring'))
+})
+
+test('base.css rings an element the app marked for a focus ring, the same as :focus-visible', () => {
+  const css = readFileSync(new URL('../styles/base.css', import.meta.url), 'utf8')
+  const rule = css.match(/(^|\n)([^{}\n]*\[data-focus-ring\]:focus[^{}]*)\{([^}]*)\}/)
+  assert.ok(rule, 'no [data-focus-ring]:focus rule in base.css')
+  assert.match(rule[2], /(^|,\s*):focus-visible\b/)
+  assert.match(rule[3], /outline:\s*2px solid var\(--c-accent\)/)
+})
+
 test('a tag you left does not pull focus back when it later disappears', async (t) => {
   const {draw, outside} = await mount(t, TALLY)
   link('tide').focus()

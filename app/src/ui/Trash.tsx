@@ -1,5 +1,6 @@
 import {forwardRef, useEffect, useId, useImperativeHandle, useRef, useState, type FocusEvent} from 'react'
 import {Link, useNavigate, useRouter} from '@tanstack/react-router'
+import {noteScroller, opensNote} from './note-place'
 import {snippet, UNTITLED, type Note} from '../lib/model'
 import {recorded} from '../lib/saver'
 import {scopeName, type Search} from '../lib/scope'
@@ -59,7 +60,7 @@ function useTrashActions(say: Say = () => {}, unsay: (id: string) => void = () =
       if (!done) return failed(n, notRestoredLine(n), unsureRestoredLine(n), () => restore(n), 'trash-restore')
       if (!viewing(n.id)) return say({text: restoredLine(n)})
       hear(restoredLine(n))
-      void navigate({to: '/', search: (prev: Search) => ({...prev, view: undefined, n: n.id})})
+      void navigate({to: '/', search: (prev: Search) => ({...prev, view: undefined, n: n.id}), ...opensNote})
     })
   const erase = (n: Note) =>
     once(n.id, async () => {
@@ -207,7 +208,7 @@ export const TrashList = forwardRef<TrashHandle, ListProps>(function TrashList({
         )}
         {trash.map((n, i) => (
           <div key={n.id} role="listitem" className={`row trash-row${n.id === s.n ? ' sel' : ''}`} data-testid="trash-row" data-note-id={n.id}>
-            <Link to="/" search={{view: 'trash', n: n.id}} className="trash-open" data-testid="trash-open">
+            <Link to="/" search={{view: 'trash', n: n.id}} {...opensNote} className="trash-open" data-testid="trash-open">
               <div className="row-top">
                 <span className={`row-title${n.title ? '' : ' untitled'}`} id={`${titleId}-${i}`} data-testid="note-title">
                   {n.title || UNTITLED}
@@ -260,7 +261,7 @@ export function TrashedNote({w, s, note, back}: {w: World; s: Search; note: Note
         </button>
       </div>
       <SaidLine said={said} />
-      <div className="ed-scroll">
+      <div className="ed-scroll" {...noteScroller(note.id)}>
         <article className="doc">
           <h1 className="doc-title" data-testid="title">
             {note.title || UNTITLED}

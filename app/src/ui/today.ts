@@ -1,6 +1,7 @@
 import {useEffect, useRef} from 'react'
 import {useQueryClient} from '@tanstack/react-query'
 import {useNavigate, useRouter} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {refresh} from '../lib/library'
 import {recorded} from '../lib/saver'
 import {today, type Day} from '../lib/today'
@@ -72,7 +73,7 @@ export function useToday(w: World, onOpen: (id: string) => void, on: Made, io: P
       let opened = false
       return madeDay(day, seen.current.links.byId.has(day.id), io.makeDay)
         .then(() => io.refresh(qc, [day.id]))
-        .then(() => (here() ? navigate({to: '/', search: {n: day.id}}).then(() => latest() && stayed(from) && ((opened = true), onOpen(day.id))) : undefined))
+        .then(() => (here() ? navigate({to: '/', search: {n: day.id}, ...opensNote}).then(() => latest() && stayed(from) && ((opened = true), onOpen(day.id))) : undefined))
         .finally(() => (flying.current--, landed(opened)))
     }, heard)()
   }
