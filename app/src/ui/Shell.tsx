@@ -21,6 +21,7 @@ import {Editor} from './Editor'
 import {useBackStep, useLeave, useLeaveView} from './history'
 import {useRail} from './local-prefs'
 import {NoteList, type ListHandle} from './NoteList'
+import {appScroller} from './note-place'
 import {NotesMap} from './NotesMap'
 import {Palette, usePalette} from './Palette'
 import {Rail} from './Rail'
@@ -151,7 +152,7 @@ export function Shell({s}: {s: Search}) {
 
   const cls = ['app', open ? 'has-note' : 'no-note', (!note || rail === false) && 'no-rail', note && rail === true && 'rail-forced', drawer && 'drawer'].filter(Boolean).join(' ')
   return (
-    <div className={cls}>
+    <div className={cls} {...appScroller(open?.id)}>
       <Sidebar w={w} s={s} reach={reach} localCopy={localCopy} modal={drawer} onNew={newNote} onToday={goToday} onPick={pick} />
       {drawer && <div className="scrim" onClick={closeDrawer} />}
       {shown}

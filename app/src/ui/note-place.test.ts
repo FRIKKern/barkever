@@ -36,7 +36,7 @@ Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
 })
 const unregister = register()
-const {byApp, opensNote, keepPlace, openAtTitle, placeOf, remember, forgetPlaces, useNotePlace} = await import('./note-place.ts')
+const {appScroller, byApp, opensNote, keepPlace, noteScroller, openAtTitle, placeOf, remember, forgetPlaces, useNotePlace} = await import('./note-place.ts')
 const {act, createElement, useEffect, useRef, useState} = await import('react')
 const {createRoot} = await import('react-dom/client')
 await unregister()
@@ -518,7 +518,7 @@ async function routerPage(at: string, phone = false) {
     return createElement(
       'main',
       {ref: main, className: 'editor'},
-      createElement('div', {className: 'ed-scroll', style: phone ? {overflowY: 'visible'} : undefined}, createElement('article', {className: 'doc', onClick: follow}, createElement('textarea', {ref: title, className: 'doc-title'}), createElement('div', {className: 'doc-body live'}, createElement('div', {className: 'blocks', tabIndex: 0}, ...links)))),
+      createElement('div', {className: 'ed-scroll', ...noteScroller(id), style: phone ? {overflowY: 'visible'} : undefined}, createElement('article', {className: 'doc', onClick: follow}, createElement('textarea', {ref: title, className: 'doc-title'}), createElement('div', {className: 'doc-body live'}, createElement('div', {className: 'blocks', tabIndex: 0}, ...links)))),
     )
   }
   // The map replaces the whole app while it is on, and a dot opens its note as NotesMap does.
@@ -554,7 +554,7 @@ async function routerPage(at: string, phone = false) {
     const rail = NOTES.filter((id) => id !== s.n).map((id) => createElement(R.Link, {key: id, to: '/', search: {...s, n: id} as never, ...opensNote, className: 'rel-row', ...{'data-note-id': id}}, id))
     return createElement(
       'div',
-      {className: 'app'},
+      {className: 'app', ...appScroller(s.n)},
       createElement('nav', {className: 'side'}, ...side, map),
       createElement('div', {className: 'rows', onKeyDown}, ...rows),
       s.n ? createElement(Note, {key: s.n, id: s.n, focusTitle: focusTitle?.id === s.n}) : null,
@@ -596,6 +596,13 @@ async function routerPage(at: string, phone = false) {
     blocks.dispatchEvent(new window.KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}) as unknown as Event)
     row(id).focus()
   }
+  // Forward, as the browser button: the router puts back what it kept for that entry.
+  const forward = async () => {
+    await act(async () => router.history.forward())
+    await settle()
+  }
+  // A press in the body of the note, as a click into it: from here on the scroll counts as yours.
+  const press = () => (document.querySelector('.blocks') as unknown as HTMLElement).dispatchEvent(new window.PointerEvent('pointerdown', {bubbles: true}) as unknown as Event)
   const close = async () => {
     await act(async () => root.unmount())
     delete (area as {focus?: unknown}).focus
@@ -619,7 +626,7 @@ async function routerPage(at: string, phone = false) {
   }
   // Every scrollTop written into the note's scroller now on the page, by anyone.
   const writes = () => written.filter((w) => w.el === port()).map((w) => w.top)
-  return {port, title, read, enter, escape, click, open, go, back, writes, close, href: () => router.state.location.href}
+  return {port, title, read, enter, escape, click, open, go, back, forward, press, writes, close, href: () => router.state.location.href}
 }
 
 test('Air 5, with the router: you read note a down to 3924, then Enter on the row of b (saved at 1000): b opens at its focused title', async () => {
@@ -783,5 +790,44 @@ test('on a phone, with the router: Back from c to a puts a back at 3924', async 
   forgetPlaces()
   await r.back()
   assert.equal(String(r.port().scrollTop), '3924')
+  await r.close()
+})
+
+// The review, 3924: the router keyed every note's scroller by its place in the page, the same for all of them. Opening c (no place)
+// from a read down to 3924 copied a's 3924 into c's history entry, so Back to c and Forward to c put c at 3924, and a click in c then
+// kept 3924 as c's place. Each note's scroller now has its own key (noteScroller): c's entry only holds what was scrolled in c.
+for (const phone of [false, true])
+  test(`${phone ? 'on a phone, ' : ''}with the router: a read to 3924, open c (never scrolled), open b, Back to c is at the top, and so is Forward to c`, async () => {
+    const r = await routerPage('/?n=a', phone)
+    r.read(3924)
+    await r.click('c')
+    assert.deepEqual({at: r.href(), top: String(r.port().scrollTop)}, {at: '/?n=c', top: '0'})
+    await r.click('b')
+    await r.back()
+    assert.deepEqual({at: r.href(), top: String(r.port().scrollTop)}, {at: '/?n=c', top: '0'}, 'Back to c')
+    await r.back()
+    assert.deepEqual({at: r.href(), top: String(r.port().scrollTop)}, {at: '/?n=a', top: '3924'}, 'Back to a')
+    await r.forward()
+    assert.deepEqual({at: r.href(), top: String(r.port().scrollTop)}, {at: '/?n=c', top: '0'}, 'Forward to c')
+    r.press()
+    await r.click('b')
+    assert.equal(placeOf('c'), undefined, 'a click in c and leaving keeps no place for c')
+    await r.back()
+    r.press()
+    await r.click('a')
+    assert.equal(placeOf('c'), undefined, 'Back to c, a click in c and leaving keeps no place for c')
+    await r.close()
+  })
+
+test('with the router: Back to a read down to 3924 puts it back at 3924, from the router alone', async () => {
+  const r = await routerPage('/?n=a')
+  r.read(3924)
+  await r.click('c')
+  await r.click('b')
+  await r.back()
+  // The note's own saved place is gone, so what lands is the router's entry for a, under a's own key.
+  forgetPlaces()
+  await r.back()
+  assert.deepEqual({at: r.href(), top: String(r.port().scrollTop)}, {at: '/?n=a', top: '3924'})
   await r.close()
 })
