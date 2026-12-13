@@ -1,4 +1,4 @@
-import {useEffect, useState, type FormEvent} from 'react'
+import {useEffect, useRef, useState, type FormEvent} from 'react'
 import {Icon} from './icons'
 import {BrowserSignIn, type Browser} from './BrowserSignIn'
 
@@ -33,17 +33,21 @@ export function SignInCard({send, onIn, browser}: {send: Send; onIn: () => void;
 
 function EmailSignIn({send, onIn, ready, onBack}: {send: Send; onIn: () => void; ready: boolean; onBack?: () => void}) {
   const [busy, setBusy] = useState(false)
+  const attempting = useRef(false)
   const [mfa, setMfa] = useState(false)
   const [error, setError] = useState('')
   const [password, setPassword] = useState('')
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (attempting.current) return
+    attempting.current = true
     const form = new FormData(e.currentTarget)
     setBusy(true)
     setError('')
     const res = await send({data: {email: String(form.get('email')), password, code: mfa ? String(form.get('code')) : undefined}}).catch(() => LOST)
     if (res.ok) return onIn()
+    attempting.current = false
     setBusy(false)
     setError(res.message)
     if (res.retry) return
@@ -75,7 +79,7 @@ function EmailSignIn({send, onIn, ready, onBack}: {send: Send; onIn: () => void;
           {error}
         </p>
       )}
-      <button className="sign-go" disabled={!ready || busy}>
+      <button className="sign-go" disabled={!ready} aria-disabled={busy || undefined}>
         {busy ? 'Signing in…' : 'Sign in'}
       </button>
       {onBack && (

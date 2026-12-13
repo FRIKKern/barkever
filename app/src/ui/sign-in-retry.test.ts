@@ -105,3 +105,57 @@ test('a wrong password still clears the password and says so', async (t) => {
   assert.equal(c.alert()?.textContent, 'That email and password don’t match.')
   assert.equal(c.field('password')!.value, '')
 })
+
+function later() {
+  let settle!: (a: Answer) => void
+  let fail!: (e: unknown) => void
+  const answer = new Promise<Answer>((resolve, reject) => ((settle = resolve), (fail = reject)))
+  return {answer: () => answer, settle, fail}
+}
+
+test('focus stays on Sign in through a failed attempt, and the busy button reads as unavailable', async (t) => {
+  const first = later()
+  const c = await card(t, [first.answer])
+  await c.type('email', 'ada@example.invalid')
+  await c.type('password', 'correct horse')
+  c.go().focus()
+  await act(() => c.go().click())
+  assert.equal(c.go().textContent, 'Signing in…')
+  assert.equal(c.go().disabled, false, 'a disabled button drops keyboard focus to the page in Chrome')
+  assert.equal(c.go().getAttribute('aria-disabled'), 'true', 'screen readers hear it as unavailable')
+  assert.equal(document.activeElement === c.go(), true)
+  await act(() => first.fail(new TypeError('Failed to fetch')))
+  assert.equal(c.alert()?.textContent, 'Barkever lost its own connection. Try again.')
+  assert.equal(document.activeElement === c.go(), true, 'focus is on Sign in after the error')
+  assert.equal(c.go().hasAttribute('aria-disabled'), false)
+})
+
+test('if you move to the email field while signing in, the error leaves you there', async (t) => {
+  const first = later()
+  const c = await card(t, [first.answer])
+  await c.type('email', 'ada@example.invalid')
+  await c.type('password', 'correct horse')
+  c.go().focus()
+  await act(() => c.go().click())
+  c.field('email')!.focus()
+  await act(() => first.settle({ok: false, mfa: false, retry: true, message: 'Barkpark didn’t answer. Check your connection and try again.'}))
+  assert.equal(c.alert()?.textContent, 'Barkpark didn’t answer. Check your connection and try again.')
+  assert.equal(document.activeElement === c.field('email'), true)
+})
+
+test('a press or Enter while signing in starts no second attempt', async (t) => {
+  const first = later()
+  const c = await card(t, [first.answer, refused, refused, refused])
+  await c.type('email', 'ada@example.invalid')
+  await c.type('password', 'correct horse')
+  await act(() => {
+    c.go().click()
+    c.go().click()
+  })
+  await act(() => c.go().click())
+  await c.submit()
+  assert.equal(c.sent.length, 1, 'one attempt at a time')
+  await act(() => first.fail(new TypeError('Failed to fetch')))
+  await act(() => c.go().click())
+  assert.equal(c.sent.length, 2, 'Sign in works again once the attempt ends')
+})
