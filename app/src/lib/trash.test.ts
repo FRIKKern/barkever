@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {leaveNote, listOf, parseSearch, sameList, scopeName} from './scope.ts'
-import {deletedLine, emptiedLine, emptyAsk, foreverAsk, linkedFrom, newestTrashed, nextInPlace, notDeletedLine, notRestoredLine, restoredLine, split, withFresh} from './trash.ts'
+import {deletedLine, emptiedLine, emptyAsk, foreverAsk, linkedFrom, newestTrashed, nextInPlace, notDeletedLine, notRestoredLine, outLine, restoredLine, split, unsureDeletedLine, unsureRestoredLine, withFresh} from './trash.ts'
 import {toNote} from './note-docs.ts'
 import type {Note} from './model.ts'
 
@@ -98,4 +98,9 @@ test('Trash says what each action did, naming untitled notes, and says when this
   assert.equal(emptiedLine(1, 0), 'Deleted 1 note forever.')
   assert.equal(emptiedLine(3, 0), 'Deleted 3 notes forever.')
   assert.equal(emptiedLine(1, 2), 'Couldn’t delete 2 notes on this device.')
+  assert.equal(emptiedLine(1, 1, 1), 'Couldn’t tell whether 2 notes were deleted.')
+  assert.equal(emptiedLine(0, 0, 1), 'Couldn’t tell whether 1 note was deleted.')
+  assert.equal(unsureRestoredLine(note('a', {title: 'Harbour plan'})), 'Couldn’t tell whether “Harbour plan” was restored.')
+  assert.equal(unsureDeletedLine(note('a', {title: ''})), 'Couldn’t tell whether “Untitled” was deleted.')
+  assert.equal(outLine(note('a', {title: 'Harbour plan'})), '“Harbour plan” is no longer in Trash.')
 })

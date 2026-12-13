@@ -176,6 +176,15 @@ export const restoreNote = (id: string) => edit(id, (note) => {
   return n
 })
 
+// Where a note stands after a write that failed: still in Trash, out of it, or unknown when it cannot be read.
+export async function trashState(id: string): Promise<'trash' | 'out' | undefined> {
+  try {
+    return (await (await db()).get('notes', id))?.trashed ? 'trash' : 'out'
+  } catch {
+    return undefined
+  }
+}
+
 export const savedTitle = async (id: string) => (await (await db()).get('notes', id))?.title ?? ''
 
 export const keepVersion = (id: string, key: string, shown: Pick<NoteDoc, 'title' | 'body'>) => edit(id, (n, server) => keep(n, key, shown, now(), `local-${crypto.randomUUID()}`, deviceId(), server), 'adopt')
