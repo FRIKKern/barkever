@@ -1,7 +1,8 @@
 .crumb { display: flex; align-items: center; gap: var(--sp-half); font-size: var(--fs-s); color: var(--c-muted); min-width: 0; white-space: nowrap; }
 .ed-actions { margin-left: auto; display: flex; align-items: center; gap: var(--sp-1); }
 .saved { font-size: var(--fs-xs); color: var(--c-muted); margin-right: var(--sp-2); }
-.saved.failed { color: var(--c-del-fg); }
+.saved.unsaved { color: var(--c-del-fg); }
+.saved.unchecked { color: var(--c-warn-fg); }
 .ed-scroll { flex: 1; overflow: auto; }
 /* WCAG 2.4.7: a keyboard open of a note with a place focuses its scroller; the ring sits inside, so the app's clipping can't hide it. */
 .ed-scroll:focus-visible { outline-offset: -2px; }

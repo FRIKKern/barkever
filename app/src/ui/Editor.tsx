@@ -22,9 +22,8 @@ import type {BackStep} from './history'
 import {Icon} from './icons'
 import {NoteTools} from './NoteTools'
 import {NotebookPick, TagEdit} from './Organize'
+import {SaveLabel} from './SaveLabel'
 import type {World} from './world'
-
-const LABEL = {saved: 'Saved', saving: 'Saving…', offline: 'Offline · saved on this device', unreachable: 'Saved on this device', unchecked: 'Can’t check saves on this device', unsaved: 'Couldn’t save on this device'}
 
 type Props = {w: World; s: Search; note: Note; reach: Reach; focusTitle?: {id: string}; focusBody?: {id: string}; back: BackStep; onEscape: () => void; onRail: () => void; onTrashed: (id: string) => void}
 
@@ -78,7 +77,6 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, rail, on
     void recorded(note.id, editTitle(note.id, shown, value)).then(() => markSaved(note.id, 'title', savePoint(note.id, 'title')))
   }
 
-  const label = LABEL[status]
   const locked = (field: string) => lockedIn(note, field)
   const canEdit = !!bridge() && aiOn && !locked('body')
   const ready = !edit.run && !prompting && editable(note.blocks, picked).length > 0
@@ -97,9 +95,9 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, rail, on
       <div className="mhead">
         <Link className="back" to="/" search={back.to} replace onClick={(e) => (e.preventDefault(), back.go())}>
           <Icon name="back" />
-          {scopeName(back.to, w.shelf)}
+          <span className="back-t">{scopeName(back.to, w.shelf)}</span>
         </Link>
-        <span className={`saved ${status}`}>{label}</span>
+        <SaveLabel status={status} />
         {canEdit && <AiEditButton icon ready={ready} onOpen={() => setPrompting(true)} />}
       </div>
       <div className="bar ed-bar">
@@ -108,9 +106,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, rail, on
           {path.join(' › ') || 'No notebook'}
         </div>
         <div className="ed-actions">
-          <span className={`saved ${status}`} data-testid="save-status" aria-live="polite">
-            {label}
-          </span>
+          <SaveLabel status={status} testid="save-status" />
           {canEdit && <AiEditButton ready={ready} onOpen={() => setPrompting(true)} />}
           <NoteTools w={w} s={s} note={note} rail={rail} locked={locked('trashed')} onRail={onRail} onTrashed={onTrashed} close={(at) => void navigate({to: '/', search: {...at, n: undefined}})} />
         </div>
