@@ -92,7 +92,8 @@ test('Escape and Clear search both restore the full list with focus in the searc
 test('live regions report each settled result once without stale messages', async (t) => {
   t.mock.timers.enable({apis: ['setTimeout']})
   const {router} = await openSearch(t)
-  const regions = () => [...document.querySelectorAll('[role="status"], [aria-live]')]
+  // Only the search pair: the list also keeps its import and export regions mounted (import-lines.test.ts covers those).
+  const regions = () => [...document.querySelectorAll('.search-status')]
   const statuses = regions()
   const messages = () => statuses.map((status) => status.textContent).filter(Boolean)
   assert.equal(statuses.length, 2)
