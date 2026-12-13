@@ -4,9 +4,9 @@ import {snippet, UNTITLED, type Note} from '../lib/model'
 import {recorded} from '../lib/saver'
 import {scopeName, type Search} from '../lib/scope'
 import {deletedLine, emptiedLine, emptyAsk, foreverAsk, linkedFrom, nextInPlace, notDeletedLine, notRestoredLine, restoredLine} from '../lib/trash'
-import {when} from '../lib/when'
 import {deleteForever, restoreNote} from '../replica/local'
 import {NoteDocument} from './NoteDocument'
+import {When} from './day-clock'
 import type {BackStep} from './history'
 import {Icon} from './icons'
 import type {World} from './world'
@@ -213,7 +213,7 @@ export const TrashList = forwardRef<TrashHandle, ListProps>(function TrashList({
                   {n.title || UNTITLED}
                 </span>
                 <span className="row-date" title="Moved to Trash">
-                  {when(n.trashed ?? '')}
+                  <When at={n.trashed ?? ''} />
                 </span>
               </div>
               <div className="row-bot">
@@ -251,7 +251,7 @@ export function TrashedNote({w, s, note, back}: {w: World; s: Search; note: Note
       </div>
       <div className="trash-bar" role="status" data-testid="trash-bar">
         <Icon name="trash" />
-        <span className="t">In Trash since {when(note.trashed ?? '')}. Restore it to edit.</span>
+        <span className="t">In Trash since <When at={note.trashed ?? ''} />. Restore it to edit.</span>
         <button className="btn primary" onClick={() => restore(note)} data-testid="trashed-restore">
           Restore
         </button>
@@ -275,7 +275,7 @@ export function TrashedNote({w, s, note, back}: {w: World; s: Search; note: Note
                 #{t}
               </span>
             ))}
-            <span>Edited {when(note.updatedAt)}</span>
+            <span>Edited <When at={note.updatedAt} /></span>
           </div>
           <div className="doc-body">
             <NoteDocument blocks={note.blocks} s={{...s, view: undefined}} title={w.links.title} />
