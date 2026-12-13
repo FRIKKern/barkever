@@ -6,7 +6,7 @@ import type {NoteDoc} from './note.ts'
 import {newDevice, use, type Device} from '../chaos/fake-db.ts'
 
 const {forgetJournal, jotted} = await import('./journal.ts')
-const {editBody, editTitle} = await import('./local.ts')
+const {editBody, editTitle, owedBlocks, owedEdits} = await import('./local.ts')
 
 const p = (id: string, text: string): Block => ({id, type: 'paragraph', content: [{type: 'text', value: text}]})
 const START = Array.from({length: 100}, (_, i) => p(`b${i}`, `Paragraph ${i} with some words in it`))
@@ -47,20 +47,18 @@ async function typeFailing(d: Device, saves: number) {
 const note = (d: Device) => d.stores.notes.get('n1') as NoteDoc
 const texts = (d: Device) => (note(d).body?.blocks ?? []).map(blockText)
 
-test('300 failed saves of title and body leave one journal step and one title, and the next save lands every word', async () => {
+test('300 failed saves of title and body leave one journal step, one title and one owed edit each, and the next save lands every word', async () => {
   const d = device()
   const {blocks, title} = await typeFailing(d, 300)
   const [[, j]] = jotted()
   assert.equal(j.steps?.length, 1)
   assert.equal(j.titles?.length, 1)
-  const t0 = performance.now()
+  assert.equal(owedEdits('n1'), 2)
+  assert.ok(owedBlocks('n1') <= START.length, `the owed body is ${owedBlocks('n1')} blocks, the note has ${START.length}`)
   await editBody('n1', blocks, typedAt(blocks, 50, 'final words'))
-  const after300 = performance.now() - t0
-  const t1 = performance.now()
-  await editBody('n1', typedAt(blocks, 50, 'final words'), typedAt(blocks, 50, 'final words'))
-  const plain = performance.now() - t1
-  console.log(`      save after 300 failed saves on a 100-block note: ${after300.toFixed(1)} ms, a plain save ${plain.toFixed(1)} ms`)
-  assert.ok(after300 < 50 || after300 < plain * 5, `${after300} ms after 300 failed saves, ${plain} ms plain`)
+  assert.equal(owedEdits('n1'), 0)
+  assert.equal(owedBlocks('n1'), 0)
+  assert.equal(texts(d).length, START.length)
   assert.equal(texts(d)[50], 'final words')
   assert.equal(note(d).title, title)
   assert.deepEqual(note(d).conflicts ?? [], [])

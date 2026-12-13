@@ -12,7 +12,7 @@ const hooks = registerHooks({
     return url.endsWith('/server/session.ts') ? {...loaded, source: String(loaded.source).replaceAll('import.meta.env.DEV', 'false')} : loaded
   },
 })
-const {COOKIE, currentReplica, movedFrom, signOut, UPSTREAM_ABORT_MS, whoAmI} = await import('./session.ts')
+const {COOKIE, currentReplica, movedFrom, movedOrStale, signOut, UPSTREAM_ABORT_MS, whoAmI} = await import('./session.ts')
 hooks.deregister()
 
 const SECRET = 's'.repeat(32)
@@ -173,4 +173,15 @@ test('a refused or failed end at Barkpark is logged once, without the token', as
   assert.match(warned[0]!, /not confirmed it ended the session \(HTTP 500\)/)
   assert.match(warned[1]!, /not confirmed it revoked the app token \(TypeError\)/)
   for (const line of warned) assert.doesNotMatch(line, /token-of-|alice/)
+})
+
+test('a prefs call from a tab running older code, which names no replica, fails instead of answering', async (t) => {
+  server(t)
+  const alice = await (await asRequest(currentReplica, cookieFor('alice@example.invalid'))).json()
+  const bob = await (await asRequest(currentReplica, cookieFor('bob@example.invalid'))).json()
+  const check = async (replica: unknown, cookie?: string) => (await asRequest(async () => (await movedOrStale(replica).catch(() => 'stale' as const)) ?? 'same', cookie)).json()
+  assert.equal(await check(alice, cookieFor('alice@example.invalid')), 'same')
+  assert.deepEqual(await check(alice, cookieFor('bob@example.invalid')), {moved: bob})
+  assert.deepEqual(await check('', cookieFor('alice@example.invalid')), {moved: alice})
+  for (const replica of [undefined, null]) assert.equal(await check(replica, cookieFor('alice@example.invalid')), 'stale')
 })
