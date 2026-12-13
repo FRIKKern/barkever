@@ -1,48 +1,61 @@
-import {createHash} from 'node:crypto'
+import {createHash, randomInt} from 'node:crypto'
 import {chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 
 export const FILE = 'signed-out.json'
 export const CAP = 10_000
 const PRUNE_MS = 60 * 60 * 1000
-// How far a saved cutoff may sit past what this clock can issue (now + maxAge) before it is treated as set by a clock that
-// ran ahead. NTP keeps healthy servers within seconds, so 5 minutes leaves room for a slow sync or a VM resume without
-// ever clamping a cutoff this server set honestly; past it, a cutoff would lock every new sign-in out until it passes.
-export const SKEW_S = 5 * 60
+// A generation picked when the old one is lost lies in [1, 2^48), well inside safe integers even after many bumps.
+const FRESH = 2 ** 48
 
-type Saved = {v: 1; before: number; hashes: Record<string, number>}
-export type SignedOut = {refuses(cookie: string, exp: number): boolean; add(cookie: string, exp: number): void; prune(): void; cutoff(): number}
+// The list's generation is stamped into every session this server seals (session.ts). Only a cookie of the list's current
+// generation can pass, so moving to a new generation refuses every cookie issued before, without asking any clock:
+// - A list that cannot be read has lost its generation too, so it starts again at a fresh random generation. Every
+//   earlier generation is refused, and a fresh one is a 2^-48 chance of meeting the lost one again.
+// - A list that passes its cap moves to the next generation and forgets its entries: every entry is now of an earlier
+//   generation and refused by that alone, so no dropped entry can come back to life.
+// The generation is saved in the same file as the entries, so the two are always written together.
+type Saved = {v: 2; generation: number; hashes: Record<string, number>}
+// A list saved before generations (#188/#189). `before` was a cutoff in force when not 0.
+type Before = {v: 1; before: number; hashes: Record<string, number>}
+export type SignedOut = {
+  refuses(cookie: string, exp: number, generation: number): boolean
+  add(cookie: string, exp: number, generation: number): void
+  prune(): void
+  generation(): number
+}
 
 const fingerprint = (cookie: string) => createHash('sha256').update(cookie).digest('base64url')
 const why = (e: unknown) => (e as NodeJS.ErrnoException)?.code ?? (e instanceof Error ? e.name : 'error')
 const isExp = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0
+export const isGeneration = isExp
 
-function parse(text: string): Saved {
-  const saved = JSON.parse(text) as Partial<Saved> | null
-  if (saved?.v !== 1 || !isExp(saved.before) || typeof saved.hashes !== 'object' || saved.hashes === null || Array.isArray(saved.hashes))
-    throw new SyntaxError('not a signed-out list')
-  if (!Object.entries(saved.hashes).every(([hash, exp]) => /^[A-Za-z0-9_-]{43}$/.test(hash) && isExp(exp))) throw new SyntaxError('not a signed-out list')
-  return saved as Saved
+function parse(text: string): {generation: number; hashes: Record<string, number>; old: boolean} {
+  const saved = JSON.parse(text) as Partial<Saved> | Partial<Before> | null
+  const hashes = saved?.hashes
+  if (typeof hashes !== 'object' || hashes === null || Array.isArray(hashes)) throw new SyntaxError('not a signed-out list')
+  if (!Object.entries(hashes).every(([hash, exp]) => /^[A-Za-z0-9_-]{43}$/.test(hash) && isExp(exp))) throw new SyntaxError('not a signed-out list')
+  if (saved?.v === 2 && isGeneration(saved.generation)) return {generation: saved.generation, hashes, old: false}
+  // A list from before generations holds only generation-0 cookies. A cutoff still in force there (`before` not 0) was
+  // refusing earlier cookies; generation 1 refuses all generation-0 cookies instead, so no clock decides which. Sessions
+  // issued after that cutoff sign in once more.
+  if (saved?.v === 1 && isExp(saved.before)) return saved.before ? {generation: 1, hashes: {}, old: true} : {generation: 0, hashes, old: true}
+  throw new SyntaxError('not a signed-out list')
 }
 
-export function openSignedOut(dir: string | undefined, maxAge: number, now = () => Date.now(), cap = CAP): SignedOut {
+export function openSignedOut(dir: string | undefined, now = () => Date.now(), cap = CAP): SignedOut {
   const file = dir ? join(dir, FILE) : undefined
   const seconds = () => Math.floor(now() / 1000)
-  // `before` is the saved cutoff. `clamped` is a lower cutoff that lives in memory only (0 when not clamped); see clamp().
-  let before = 0
-  let clamped = 0
+  let generation = 0
   let hashes = new Map<string, number>()
   let toldRefused = false
-  let toldClamped = false
-  const cut = () => clamped || before
-  const iso = (s: number) => new Date(s * 1000).toISOString()
 
   const save = () => {
     if (!dir || !file) return
     const tmp = `${file}.${process.pid}.tmp`
     try {
       mkdirSync(dir, {recursive: true, mode: 0o700})
-      writeFileSync(tmp, JSON.stringify({v: 1, before, hashes: Object.fromEntries(hashes)} satisfies Saved), {mode: 0o600})
+      writeFileSync(tmp, JSON.stringify({v: 2, generation, hashes: Object.fromEntries(hashes)} satisfies Saved), {mode: 0o600})
       chmodSync(tmp, 0o600)
       renameSync(tmp, file)
     } catch (e) {
@@ -50,60 +63,39 @@ export function openSignedOut(dir: string | undefined, maxAge: number, now = () 
     }
   }
 
+  // Every cookie of an earlier generation is refused, so the entries are of no more use and are forgotten.
+  const bump = (lost: boolean) => {
+    generation = lost ? randomInt(1, FRESH) : generation + 1
+    hashes = new Map()
+  }
+
   const prune = () => {
     const at = seconds()
     const size = hashes.size
-    // Prune by the cutoff in use, so an entry the saved cutoff covers is still kept while a clamp has lowered it.
-    for (const [hash, exp] of hashes) if (exp <= at || exp <= cut()) hashes.delete(hash)
-    if (before && before <= at) before = clamped = 0
+    for (const [hash, exp] of hashes) if (exp <= at) hashes.delete(hash)
     if (hashes.size > cap) {
-      const kept = [...hashes].sort((a, b) => b[1] - a[1])
-      before = Math.max(before, kept[cap]![1])
-      if (clamped) clamped = Math.max(clamped, kept[cap]![1])
-      hashes = new Map(kept.slice(0, cap).filter(([, exp]) => exp > cut()))
-      console.warn(`[session] The signed-out list passed ${cap} entries; every cookie that expires by ${iso(cut())} is refused`)
+      bump(false)
+      console.warn(`[session] The signed-out list passed ${cap} entries; it starts generation ${generation}, so every earlier sign-in is refused and must sign in again`)
     }
     return hashes.size !== size
-  }
-
-  // A saved cutoff far past what this clock can issue (now + maxAge) would refuse every new sign-in until it passes. That
-  // happens when the cutoff was set while the clock ran ahead, or when the clock now runs behind (a VM restore, a boot
-  // before NTP). This server cannot tell the two apart, so the clamp lowers the cutoff in memory only and never saves it:
-  // - The saved cutoff is kept. Once the clock is right again the clamp stops, the saved cutoff applies again, and every
-  //   cookie it covers is refused again, also after a restart (fail closed). Saving the clamp would make a clock that runs
-  //   behind accept those cookies for good.
-  // - Cookies from before the clamp still expire by it only if the clock is honest now. While the clock runs behind, a
-  //   cookie that expires between the clamp and the saved cutoff is accepted (residual). Closing that needs a list
-  //   generation stamped into the sealed cookie, which changes the cookie format (planned follow-up).
-  // - The clamp is set again at every server start, at that start's clock, so a session issued under a clamp in one run is
-  //   refused after a restart in a later second, and once more when the clock catches up with the saved cutoff (residual).
-  // Within one run the clamp holds still, so sessions issued under it are accepted; it moves only if the clock steps back.
-  const clamp = () => {
-    const fresh = seconds() + maxAge
-    if (before <= fresh + SKEW_S) {
-      clamped = 0
-      return
-    }
-    if (clamped && clamped <= fresh + SKEW_S) return
-    clamped = fresh
-    if (toldClamped) return
-    toldClamped = true
-    console.warn(`[session] The signed-out cutoff ${iso(before)} was more than ${SKEW_S} s ahead of this server's clock; until the clock catches up, ${iso(fresh)} is used in memory and the saved cutoff is kept, so new sign-ins work (reason: clock skew; logged once per server start)`)
   }
 
   if (file) {
     try {
       const saved = parse(readFileSync(file, 'utf8'))
-      before = saved.before
+      generation = saved.generation
       hashes = new Map(Object.entries(saved.hashes))
+      if (saved.old) {
+        if (generation) console.warn('[session] The signed-out list from before generations had a cutoff in force; it starts generation 1, so every earlier sign-in is refused and must sign in again')
+        save()
+      }
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
-        before = seconds() + maxAge
-        console.warn(`[session] The signed-out list could not be read (${why(e)}); every earlier sign-in is refused and must sign in again`)
+        bump(true)
+        console.warn(`[session] The signed-out list could not be read (${why(e)}); it starts a new generation, so every earlier sign-in is refused and must sign in again`)
         save()
       }
     }
-    clamp()
     if (prune()) save()
   } else {
     console.warn('[session] BARKEVER_DATA_DIR is not set: sign-outs are remembered only until this server restarts')
@@ -111,22 +103,21 @@ export function openSignedOut(dir: string | undefined, maxAge: number, now = () 
   setInterval(() => prune() && save(), PRUNE_MS).unref()
 
   return {
-    refuses(cookie, exp) {
-      clamp()
-      if (exp > cut()) return hashes.has(fingerprint(cookie))
+    refuses(cookie, exp, of) {
+      if (of === generation) return hashes.has(fingerprint(cookie))
       if (!toldRefused) {
         toldRefused = true
-        console.warn(`[session] A session was refused by the signed-out cutoff: cookies that expire by ${iso(cut())} must sign in again (logged once per server start)`)
+        console.warn(`[session] A session from generation ${of} was refused; the signed-out list is at generation ${generation}, so it must sign in again (logged once per server start)`)
       }
       return true
     },
-    add(cookie, exp) {
-      if (exp <= seconds()) return
+    add(cookie, exp, of) {
+      if (exp <= seconds() || of !== generation) return
       hashes.set(fingerprint(cookie), exp)
       prune()
       save()
     },
     prune: () => void (prune() && save()),
-    cutoff: () => (clamp(), cut()),
+    generation: () => generation,
   }
 }

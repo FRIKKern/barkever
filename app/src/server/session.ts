@@ -3,7 +3,7 @@ import {randomBytes} from 'node:crypto'
 import {deleteCookie as dropCookie, getCookie, setCookie, setResponseHeader} from '@tanstack/react-start/server'
 import {replicaName} from '../replica/name.ts'
 import {seal, unseal} from './seal'
-import {openSignedOut, type SignedOut} from './signed-out.ts'
+import {isGeneration, openSignedOut, type SignedOut} from './signed-out.ts'
 import {barkparkConfig} from './config.ts'
 import {requireProductionDenial} from './e2e-isolation.ts'
 import {appTokenStatus, cancel, poll, revoke, start, type Polled, type Started} from './browser-sign-in.ts'
@@ -11,7 +11,12 @@ import {appTokenStatus, cancel, poll, revoke, start, type Polled, type Started} 
 export const COOKIE = 'bk_session'
 const MAX_AGE = 60 * 60 * 24 * 30
 
-type Session = {email: string; token: string; exp: number; kind?: 'app'}
+// `gen` is the signed-out list generation the session was sealed in (signed-out.ts); only the list's current generation
+// passes. Compatibility rule: a cookie sealed before generations has no `gen` and counts as generation 0, so it stays
+// valid while the list is at generation 0 and is refused from the first bump on. A `gen` that is not a whole number of
+// 0 or more is refused.
+type Session = {email: string; token: string; exp: number; kind?: 'app'; gen?: number}
+const generationOf = (s: Session) => s.gen ?? 0
 export type Me = {email: string | null; replica: string} | null
 export type SignIn = {email: string; password: string; code?: string}
 type SignInResult = {ok: true} | {ok: false; mfa: boolean; message: string}
@@ -34,27 +39,27 @@ function sessionSecret(): string {
 let ended: {dir: string | undefined; list: SignedOut} | undefined
 function signedOut(): SignedOut {
   const dir = process.env.BARKEVER_DATA_DIR?.trim() || undefined
-  if (!ended || ended.dir !== dir) ended = {dir, list: openSignedOut(dir, MAX_AGE)}
+  if (!ended || ended.dir !== dir) ended = {dir, list: openSignedOut(dir)}
   return ended.list
 }
-// Load the list when the server starts, so a corrupt list sets its fail-closed cutoff before any new cookie is issued.
+// Load the list when the server starts, so a corrupt list moves to its new generation before any new cookie is issued.
 if (process.env.BARKEVER_DATA_DIR?.trim()) signedOut()
 
 function opened(raw: string | undefined): Session | undefined {
   const s = raw ? unseal<Session>(raw, sessionSecret()) : undefined
-  return s && usableEmail(s.email) && usableToken(s.token) && Number.isSafeInteger(s.exp) && s.exp * 1000 > Date.now() ? s : undefined
+  return s && usableEmail(s.email) && usableToken(s.token) && Number.isSafeInteger(s.exp) && s.exp * 1000 > Date.now() && (s.gen === undefined || isGeneration(s.gen)) ? s : undefined
 }
 
 function readSession(): Session | undefined {
   const raw = getCookie(COOKIE)
   const s = opened(raw)
-  return s && !signedOut().refuses(raw!, s.exp) ? s : undefined
+  return s && !signedOut().refuses(raw!, s.exp, generationOf(s)) ? s : undefined
 }
 
 const deleteCookie: typeof dropCookie = (name, options) => {
   const raw = getCookie(name)
   const s = name === COOKIE ? opened(raw) : undefined
-  if (s) signedOut().add(raw!, s.exp)
+  if (s) signedOut().add(raw!, s.exp, generationOf(s))
   dropCookie(name, options)
 }
 
@@ -124,12 +129,11 @@ export async function signIn({email, password, code}: SignIn): Promise<SignInRes
 }
 
 function keep(s: Omit<Session, 'exp'>) {
-  // The list must be open before a cookie is issued, and a new cookie must expire after its cutoff, even within the same second.
-  const after = signedOut().cutoff()
-  // Only a cutoff from this second or the next may push the expiry out, and by one second at most: a cutoff set while the
-  // clock ran ahead must never stretch a session beyond MAX_AGE (that cookie is refused instead, failing closed).
-  const exp = Math.floor(Date.now() / 1000) + MAX_AGE
-  const session: Session = {...s, exp: after >= exp && after <= exp + 1 ? after + 1 : exp}
+  // The list must be open before a cookie is issued, so the cookie carries the generation the list is at (a corrupt list
+  // has moved to its new one by then). A new session lives MAX_AGE from now and never longer: nothing on the list can
+  // stretch it.
+  const gen = signedOut().generation()
+  const session: Session = {...s, exp: Math.floor(Date.now() / 1000) + MAX_AGE, gen}
   setCookie(COOKIE, seal(session, sessionSecret()), {httpOnly: true, sameSite: 'lax', secure: import.meta.env.PROD, path: '/', maxAge: MAX_AGE})
 }
 
