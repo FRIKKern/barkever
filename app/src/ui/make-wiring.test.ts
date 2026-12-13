@@ -207,40 +207,56 @@ test('Try again pressed twice while the first is still writing writes once and s
   await m.done()
 })
 
-test('a New note that lands late does not hide a Try again that failed after it started', async () => {
-  hush()
-  const io = fake()
-  const answer = gated(io)
-  const m = mount(io)
-  act(() => m.seen.capture!())
-  await settle()
-  act(() => m.seen.capture!())
-  await settle()
-  assert.equal(io.notes.join(), io.notes[0], 'a second press while the first is in flight does nothing')
-  await answer(false)
-  assert.ok(m.q('make-failed'), 'the first note failed')
-  const a = io.notes[0]
+// One New note at a time, Try again included: while B is writing, nothing else starts, so no failure can be newer than
+// B and B's answer, when it comes, is the last word. A late landing therefore never hides a newer failure.
+for (const lands of [true, false])
+  test(`Try again for a failed note while a newer New note is writing does nothing; that note then ${lands ? 'lands and opens' : 'fails and Try again is for it'}`, async () => {
+    hush()
+    const io = fake()
+    const answer = gated(io)
+    const m = mount(io)
+    act(() => m.seen.capture!())
+    await settle()
+    act(() => m.seen.capture!())
+    await settle()
+    assert.equal(io.notes.length === 1, true, 'a second press while the first is in flight does nothing')
+    await answer(false)
+    const a = io.notes[0]
+    const said = m.text()
+    assert.equal(said, 'Couldn’t make a new note: this device is out of storage. Free some space, then try again.')
 
-  act(() => m.seen.capture!())
-  await settle()
-  const b = io.notes[1]
-  assert.equal(b !== a, true, 'once the first has answered, New note makes a new note')
-  act(() => m.q('make-retry')!.click())
-  await settle()
-  assert.equal(io.notes.join(), [a, b, a].join(), 'Try again for the first note writes while the new one is still writing')
-  await answer(false, 1)
-  assert.ok(m.q('make-failed'), 'the retry failed again')
-  await answer(true)
-  assert.ok(m.q('make-failed'), 'the new note landing late does not take the retry’s failure off the screen')
-  assert.equal(m.at(), b, 'the new note still opens')
+    act(() => m.seen.capture!())
+    await settle()
+    const b = io.notes[1]
+    assert.equal(b !== a, true, 'once the first has answered, New note makes a new note')
+    act(() => m.q('make-retry')!.click())
+    act(() => m.q('make-retry')!.click())
+    await settle()
+    assert.equal(io.notes.join(), [a, b].join(), 'Try again for the first note wrote while the new one was still writing')
+    assert.equal(m.text(), said, 'Try again doing nothing leaves its notice up')
+    act(() => m.seen.capture!())
+    await settle()
+    assert.equal(io.notes.join(), [a, b].join(), 'New note started a third note while the second was writing')
 
-  act(() => m.q('make-retry')!.click())
-  await settle()
-  assert.equal(io.notes.slice(3).join(), a, 'Try again is still for the first note')
-  await answer(true)
-  assert.equal(m.q('make-failed') === null, true, 'its own retry landing clears it')
-  await m.done()
-})
+    if (lands) {
+      await answer(true)
+      assert.equal(m.at(), b, 'the new note opens')
+      assert.equal(m.q('make-failed') === null, true, 'it began after the first failed, so it answers that New note')
+      assert.equal(io.notes.join(), [a, b].join())
+    } else {
+      await answer(false)
+      assert.equal(m.q('make-failed') !== null, true, 'the newer failure is on screen')
+      assert.equal(m.at(), undefined)
+      act(() => m.q('make-retry')!.click())
+      act(() => m.q('make-retry')!.click())
+      await settle()
+      assert.equal(io.notes.join(), [a, b, b].join(), 'Try again writes the note that failed last, once')
+      await answer(true)
+      assert.equal(m.at(), b)
+      assert.equal(m.q('make-failed') === null, true, 'its own retry landing clears it')
+    }
+    await m.done()
+  })
 
 // Today's writes answered by hand: each write waits until the test lands or fails it by its day.
 function days(io: Fake) {
@@ -259,8 +275,12 @@ function days(io: Fake) {
 const D12 = 'note-day-2026-12-12'
 const D13 = 'note-day-2026-12-13'
 
-for (const first of [D13, D12])
-  test(`(b) across midnight, a try begun before it cannot open yesterday over today (${first === D13 ? 'newer' : 'older'} lands first)`, async () => {
+// One Today write at a time, Try again included. Across midnight: T at 23:59 failed, T at 23:59 again is writing, and
+// Try again at 00:01 does nothing, so yesterday's write can never answer after today's note opened. Ungated, Try again
+// wrote today's note alongside; when today's landed and opened first, yesterday's late failure then put "Couldn't open
+// today's note" over the open note.
+for (const lands of [true, false])
+  test(`(b) across midnight, Try again while a T from before it is writing does nothing; that T then ${lands ? 'lands and opens its day once' : 'fails and Try again opens today'}`, async () => {
     hush()
     const io = fake()
     const answer = days(io)
@@ -269,17 +289,37 @@ for (const first of [D13, D12])
     act(() => m.seen.openToday!())
     await settle()
     await answer(D12, false)
-    assert.equal(m.q('make-failed') !== null, true, 'the first T failed')
+    assert.equal(m.text(), 'Couldn’t open today’s note on this device.', 'the first T failed')
     act(() => m.seen.openToday!())
     await settle()
     io.clock = new Date(2026, 11, 13, 0, 1)
     act(() => m.q('make-retry')!.click())
+    act(() => m.q('make-retry')!.click())
     await settle()
-    assert.equal(io.days.join(), [D12, D12, D13].join(), 'T at 23:59 is still writing when Try again at 00:01 starts')
-    await answer(first)
-    await answer(first === D13 ? D12 : D13)
-    assert.equal(m.ns(), D13, 'only the newest try navigates, to its own day')
-    assert.equal(m.opened.join(), D13, 'and only it opens')
+    assert.equal(io.days.join(), [D12, D12].join(), 'Try again at 00:01 wrote while T from 23:59 was still writing')
+    assert.equal(m.text(), 'Couldn’t open today’s note on this device.', 'Try again doing nothing leaves its notice up')
+
+    if (lands) {
+      await answer(D12)
+      assert.equal(m.ns(), D12, 'the T that was pressed opens its day, once')
+      assert.equal(m.opened.join(), D12)
+      assert.equal(m.q('make-failed') === null, true, 'it began after the failure, so it answers it')
+      act(() => m.seen.openToday!())
+      await settle()
+      await answer(D13)
+      assert.equal(m.ns(), [D12, D13].join(), 'T after it works out today afresh')
+    } else {
+      await answer(D12, false)
+      assert.equal(m.q('make-failed') !== null, true)
+      assert.equal(m.ns(), '')
+      act(() => m.q('make-retry')!.click())
+      await settle()
+      assert.equal(io.days.join(), [D12, D12, D13].join(), 'once nothing is writing, Try again works out today again')
+      await answer(D13)
+      assert.equal(m.ns(), D13, 'only today opens')
+      assert.equal(m.opened.join(), D13)
+      assert.equal(m.q('make-failed') === null, true, 'and the notice goes, with nothing left to answer late')
+    }
     await m.done()
   })
 

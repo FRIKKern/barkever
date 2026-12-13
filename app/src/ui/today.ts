@@ -43,12 +43,17 @@ export function useToday(w: World, onOpen: (id: string) => void, on: Made, io: P
   const router = useRouter()
   const seen = useRef(w)
   // `newest` numbers each try as it starts; only the newest may open its day, so a try begun before midnight that
-  // lands after one begun after it cannot open yesterday over today. `flying` counts tries still writing: T pressed
-  // while one is in flight starts nothing, so two quick presses open the note once.
+  // lands after one begun after it cannot open yesterday over today. `flying` counts tries still writing: T or Try again
+  // pressed while one is in flight starts nothing, so two quick presses open the note once. With that, only one try is
+  // ever writing and `newest` is a backstop: it matters only if a second writer is ever let in.
   const newest = useRef(0)
   const flying = useRef(0)
   useEffect(() => void (seen.current = w))
   if (!today(io.now(), w.shelf)) return null
+  // One try at a time, for T and Try again alike, as with New note: Try again while a day is still being written does
+  // nothing and its notice stays, so it works once that write has answered. Two writes at once let an older try fail
+  // after a newer one opened today's note, and its notice then said today's note could not be opened over the open note.
+  const heard: Made = {done: on.done, fail: (e, retry, n) => on.fail(e, () => void (flying.current === 0 && retry()), n)}
   // The day is worked out again on every try. Try again after midnight opens the new day, as T would then, and so
   // matches the notice, which says today's note; keeping the first day would open yesterday under that word.
   return () => {
@@ -66,6 +71,6 @@ export function useToday(w: World, onOpen: (id: string) => void, on: Made, io: P
         .then(() => io.refresh(qc, [day.id]))
         .then(() => (here() ? navigate({to: '/', search: {n: day.id}}).then(() => latest() && stayed(from) && onOpen(day.id)) : undefined))
         .finally(() => void flying.current--)
-    }, on)()
+    }, heard)()
   }
 }
