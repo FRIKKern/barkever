@@ -6,6 +6,8 @@
 .doc { max-width: var(--w-doc); margin: 0 auto; padding: var(--sp-6) var(--sp-6) var(--sp-7); }
 .doc-title { display: block; width: 100%; resize: none; border: 0; outline: 0; padding: 0; background: none; field-sizing: content; font-size: var(--fs-xl); line-height: var(--lh-tight); font-weight: var(--fw-bold); margin: 0 0 var(--sp-2); letter-spacing: -.01em; color: var(--c-text); }
 .doc-title::placeholder { color: var(--c-muted); }
+/* WCAG 2.4.7: the title and body drop the browser outline, so they get the app's ring (base.css) back on focus. An outline, so nothing moves. Barkpark's canvas removes it with .bp-paper-surface .ProseMirror:focus (0,3,0); [contenteditable] lifts this rule to 0,3,1. */
+.doc-title:focus-visible, .held:focus-visible, bp-paper-canvas .ProseMirror[contenteditable]:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 1px; }
 .doc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-half) var(--sp-3); font-size: var(--fs-s); color: var(--c-muted); padding-bottom: var(--sp-4); margin-bottom: var(--sp-4); border-bottom: 1px solid var(--c-border-soft); }
 .nbchip { display: inline-flex; align-items: center; gap: var(--sp-half); color: var(--c-text-2); }
 .nbchip.pick:has(select:focus-visible) { outline: 2px solid var(--c-accent); outline-offset: 1px; }

@@ -52,7 +52,7 @@ const text = (n: Node): string =>
   n.nodeType === 3 ? n.textContent ?? '' : (n as Element).getAttribute?.('aria-hidden') === 'true' ? '' : [...n.childNodes].map(text).join('')
 const nameOf = (el: Element) => (el.getAttribute('aria-label') ?? text(el)).replace(/\s+/g, ' ').trim()
 
-async function render(t: TestContext, keys: boolean) {
+async function render(t: TestContext, keys: boolean, notes: Note[] = lib.notes) {
   localStorage.setItem('barkever.single-keys', keys ? 'on' : 'off')
   const router = createRouter({routeTree: createRootRoute(), history: createMemoryHistory({initialEntries: ['/']}), isServer: false})
   const client = new QueryClient()
@@ -69,7 +69,7 @@ async function render(t: TestContext, keys: boolean) {
   const s = {}
   const views = [
     createElement(Sidebar, {w, s, reach: 'online' as never, localCopy: false, modal: false, onNew() {}, onToday() {}, onPick() {}}),
-    createElement(NoteList, {w, s, found: visibleNotes(lib.notes, s, w.shelf), onMenu() {}, onNew: null, onOpen() {}}),
+    createElement(NoteList, {w, s, found: visibleNotes(notes, s, w.shelf), onMenu() {}, onNew: null, onOpen() {}}),
     createElement(Cluster, {w, note}),
     createElement(Palette, {w, s, canNew: true, onPick() {}, onClose() {}}),
   ]
@@ -102,7 +102,24 @@ test('each hinted control’s accessible name has no hint letter; the key is in 
     assert.ok(opt, `Go to has no ${key} option`)
     assert.ok(opt.querySelector('kbd'), `Go to's ${key} option shows no key hint`)
     assert.ok(!nameOf(opt).endsWith(letter), `Go to's ${key} option is named «${nameOf(opt)}»`)
-    assert.equal(opt.getAttribute('aria-keyshortcuts'), letter)
+  }
+})
+
+// Inside Go to, N, T and M type into its search field, so its options must not claim them as shortcuts. The hint stays,
+// aria-hidden, and follows the single-key switch like every other hint.
+test('Go to’s options show N and T as hints while single keys are on, and none claims N, T or M in aria-keyshortcuts', async (t) => {
+  for (const keys of [true, false]) {
+    const host = await render(t, keys)
+    const opts = [...host.querySelectorAll('[role="option"]')]
+    assert.ok(opts.length > 0, 'Go to has no options')
+    for (const opt of opts) assert.doesNotMatch(opt.getAttribute('aria-keyshortcuts') ?? '', /(^|\s)[NTMntm](\s|$)/, `Go to's ${opt.getAttribute('data-key')} option claims a letter that types into its search`)
+    for (const [key, letter] of [['new', 'N'], ['today', 'T']]) {
+      const hint = host.querySelector(`[role="option"][data-key="${key}"] kbd`)
+      if (keys) {
+        assert.equal(hint?.textContent, letter, `Go to's ${key} option shows no ${letter} hint`)
+        assert.equal(hint.getAttribute('aria-hidden'), 'true')
+      } else assert.equal(hint, null, `Go to's ${key} option shows a hint for a key that is off`)
+    }
   }
 })
 
@@ -116,6 +133,15 @@ test('with single-key shortcuts off, no hint is shown and no control claims a ke
   }
   assert.equal(host.querySelectorAll('[role="option"][aria-keyshortcuts]').length, 0)
   assert.deepEqual([...host.querySelectorAll('kbd')].map((k) => k.textContent).filter((k) => /^[NTM/]$/.test(k ?? '')), [])
+})
+
+// An empty list says how to write a note. «Press N» only while N works; with single keys off it says what is empty,
+// like the note pane's «Pick a note.» (#177).
+test('the empty list mentions N only while single-key shortcuts are on', async (t) => {
+  for (const [keys, line] of [[true, 'No notes here yet. Press N to write one.'], [false, 'No notes here yet.']] as const) {
+    const host = await render(t, keys, [])
+    assert.equal(host.querySelector('.list .empty')?.textContent, line, `single keys ${keys ? 'on' : 'off'}`)
+  }
 })
 
 test.after(() => {

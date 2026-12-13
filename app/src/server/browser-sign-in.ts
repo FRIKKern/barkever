@@ -16,7 +16,7 @@ type Flow = {id: string; device: string; expires: number; every: number; next: n
 type Reply = {status: number; ok: boolean; body: Record<string, unknown>}
 
 const BACK_OFF_S = 5
-const CALL_MS = 10_000
+export const CALL_MS = 10_000
 const PROBE = new URLSearchParams({limit: '1', fields: '_none'})
 
 const MESSAGES: Record<Exclude<Why, 'failed'>, string> = {
@@ -194,8 +194,10 @@ async function reachable(token: string): Promise<boolean> {
   return requireProductionDenial(barkparkConfig().origin, token).then(() => true, () => false)
 }
 
-export const revoke = (token: string) =>
+// Never rejects. Answers why Barkpark did not confirm the revoke (a status or an error name,
+// never the token), or undefined when it did.
+export const revoke = (token: string): Promise<string | undefined> =>
   fetch(`${barkparkConfig().origin}/v1/auth/app-tokens/current`, {method: 'DELETE', headers: {authorization: `Bearer ${token}`}, redirect: 'error', signal: AbortSignal.timeout(CALL_MS)}).then(
-    (res) => void res.body?.cancel(),
-    () => undefined,
+    (res) => (void res.body?.cancel(), res.ok ? undefined : `HTTP ${res.status}`),
+    (e: unknown) => (e instanceof Error ? e.name : 'error'),
   )
