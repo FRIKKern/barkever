@@ -23,6 +23,7 @@ import {NotesMap} from './NotesMap'
 import {Palette, usePalette} from './Palette'
 import {Rail} from './Rail'
 import {Sidebar} from './Sidebar'
+import {SyncHeard} from './SyncHeard'
 import {TrashedNote, TrashList, TrashNotice, type TrashHandle} from './Trash'
 import {useWorld} from './world'
 import {capturesKey, plainKey, todayKey} from './keys'
@@ -114,7 +115,7 @@ export function Shell({s}: {s: Search}) {
 
   const shown = palette.open && <Palette w={w} s={s} canNew={!!newNote} onPick={choose} onClose={() => palette.close(true)} />
   const notice = (localCopy || reach !== 'online') && (
-    <div className="offline" role="status" data-testid={localCopy ? 'local-copy' : 'offline'}>
+    <div className="offline" data-testid={localCopy ? 'local-copy' : 'offline'}>
       <span className="dot" />
       {reach !== 'online' ? AWAY[reach] : LOCAL_COPY}
     </div>
@@ -123,6 +124,7 @@ export function Shell({s}: {s: Search}) {
   if (mapOn)
     return (
       <>
+        <SyncHeard />
         {localCopy && notice}
         <NotesMap w={w} from={s.n} onLeave={leaveMap} onNew={newNote} none={<MapEmpty reach={reach} canNew={!!newNote} />} />
         {shown}
@@ -141,6 +143,7 @@ export function Shell({s}: {s: Search}) {
   return (
     <div className={cls}>
       <Sidebar w={w} s={s} reach={reach} localCopy={localCopy} modal={drawer} onNew={newNote} onToday={goToday} onPick={pick} />
+      <SyncHeard />
       {drawer && <div className="scrim" onClick={closeDrawer} />}
       {shown}
       <div className="behind" inert={drawer}>
