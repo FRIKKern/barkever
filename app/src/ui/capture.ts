@@ -25,7 +25,13 @@ export function useCapture(w: World, s: Search, on: Made, io: Io = {createNote, 
   }, [])
   const spot = landing(s, w.shelf)
   if (!spot) return null
-  const heard: Made = {done: (...a) => void (live.current && on.done(...a)), fail: (...a) => void (live.current && on.fail(...a))}
+  // One create at a time, for New note and Try again alike: Try again while a note is still being made does nothing, and
+  // its notice stays, so it works once that note has landed. With only one try ever in flight, the try that set `making`
+  // is the one that clears it, and the same note is never written twice at once.
+  const heard: Made = {
+    done: (...a) => void (live.current && on.done(...a)),
+    fail: (e, retry, ...a) => void (live.current && on.fail(e, () => void (!making.current && retry()), ...a)),
+  }
   return () => {
     if (making.current) return
     const id = `note-${crypto.randomUUID()}`
