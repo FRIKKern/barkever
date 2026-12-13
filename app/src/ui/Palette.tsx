@@ -49,6 +49,8 @@ export function usePalette() {
   return {open, close, restore}
 }
 
+// The letters New note and Today answer to outside Go to. They are shown as a hint only: inside Go to a letter types into
+// its search field, so the options do not claim them in aria-keyshortcuts.
 const KEYS: Record<string, string> = {new: 'N', today: 'T'}
 const ICONS = {new: 'plus', today: 'day', tasks: 'tasks', map: 'map', all: 'notes', rail: 'rail', search: 'search'} as const
 const KIND = {command: 'Command', notebook: 'Notebook', tag: 'Tag', note: 'Note'}
@@ -112,7 +114,6 @@ export function Palette({w, s, canNew, onPick, onClose}: Props) {
               id={opt(k)}
               role="option"
               aria-selected={k === i}
-              aria-keyshortcuts={keys ? KEYS[p.key] : undefined}
               className={`pal-row${k === i ? ' on' : ''}`}
               onMouseMove={() => k !== i && setAt(k)}
               onMouseDown={(e) => e.preventDefault()}

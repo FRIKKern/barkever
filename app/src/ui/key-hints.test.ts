@@ -102,7 +102,24 @@ test('each hinted control’s accessible name has no hint letter; the key is in 
     assert.ok(opt, `Go to has no ${key} option`)
     assert.ok(opt.querySelector('kbd'), `Go to's ${key} option shows no key hint`)
     assert.ok(!nameOf(opt).endsWith(letter), `Go to's ${key} option is named «${nameOf(opt)}»`)
-    assert.equal(opt.getAttribute('aria-keyshortcuts'), letter)
+  }
+})
+
+// Inside Go to, N, T and M type into its search field, so its options must not claim them as shortcuts. The hint stays,
+// aria-hidden, and follows the single-key switch like every other hint.
+test('Go to’s options show N and T as hints while single keys are on, and none claims N, T or M in aria-keyshortcuts', async (t) => {
+  for (const keys of [true, false]) {
+    const host = await render(t, keys)
+    const opts = [...host.querySelectorAll('[role="option"]')]
+    assert.ok(opts.length > 0, 'Go to has no options')
+    for (const opt of opts) assert.doesNotMatch(opt.getAttribute('aria-keyshortcuts') ?? '', /(^|\s)[NTMntm](\s|$)/, `Go to's ${opt.getAttribute('data-key')} option claims a letter that types into its search`)
+    for (const [key, letter] of [['new', 'N'], ['today', 'T']]) {
+      const hint = host.querySelector(`[role="option"][data-key="${key}"] kbd`)
+      if (keys) {
+        assert.equal(hint?.textContent, letter, `Go to's ${key} option shows no ${letter} hint`)
+        assert.equal(hint.getAttribute('aria-hidden'), 'true')
+      } else assert.equal(hint, null, `Go to's ${key} option shows a hint for a key that is off`)
+    }
   }
 })
 
