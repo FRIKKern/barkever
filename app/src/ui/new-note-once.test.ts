@@ -1,0 +1,198 @@
+import assert from 'node:assert/strict'
+import {after, test} from 'node:test'
+import {createElement, type ReactNode} from 'react'
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
+import {createMemoryHistory, createRootRoute, createRouter, RouterContextProvider} from '@tanstack/react-router'
+import {Window} from 'happy-dom'
+import {register} from 'tsx/esm/api'
+import {indexLinks} from '../lib/links.ts'
+import {shelve} from '../lib/notebooks.ts'
+import type {World} from './world.ts'
+
+const unregister = register({tsconfig: new URL('../../tsconfig.json', import.meta.url).pathname})
+const {useCapture} = await import('./capture.ts')
+const {useMaking} = await import('./MakeFailed.tsx')
+
+const win = new Window({url: 'http://localhost/', settings: {disableCSSFileLoading: true, disableJavaScriptEvaluation: true}})
+const globals = {window: win, document: win.document, navigator: win.navigator, HTMLElement: win.HTMLElement, Element: win.Element, Node: win.Node, Event: win.Event, KeyboardEvent: win.KeyboardEvent, MouseEvent: win.MouseEvent, IS_REACT_ACT_ENVIRONMENT: true}
+for (const [k, v] of Object.entries(globals)) Object.defineProperty(globalThis, k, {value: v, configurable: true, writable: true})
+after(() => win.happyDOM.close())
+
+const {act, useState} = await import('react')
+const {createRoot} = await import('react-dom/client')
+await unregister()
+
+const warn = console.warn
+console.warn = () => {}
+after(() => void (console.warn = warn))
+
+const settle = async () => {
+  for (let i = 0; i < 3; i++) await act(() => new Promise((r) => setTimeout(r, 0)))
+}
+
+type Deferred = {resolve: () => void; reject: (e: unknown) => void}
+const deferred = () => {
+  const d = {} as Deferred & {promise: Promise<void>}
+  d.promise = new Promise<void>((resolve, reject) => Object.assign(d, {resolve, reject}))
+  return d
+}
+
+const lib = {notes: [], notebooks: [], trash: []}
+const world: World = {
+  lib, links: indexLinks(lib), shelf: shelve([{id: 'inbox', name: 'Inbox', parent: null}]), trash: [], prefs: {shortcuts: [], recents: []},
+  tasks: {columns: [], open: 0, done: 0, lists: 0}, perNotebook: new Map(), tags: [],
+}
+
+function mount() {
+  document.body.innerHTML = '<button id="new">New note</button><input id="search" />'
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  const router = createRouter({routeTree: createRootRoute(), history: createMemoryHistory()})
+  const opened: string[] = []
+  router.navigate = (async (o: {search?: {n?: string}}) => void opened.push(o.search?.n ?? '')) as typeof router.navigate
+  const writes: {id: string; d: ReturnType<typeof deferred>}[] = []
+  const refreshes: ReturnType<typeof deferred>[] = []
+  const io = {
+    createNote: (n: {id: string}) => {
+      const d = deferred()
+      writes.push({id: n.id, d})
+      return d.promise
+    },
+    refresh: async () => {
+      const d = refreshes.shift()
+      if (d) await d.promise
+    },
+  }
+  const seen: {capture?: (() => void) | null; rerender?: () => void} = {}
+  function Harness() {
+    const [, tick] = useState(0)
+    seen.rerender = () => tick((t) => t + 1)
+    const making = useMaking(() => {})
+    seen.capture = useCapture(world, {}, making.made('note'), io)
+    return making.notice as ReactNode
+  }
+  act(() => root.render(createElement(QueryClientProvider, {client: new QueryClient()}, createElement(RouterContextProvider, {router, children: createElement(Harness)}))))
+  const press = () => {
+    act(() => seen.rerender!())
+    act(() => seen.capture!())
+  }
+  const q = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`)
+  const line = () => q('make-failed')?.querySelector('.t')?.textContent ?? ''
+  const heard = () => document.getElementById('heard')?.textContent ?? ''
+  const unmount = () => act(() => root.unmount())
+  return {writes, refreshes, opened, press, q, line, heard, unmount}
+}
+
+test('(d) two fast presses of New note while the first is still being made write one note and open it once', async () => {
+  const m = mount()
+  document.getElementById('new')!.focus()
+  m.press()
+  m.press()
+  assert.equal(m.writes.length, 1, 'the second press started a second note')
+  m.writes[0].d.resolve()
+  await settle()
+  assert.deepEqual(m.opened, [m.writes[0].id])
+  m.press()
+  assert.equal(m.writes.length, 2, 'a press after the first note landed makes a new one')
+  m.writes[1].d.resolve()
+  await settle()
+  m.unmount()
+  await settle()
+})
+
+test('(d) a press while Try again is still writing does not start a second note', async () => {
+  const m = mount()
+  document.getElementById('new')!.focus()
+  m.press()
+  m.writes[0].d.reject(new Error('blocked'))
+  await settle()
+  act(() => m.q('make-retry')!.click())
+  assert.equal(m.writes.length, 2)
+  m.press()
+  assert.equal(m.writes.length, 2, 'New note during Try again started another note')
+  m.writes[1].d.resolve()
+  await settle()
+  assert.deepEqual(m.opened, [m.writes[0].id])
+  m.unmount()
+  await settle()
+})
+
+test('a failed New note shows the one failure line and lets the next press try again', async () => {
+  const m = mount()
+  document.getElementById('new')!.focus()
+  m.press()
+  m.press()
+  m.writes[0].d.reject(new Error('blocked'))
+  await settle()
+  assert.equal(m.line(), 'Couldn’t make a new note on this device.')
+  assert.equal(document.querySelectorAll('[data-testid="make-failed"]').length, 1)
+  assert.equal(document.querySelectorAll('[data-testid="make-retry"]').length, 1)
+  m.press()
+  assert.equal(m.writes.length, 2, 'the guard stayed shut after the failure')
+  m.writes[1].d.resolve()
+  await settle()
+  assert.deepEqual(m.opened, [m.writes[1].id])
+  assert.equal(m.line(), '')
+  m.unmount()
+  await settle()
+})
+
+test('(a) a create whose answer is lost opens nothing and claims nothing; Try again does not write it again', async () => {
+  const m = mount()
+  document.getElementById('new')!.focus()
+  const lost = deferred()
+  m.refreshes.push(lost)
+  m.press()
+  m.writes[0].d.reject(new Error('the answer was lost'))
+  await settle()
+  assert.deepEqual(m.opened, [], 'opened a note that may not exist')
+  assert.equal(m.line(), 'Couldn’t make a new note on this device.')
+
+  act(() => m.q('make-retry')!.click())
+  m.writes[1].d.resolve()
+  lost.reject(new Error('read back lost'))
+  await settle()
+  assert.deepEqual(m.opened, [])
+  assert.equal(m.line(), 'Couldn’t make a new note on this device.')
+  act(() => m.q('make-retry')!.click())
+  await settle()
+  assert.equal(m.writes.length, 2, 'Try again wrote the note again after it landed')
+  assert.deepEqual(m.opened, [m.writes[0].id])
+  m.unmount()
+  await settle()
+})
+
+test('(c) a create that lands after the view unmounted opens nothing', async () => {
+  const m = mount()
+  document.getElementById('new')!.focus()
+  m.press()
+  m.unmount()
+  m.writes[0].d.resolve()
+  await settle()
+  assert.deepEqual(m.opened, [])
+})
+
+test('(c) a create that fails after the view unmounted says nothing', async () => {
+  const m = mount()
+  document.getElementById('new')!.focus()
+  m.press()
+  m.unmount()
+  m.writes[0].d.reject(new Error('blocked'))
+  await settle()
+  assert.equal(m.heard(), '')
+})
+
+test('(e) a create that lands after you moved focus elsewhere leaves focus there and opens nothing', async () => {
+  const m = mount()
+  document.getElementById('new')!.focus()
+  m.press()
+  const search = document.getElementById('search')!
+  search.focus()
+  m.writes[0].d.resolve()
+  await settle()
+  assert.deepEqual(m.opened, [])
+  assert.equal(document.activeElement === search, true)
+  m.unmount()
+  await settle()
+})
