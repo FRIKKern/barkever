@@ -480,7 +480,7 @@ test('the theme toggle flips light and dark and remembers the pick', async ({pag
   await page.goto('/')
   const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor)
   const dark = await bg()
-  await page.getByRole('button', {name: 'Toggle theme'}).click()
+  await page.getByRole('button', {name: 'Toggle theme', exact: true}).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
   const light = await bg()
   expect(light).not.toBe(dark)
