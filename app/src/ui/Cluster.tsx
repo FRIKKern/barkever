@@ -1,5 +1,6 @@
 import {useMemo, useState, type KeyboardEvent} from 'react'
 import {useNavigate} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {CLUSTER, clusterLabels, layoutCluster} from '../lib/cluster-layout'
 import {curve} from '../lib/mini-map'
 import {UNTITLED, type Note} from '../lib/model'
@@ -15,7 +16,7 @@ export function Cluster({w, note}: {w: World; note: Note}) {
   const labels = useMemo(() => clusterLabels(g, w.links.title), [g, w.links])
   const at = new Map(g.nodes.map((n) => [n.id, n]))
   const near = new Set(hover ? [hover, ...g.edges.filter((e) => e.a === hover || e.b === hover).flatMap((e) => [e.a, e.b])] : [])
-  const open = (id: string) => navigate({to: '/', search: (prev: Search) => ({...prev, n: id})})
+  const open = (id: string) => navigate({to: '/', search: (prev: Search) => ({...prev, n: id}), ...opensNote})
   const openMap = () => navigate({to: '/', search: (prev: Search): Search => ({...prev, view: 'map'})})
   const press = (id: string) => (e: KeyboardEvent) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), open(id))
 

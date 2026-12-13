@@ -1,5 +1,6 @@
 import {useState, type FormEvent} from 'react'
 import {Link} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import type {Edited} from '../lib/ai-edit'
 import type {Block} from '../lib/model'
 import type {Search} from '../lib/scope'
@@ -87,7 +88,7 @@ export function AiBar({w, s, edit}: {w: World; s: Search; edit: Edit}) {
             <b>{run.items.length ? `${run.items.length} changes` : 'No changes proposed'}</b>
             <span className="muted">{pending ? `${pending} to review` : 'all reviewed'}</span>
             {r.citations.map((c, i) => (
-              <Link key={i} to="/" search={{...s, n: c.id}} className="ai-src" title={`“${c.quote}”`} data-testid="ai-source">{title(c.id)}</Link>
+              <Link key={i} to="/" search={{...s, n: c.id}} {...opensNote} className="ai-src" title={`“${c.quote}”`} data-testid="ai-source">{title(c.id)}</Link>
             ))}
           </>
         )}

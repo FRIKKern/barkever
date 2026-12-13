@@ -1,5 +1,6 @@
 import {useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type SyntheticEvent} from 'react'
 import {useLocation, useNavigate} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {layoutNotesMap, mapLabels, readingOrder, ZOOMS, type NotesMap as Layout} from '../lib/map-layout'
 import {curve} from '../lib/mini-map'
 import type {Search} from '../lib/scope'
@@ -129,7 +130,7 @@ export function NotesMap({w, onLeave, from, onNew, none}: Props) {
     if (hollow && (!on || on === document.body)) (make.current ?? back.current)?.focus()
   }, [])
 
-  const open = (id: string) => navigate({to: '/', search: (prev: Search) => ({...prev, n: id, view: undefined})})
+  const open = (id: string) => navigate({to: '/', search: (prev: Search) => ({...prev, n: id, view: undefined}), ...opensNote})
   const reveal = (id: string) => {
     const n = map.at.get(id)
     if (!n || !size) return

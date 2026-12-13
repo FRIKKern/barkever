@@ -1,5 +1,6 @@
 import {useEffect, useId, useRef, useState, type KeyboardEvent} from 'react'
 import {Link} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import type {Note} from '../lib/model'
 import {recorded} from '../lib/saver'
 import {moveNote, retag} from '../replica/local'
@@ -117,7 +118,7 @@ export function TagEdit({w, note}: {w: World; note: Note}) {
     <span className="note-tags" role="group" aria-label="Tags" ref={row} data-testid="tags">
       {note.tags.map((t) => (
         <span key={t} className="tag chip" data-testid="note-tag">
-          <Link to="/" search={{tag: t, n: note.id}}>#{t}</Link>
+          <Link to="/" search={{tag: t, n: note.id}} {...opensNote}>#{t}</Link>
           {!locked && (
             <button onClick={(e) => run({remove: t}, e.currentTarget)} onKeyDown={onChipKey(t)} aria-label={`Remove tag ${t}`} data-tag={t} data-testid="untag">
               ×
