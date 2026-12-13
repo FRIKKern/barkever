@@ -6,7 +6,7 @@ import {seal, unseal} from './seal'
 import {isGeneration, openSignedOut, type SignedOut} from './signed-out.ts'
 import {barkparkConfig} from './config.ts'
 import {requireProductionDenial} from './e2e-isolation.ts'
-import {appTokenStatus, cancel, poll, revoke, start, type Polled, type Started} from './browser-sign-in.ts'
+import {appTokenStatus, CALL_MS, cancel, poll, revoke, start, type Polled, type Started} from './browser-sign-in.ts'
 
 export const COOKIE = 'bk_session'
 const MAX_AGE = 60 * 60 * 24 * 30
@@ -73,7 +73,7 @@ const deleteCookie: typeof dropCookie = (name, options) => {
 export const sessionToken = () => readSession()?.token
 
 const auth = async (path: string, init: RequestInit = {}) =>
-  fetch(`${barkparkConfig().origin}/v1/auth${path}`, {...init, redirect: 'error', signal: AbortSignal.timeout(10_000)})
+  fetch(`${barkparkConfig().origin}/v1/auth${path}`, {...init, redirect: 'error', signal: AbortSignal.timeout(CALL_MS)})
 
 const replicaOf = (email: string | null) => replicaName(email, barkparkConfig().dataset)
 
@@ -150,10 +150,22 @@ export const cancelInBrowser = (flow: string): BrowserStep => cancel(flow)
 
 export const pollInBrowser = (flow: string): Promise<BrowserStep> => poll(flow, (email, token) => keep({email, token, kind: 'app'}))
 
-const endSession = (token: string) => auth('/logout', {method: 'DELETE', headers: {authorization: `Bearer ${token}`}}).catch(() => undefined)
+const failure = (e: unknown) => (e instanceof Error ? e.name : 'error')
 
+const endSession = (token: string): Promise<string | undefined> =>
+  auth('/logout', {method: 'DELETE', headers: {authorization: `Bearer ${token}`}}).then((res) => (void res.body?.cancel(), res.ok ? undefined : `HTTP ${res.status}`), failure)
+
+// The longest the sign-out answer can wait for Barkpark: the logout and the revoke each abort
+// after this. ui/sign-out.ts POST_LIMIT_MS (25 s) must stay clearly above it, so a hung
+// Barkpark still lets the cookie deletion reach the browser.
+export const UPSTREAM_ABORT_MS = CALL_MS
+
+// The answer waits until Barkpark has ended the session (or refused, failed or aborted), so the
+// 303 never goes out while the sealed cookie's token still works at Barkpark.
 export async function signOut() {
   const s = readSession()
   deleteCookie(COOKIE, {path: '/'})
-  if (s) await (s.kind === 'app' ? revoke(s.token) : endSession(s.token))
+  if (!s) return
+  const why = await (s.kind === 'app' ? revoke(s.token) : endSession(s.token))
+  if (why) console.warn(`[session] sign-out: this browser is signed out, but Barkpark has not confirmed it ${s.kind === 'app' ? 'revoked the app token' : 'ended the session'} (${why})`)
 }

@@ -14,7 +14,7 @@ import {Icon} from './icons'
 import {MiniMap} from './MiniMap'
 import {SideTags} from './SideTags'
 import {SignOut} from './SignOut'
-import {toggleTheme} from './local-prefs'
+import {toggleTheme, useSingleKeys} from './local-prefs'
 import type {World} from './world'
 
 const RECENT_SHOWN = 5
@@ -34,6 +34,7 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
   const dropped = useQuery(droppedStarsQuery).data ?? []
   const qc = useQueryClient()
   const day = useDay()
+  const [keys, toggleKeys] = useSingleKeys()
   const {lib, shelf, prefs, links, perNotebook, tags} = w
   const count = (id: string) => shelf.scope(id).reduce((sum, nb) => sum + (perNotebook.get(nb) ?? 0), 0)
   const scoped = s.view || (!s.q && (s.nb || s.tag))
@@ -66,10 +67,10 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
           Barkever
         </div>
       </div>
-      <button className="new-note" onClick={onNew ?? undefined} disabled={!onNew} data-testid="new-note">
+      <button className="new-note" onClick={onNew ?? undefined} disabled={!onNew} aria-keyshortcuts={keys ? 'N' : undefined} data-testid="new-note">
         <Icon name="plus" />
         New note
-        <kbd>N</kbd>
+        {keys && <kbd aria-hidden="true">N</kbd>}
       </button>
       <nav className="side-scroll">
         <Link to="/" search={{}} onClick={() => onPick()} className={`si${scoped || s.q ? '' : ' on'}`} data-testid="side-all">
@@ -77,20 +78,20 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
           All notes
           <span className="n">{lib.notes.length}</span>
         </Link>
-        <button className={`si${s.n === dayId(dayKey(day)) ? ' on' : ''}`} onClick={onToday ?? undefined} disabled={!onToday} data-testid="side-today">
+        <button className={`si${s.n === dayId(dayKey(day)) ? ' on' : ''}`} onClick={onToday ?? undefined} disabled={!onToday} aria-keyshortcuts={keys ? 'T' : undefined} data-testid="side-today">
           <Icon name="day" />
           Today
-          <kbd className="n">T</kbd>
+          {keys && <kbd className="n" aria-hidden="true">T</kbd>}
         </button>
         <Link to="/" search={{view: 'tasks'}} onClick={() => onPick()} className={`si${s.view === 'tasks' ? ' on' : ''}`} data-testid="side-tasks">
           <Icon name="tasks" />
           Tasks
           <span className="n">{w.tasks.open}</span>
         </Link>
-        <Link to="/" search={{...s, view: 'map'}} onClick={() => onPick()} className="si" data-testid="side-map">
+        <Link to="/" search={{...s, view: 'map'}} onClick={() => onPick()} className="si" aria-keyshortcuts={keys ? 'M' : undefined} data-testid="side-map">
           <Icon name="map" />
           Map
-          <kbd className="n">M</kbd>
+          {keys && <kbd className="n" aria-hidden="true">M</kbd>}
         </Link>
         <Link to="/" search={{view: 'trash'}} onClick={() => onPick()} className={`si${s.view === 'trash' ? ' on' : ''}`} data-testid="side-trash">
           <Icon name="trash" />
@@ -121,6 +122,12 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
         <SideTags tags={tags} s={s} onPick={() => onPick()} />
         <MiniMap w={w} sel={s.n} />
       </nav>
+      <div className="side-set">
+        <label className="switch">
+          <input type="checkbox" checked={keys} onChange={toggleKeys} data-testid="single-keys-switch" />
+          Single-key shortcuts
+        </label>
+      </div>
       <div className="side-foot">
         <span className={`dot${reach === 'online' && !localCopy ? '' : ' off'}`} />
         <span data-testid="sync-status">{syncStatus(reach, pending, localCopy)}</span>

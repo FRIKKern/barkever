@@ -11,6 +11,7 @@ import {useLeave} from './history'
 import {Icon} from './icons'
 import {opensNote} from './note-place'
 import {ImportLine, ListFiles, useDropFiles} from './ListFiles'
+import {useSingleKeys} from './local-prefs'
 import {useImport} from './markdown-files'
 import type {World} from './world'
 
@@ -74,6 +75,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
     }
   }
   const [q, setQ] = useState(s.q ?? '')
+  const [keys] = useSingleKeys()
   const sent = useRef<string[]>([])
   useEffect(() => {
     const now = s.q ?? ''
@@ -144,6 +146,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
               autoComplete="off"
               spellCheck={false}
               aria-label="Search notes"
+              aria-keyshortcuts={keys ? '/' : undefined}
               value={q}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onSearchKeys}
@@ -151,7 +154,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
             />
           </label>
           {q && <button type="button" className="icon-btn search-clear" aria-label="Clear search" onClick={clearSearch}>×</button>}
-          <kbd aria-hidden>/</kbd>
+          {keys && <kbd aria-hidden="true">/</kbd>}
         </div>
       </div>
       <div className="list-h" data-testid="list-head">

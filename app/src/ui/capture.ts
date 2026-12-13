@@ -5,6 +5,7 @@ import {opensNote} from './note-place'
 import {refresh} from '../lib/library'
 import {landing, type Search} from '../lib/scope'
 import {createNote} from '../replica/local'
+import {textComing} from './keys'
 import {attempt, once, type Io, type Made} from './made'
 import type {World} from './world'
 
@@ -50,10 +51,12 @@ export function useCapture(w: World, s: Search, on: Made, io: Pick<Io, 'createNo
       // If the person moved to another view or scope while the note was being made (M for the map, a notebook, a tag),
       // the note is still made and listed, but opening it would pull them back out of where they went.
       const here = () => live.current && stayed(from) && route(router.history.location) === at
+      const landed = textComing(id)
+      let opened = false
       return write()
         .then(() => io.refresh(qc, [id]))
-        .then(() => (here() ? navigate({to: '/', search: {...spot.search, n: id}, ...opensNote}) : undefined))
-        .finally(() => (making.current = false))
+        .then(() => (here() ? ((opened = true), navigate({to: '/', search: {...spot.search, n: id}, ...opensNote})) : undefined))
+        .finally(() => ((making.current = false), landed(opened)))
     }, heard)()
   }
 }
