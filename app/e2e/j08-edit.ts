@@ -56,7 +56,7 @@ export const aiEdit = (page: Page) => page.getByTestId('ai-edit').filter({visibl
 
 export async function runEdit(page: Page, instruction: string) {
   await aiEdit(page).click()
-  await page.getByLabel('What should AI change?').fill(instruction)
+  await page.getByLabel('What should AI change?', {exact: true}).fill(instruction)
   await page.keyboard.press('Enter')
 }
 
