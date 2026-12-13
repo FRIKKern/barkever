@@ -2,6 +2,11 @@ import type {Reach} from './online.ts'
 
 export type Sync = {reach: Reach; localCopy: boolean; pending: number | null}
 
+// The flap threshold. A connection state is said only once it has held this long, so an
+// offline (or can't-reach) spell shorter than this is a flap and is never said, neither going
+// away nor coming back. A Wi-Fi roam, a captive-portal probe or a DevTools Offline toggle
+// comes back within about 1 s; 1.5 s leaves room for that, while a real drop is still said
+// well inside 2 s.
 export const SETTLE_MS = 1500
 // One check request may take up to 15 s before its deadline (sync/deadline.ts), and the
 // engine waits 2 s before the next try. 20 s after "Checking" is said, a check that was
@@ -37,7 +42,7 @@ export function heard(was: Sync, now: Sync, armed: boolean): {say?: string; arme
 
 const checking = (s: Sync) => s.reach === 'online' && s.localCopy
 
-export type Carry = {settled: Sync; armed: boolean; stalled: boolean}
+export type Carry = {settled: Sync; armed: boolean; stalled: boolean; dipped: boolean; quiet: boolean}
 export type TellerOptions = {wait?: number; stall?: number; from?: Carry}
 
 export function syncTeller(first: Sync, say: (text: string) => void, {wait = SETTLE_MS, stall = STALL_MS, from}: TellerOptions = {}) {
@@ -45,6 +50,8 @@ export function syncTeller(first: Sync, say: (text: string) => void, {wait = SET
   let latest = settled
   let armed = from?.armed ?? false
   let stalled = from?.stalled ?? false
+  let dipped = from?.dipped ?? false
+  let quiet = from?.quiet ?? false
   let timer: ReturnType<typeof setTimeout> | undefined
   let stallTimer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
@@ -63,8 +70,20 @@ export function syncTeller(first: Sync, say: (text: string) => void, {wait = SET
   }
   const settle = () => {
     timer = undefined
-    const next = heard(settled, latest, armed)
-    settled = latest
+    const was = settled
+    const now = latest
+    const flap = dipped && was.reach === 'online' && now.reach === 'online'
+    dipped = false
+    let next: {say?: string; armed: boolean}
+    if (flap && now.localCopy && !was.localCopy) {
+      quiet = true
+      next = {armed}
+    } else if (quiet && was.localCopy && now.reach === 'online' && !now.localCopy && !stalled) {
+      quiet = false
+      next = armed && now.pending === 0 ? {say: HEARD.allSent, armed: false} : {armed}
+    } else next = heard(was, now, armed)
+    if (!checking(now)) quiet = false
+    settled = now
     armed = next.armed
     if (next.say) say(next.say)
     watchCheck()
@@ -75,6 +94,7 @@ export function syncTeller(first: Sync, say: (text: string) => void, {wait = SET
       const moved = now.reach !== latest.reach || now.localCopy !== latest.localCopy
       if (!moved && now.pending === latest.pending) return
       latest = now
+      if (now.reach !== 'online') dipped = true
       if (moved) clearTimeout(timer)
       if (moved || !timer) timer = setTimeout(settle, wait)
     },
@@ -83,7 +103,7 @@ export function syncTeller(first: Sync, say: (text: string) => void, {wait = SET
       clearTimeout(timer)
       clearTimeout(stallTimer)
       timer = stallTimer = undefined
-      return {settled, armed, stalled}
+      return {settled, armed, stalled, dipped, quiet}
     },
   }
   watchCheck()

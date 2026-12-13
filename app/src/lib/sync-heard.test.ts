@@ -277,3 +277,169 @@ test('a check that finished and then falls back again is timed from the new fall
   t.mock.timers.tick(1)
   assert.deepEqual(said, [HEARD.checking, CHECKED_NOTHING, HEARD.localCopy, HEARD.stalled])
 })
+
+// A flap as the app sees it: going offline drops to this device's copy (lostContact), so the
+// connection comes back as online + local copy, and the copy clears once Barkpark has checked it.
+function flap(tell: ReturnType<typeof syncTeller>, t: TestContext, ms = 500, pending = 0) {
+  tell.see(off(pending))
+  t.mock.timers.tick(ms)
+  tell.see(on(pending, true))
+}
+
+test('a 0.5 s flap is silent: nothing going away, nothing coming back, nothing when the check clears', (t) => {
+  const {said, tell, settle} = teller(t, on(0))
+  flap(tell, t)
+  settle()
+  tell.see(on(0, false))
+  settle()
+  t.mock.timers.tick(STALL_MS * 2)
+  assert.deepEqual(said, [])
+})
+
+test('a 0.5 s flap with changes waiting is silent too', (t) => {
+  const {said, tell, settle} = teller(t, on(1))
+  flap(tell, t, 500, 1)
+  settle()
+  tell.see(on(1, false))
+  settle()
+  tell.see(on(0, false))
+  settle()
+  assert.deepEqual(said, [])
+})
+
+test('a 2 s outage says the offline line once and the back line once', (t) => {
+  const {said, tell, settle} = teller(t, on(0))
+  tell.see(off(0))
+  t.mock.timers.tick(2000)
+  tell.see(off(1))
+  tell.see(on(1, true))
+  settle()
+  tell.see(on(1, false))
+  settle()
+  assert.deepEqual(said, [HEARD.offline, HEARD.checking, 'Checked with Barkpark. Sending 1 change.'])
+  assert.equal(said.filter((s) => s === HEARD.offline).length, 1)
+  assert.equal(said.filter((s) => s === HEARD.checking).length, 1)
+})
+
+test('a flap back online during a real outage does not say Offline or Back online again', (t) => {
+  const {said, tell, settle} = teller(t, on(0))
+  tell.see(off(0))
+  settle()
+  for (let i = 0; i < 3; i++) {
+    tell.see(on(0, true))
+    t.mock.timers.tick(300)
+    tell.see(off(0))
+    t.mock.timers.tick(300)
+  }
+  settle()
+  assert.deepEqual(said, [HEARD.offline])
+  tell.see(on(0, true))
+  settle()
+  tell.see(on(0, false))
+  settle()
+  assert.deepEqual(said, [HEARD.offline, HEARD.checking, CHECKED_NOTHING])
+})
+
+test('the stall line still comes once, a full wait after a silent flap leaves a check that never confirms', (t) => {
+  const {said, tell, settle} = teller(t, on(0))
+  flap(tell, t)
+  settle()
+  t.mock.timers.tick(STALL_MS - 1)
+  assert.deepEqual(said, [])
+  t.mock.timers.tick(1)
+  t.mock.timers.tick(STALL_MS * 3)
+  assert.deepEqual(said, [HEARD.stalled])
+  tell.see(on(0, false))
+  settle()
+  assert.deepEqual(said, [HEARD.stalled, CHECKED_NOTHING])
+})
+
+test('a real outage after a silent flap is said in full, including its check', (t) => {
+  const {said, tell, settle} = teller(t, on(0))
+  flap(tell, t)
+  settle()
+  tell.see(off(0))
+  settle()
+  tell.see(on(0, true))
+  settle()
+  tell.see(on(0, false))
+  settle()
+  assert.deepEqual(said, [HEARD.offline, HEARD.checking, CHECKED_NOTHING])
+})
+
+test('falling back to this device’s copy later, with no drop, is still said after a silent flap', (t) => {
+  const {said, tell, settle} = teller(t, on(0))
+  flap(tell, t)
+  settle()
+  tell.see(on(0, false))
+  settle()
+  tell.see(on(0, true))
+  settle()
+  assert.deepEqual(said, [HEARD.localCopy])
+})
+
+test('a flap during a check that was said keeps the check’s end said', (t) => {
+  const {said, tell, settle} = checkingAfterReconnect(t)
+  flap(tell, t)
+  settle()
+  tell.see(on(0, false))
+  settle()
+  assert.deepEqual(said, [HEARD.checking, CHECKED_NOTHING])
+})
+
+test('a flap while changes are still sending does not lose All changes reached', (t) => {
+  const {said, tell, settle} = teller(t, off(2))
+  tell.see(on(2))
+  settle()
+  flap(tell, t, 500, 2)
+  settle()
+  tell.see(on(0, false))
+  settle()
+  assert.deepEqual(said, [sending(2), HEARD.allSent])
+})
+
+test('a remount in the middle of a flap keeps it silent', (t) => {
+  const {said, tell} = teller(t, on(0))
+  tell.see(off(0))
+  t.mock.timers.tick(500)
+  const carry = tell.stop()
+  const next = syncTeller(on(0, true), (text) => said.push(text), {from: carry})
+  t.mock.timers.tick(SETTLE_MS)
+  next.see(on(0, false))
+  t.mock.timers.tick(SETTLE_MS)
+  assert.deepEqual(said, [])
+  next.stop()
+})
+
+test('a remount after a silent flap keeps the check’s end silent', (t) => {
+  const {said, tell, settle} = teller(t, on(0))
+  flap(tell, t)
+  settle()
+  const carry = tell.stop()
+  const next = syncTeller(on(0, true), (text) => said.push(text), {from: carry})
+  next.see(on(0, false))
+  t.mock.timers.tick(SETTLE_MS)
+  assert.deepEqual(said, [])
+  next.stop()
+})
+
+test('after stop, a flap’s check clearing says nothing', (t) => {
+  const {said, tell, settle} = teller(t, on(0))
+  flap(tell, t)
+  tell.stop()
+  settle()
+  tell.see(on(0, false))
+  settle()
+  assert.deepEqual(said, [])
+})
+
+test('a flap whose check already cleared within the wait still says All changes reached when the count hits 0', (t) => {
+  const {said, tell, settle} = teller(t, off(2))
+  tell.see(on(2))
+  settle()
+  flap(tell, t, 500, 2)
+  t.mock.timers.tick(200)
+  tell.see(on(0, false))
+  settle()
+  assert.deepEqual(said, [sending(2), HEARD.allSent])
+})
