@@ -10,6 +10,7 @@ import {useDay} from './day-clock'
 import {useLeave} from './history'
 import {Icon} from './icons'
 import {ImportLine, ListFiles, useDropFiles} from './ListFiles'
+import {useSingleKeys} from './local-prefs'
 import {useImport} from './markdown-files'
 import type {World} from './world'
 
@@ -73,6 +74,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
     }
   }
   const [q, setQ] = useState(s.q ?? '')
+  const [keys] = useSingleKeys()
   const sent = useRef<string[]>([])
   useEffect(() => {
     const now = s.q ?? ''
@@ -143,6 +145,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
               autoComplete="off"
               spellCheck={false}
               aria-label="Search notes"
+              aria-keyshortcuts={keys ? '/' : undefined}
               value={q}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={onSearchKeys}
@@ -150,7 +153,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
             />
           </label>
           {q && <button type="button" className="icon-btn search-clear" aria-label="Clear search" onClick={clearSearch}>×</button>}
-          <kbd aria-hidden>/</kbd>
+          {keys && <kbd aria-hidden="true">/</kbd>}
         </div>
       </div>
       <div className="list-h" data-testid="list-head">
@@ -164,7 +167,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
       <div className="search-status" role="status" aria-atomic="true">{announcement.alternate ? announcement.text : ''}</div>
       <ImportLine io={io} />
       <div className="rows" role={shown.length ? 'listbox' : undefined} aria-label={shown.length ? 'Notes' : undefined} ref={rowsRef} onKeyDown={onKeys}>
-        {notes.length === 0 && <div className="empty">{searching ? noMatches : 'No notes here yet. Press N to write one.'}</div>}
+        {notes.length === 0 && <div className="empty">{searching ? noMatches : keys ? 'No notes here yet. Press N to write one.' : 'No notes here yet.'}</div>}
         {shown.map((n) => {
           const d = w.links.degree(n.id)
           const nb = w.shelf.byId.get(n.notebook ?? '')
