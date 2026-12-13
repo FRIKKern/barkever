@@ -1,5 +1,6 @@
 import {createFileRoute} from '@tanstack/react-router'
+import {refusal} from '../server/cache-policy'
 
 export const Route = createFileRoute('/assets/$')({
-  server: {handlers: {GET: () => new Response('not found', {status: 404})}},
+  server: {handlers: {GET: () => refusal('not found', 404)}},
 })

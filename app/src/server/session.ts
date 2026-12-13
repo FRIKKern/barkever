@@ -1,8 +1,9 @@
 import '@tanstack/react-start/server-only'
 import {randomBytes} from 'node:crypto'
-import {deleteCookie, getCookie, setCookie, setResponseHeader} from '@tanstack/react-start/server'
+import {deleteCookie as dropCookie, getCookie, setCookie, setResponseHeader} from '@tanstack/react-start/server'
 import {replicaName} from '../replica/name.ts'
 import {seal, unseal} from './seal'
+import {openSignedOut, type SignedOut} from './signed-out.ts'
 import {barkparkConfig} from './config.ts'
 import {requireProductionDenial} from './e2e-isolation.ts'
 import {appTokenStatus, cancel, poll, revoke, start, type Polled, type Started} from './browser-sign-in.ts'
@@ -30,10 +31,31 @@ function sessionSecret(): string {
   return (secret = set || randomBytes(32).toString('base64url'))
 }
 
-function readSession(): Session | undefined {
-  const raw = getCookie(COOKIE)
+let ended: {dir: string | undefined; list: SignedOut} | undefined
+function signedOut(): SignedOut {
+  const dir = process.env.BARKEVER_DATA_DIR?.trim() || undefined
+  if (!ended || ended.dir !== dir) ended = {dir, list: openSignedOut(dir, MAX_AGE)}
+  return ended.list
+}
+// Load the list when the server starts, so a corrupt list sets its fail-closed cutoff before any new cookie is issued.
+if (process.env.BARKEVER_DATA_DIR?.trim()) signedOut()
+
+function opened(raw: string | undefined): Session | undefined {
   const s = raw ? unseal<Session>(raw, sessionSecret()) : undefined
   return s && usableEmail(s.email) && usableToken(s.token) && Number.isSafeInteger(s.exp) && s.exp * 1000 > Date.now() ? s : undefined
+}
+
+function readSession(): Session | undefined {
+  const raw = getCookie(COOKIE)
+  const s = opened(raw)
+  return s && !signedOut().refuses(raw!, s.exp) ? s : undefined
+}
+
+const deleteCookie: typeof dropCookie = (name, options) => {
+  const raw = getCookie(name)
+  const s = name === COOKIE ? opened(raw) : undefined
+  if (s) signedOut().add(raw!, s.exp)
+  dropCookie(name, options)
 }
 
 export const sessionToken = () => readSession()?.token
@@ -47,6 +69,20 @@ export async function currentReplica(): Promise<string | null> {
   if (sharedToken()) return replicaOf(null)
   const s = readSession()
   return s ? replicaOf(s.email) : null
+}
+
+export type Moved = {moved: string | null}
+
+export async function movedFrom(replica: unknown): Promise<Moved | undefined> {
+  const current = await currentReplica()
+  return current !== null && replica === current ? undefined : {moved: current}
+}
+
+// For calls whose old client drops its queued work on any answer: a tab still running the code from before the replica
+// check names no replica, so it gets an error instead of {moved}, keeps what it queued and retries until it is reloaded.
+export async function movedOrStale(replica: unknown): Promise<Moved | undefined> {
+  if (typeof replica !== 'string') throw new Error('this tab runs older Barkever code; reload it')
+  return movedFrom(replica)
 }
 
 export async function whoAmI(): Promise<Me> {
@@ -88,7 +124,12 @@ export async function signIn({email, password, code}: SignIn): Promise<SignInRes
 }
 
 function keep(s: Omit<Session, 'exp'>) {
-  const session: Session = {...s, exp: Math.floor(Date.now() / 1000) + MAX_AGE}
+  // The list must be open before a cookie is issued, and a new cookie must expire after its cutoff, even within the same second.
+  const after = signedOut().cutoff()
+  // Only a cutoff from this second or the next may push the expiry out, and by one second at most: a cutoff set while the
+  // clock ran ahead must never stretch a session beyond MAX_AGE (that cookie is refused instead, failing closed).
+  const exp = Math.floor(Date.now() / 1000) + MAX_AGE
+  const session: Session = {...s, exp: after >= exp && after <= exp + 1 ? after + 1 : exp}
   setCookie(COOKIE, seal(session, sessionSecret()), {httpOnly: true, sameSite: 'lax', secure: import.meta.env.PROD, path: '/', maxAge: MAX_AGE})
 }
 

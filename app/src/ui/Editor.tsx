@@ -6,7 +6,6 @@ import type {Reach} from '../lib/online'
 import {markDirty, markSaved, savePoint, recorded, useSaveStatus} from '../lib/saver'
 import {editTitle, owesTitle, savedTitle} from '../replica/local'
 import {scopeName, type Search} from '../lib/scope'
-import {when} from '../lib/when'
 import {afterTyping} from '../lib/typing'
 import {bridge} from '../lib/ask'
 import {editable} from '../lib/ai-edit'
@@ -17,6 +16,7 @@ import {BodyCanvas, type BodyHandle} from './BodyCanvas'
 import {UnreadableBody, UnreadableNotice} from './UnreadableNote'
 import {lockedIn} from '../replica/malformed'
 import {ConflictView} from './ConflictView'
+import {When} from './day-clock'
 import type {BackStep} from './history'
 import {Icon} from './icons'
 import {NoteTools} from './NoteTools'
@@ -132,13 +132,13 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, rail, on
           <div className="doc-meta">
             <NotebookPick w={w} note={note} />
             <TagEdit w={w} note={note} />
-            <span>Edited {when(note.updatedAt)}</span>
+            <span>Edited <When at={note.updatedAt} /></span>
             <span className={`lk${ins + outs >= 3 ? ' hub' : ''}`}>
               <Icon name="link" />
               {ins} in · {outs} out
             </span>
           </div>
-          <ConflictView note={note} w={w} s={s} onKeep={() => (lastKey.current = 0)} />
+          <ConflictView note={note} w={w} s={s} onKeep={() => (lastKey.current = 0)} onGone={() => (body.current && !edit.run ? body.current.focus() : titleRef.current?.focus())} />
           {edit.run && <AiBody s={s} edit={{...edit, run: edit.run}} title={linker.title} />}
           <div hidden={!!edit.run}>
             {locked('body') ? (
