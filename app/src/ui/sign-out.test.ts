@@ -406,6 +406,22 @@ test('the real wipe read looks afresh at each press: owner entry, edits held in 
     assert.equal(await wipedNow().catch(() => false), false, 'a failed listing')
   }))
 
+test('(a) a database listing that never answers counts as not gone after 5 s, so a retry cannot hang on «Checking…»', (t) =>
+  realRead(async (_listed, unlist) => {
+    nameReplica('replica-here')
+    win.localStorage.removeItem('barkever-owner')
+    unlist(() => new Promise<{name: string}[]>(() => {}))
+    t.mock.timers.enable({apis: ['setTimeout']})
+    try {
+      const read = wipedNow()
+      t.mock.timers.tick(5000)
+      const got = await Promise.race([read, new Promise((done) => setImmediate(() => done('still waiting')))])
+      assert.equal(got, false, 'the listing never answered: not gone, and the press is free again')
+    } finally {
+      t.mock.timers.reset()
+    }
+  }))
+
 // Another tab's unsent text lives only in the shared journal (localStorage, `${replica}-journal`).
 const otherTabJot = JSON.stringify({'note-in-other-tab': {seq: 1, steps: [{seq: 1, tab: 'other-tab', base: [], after: [{id: 'b1', type: 'paragraph'}]}]}})
 
