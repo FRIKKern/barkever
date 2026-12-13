@@ -21,7 +21,7 @@ const warn = console.warn
 console.warn = () => {}
 const {SignOut, wipedNow} = await import('./SignOut.tsx')
 const {nameReplica} = await import('../replica/db.ts')
-const {markDirty} = await import('../lib/saver.ts')
+const {markDirty, recorded} = await import('../lib/saver.ts')
 console.warn = warn
 await unregister()
 
@@ -364,7 +364,9 @@ test('(e) focus stays where you put it while it checks and after you stay', asyn
   act(() => m.root.unmount())
 })
 
-test('the real wipe read looks afresh at each press: owner entry, edits held in memory and the replica database must all be gone', async () => {
+// The real read, with this browser's storage stubbed: localStorage from happy-dom and an
+// indexedDB.databases() listing the test sets. The replica name stays set for the rest of the file.
+async function realRead(body: (listed: (...names: string[]) => void, unlist: (to?: () => Promise<{name: string}[]>) => void) => Promise<void>) {
   let listing: (() => Promise<{name: string}[]>) | undefined
   const stubs = {localStorage: win.localStorage, indexedDB: {get databases() { return listing }}}
   const before = Object.fromEntries(Object.keys(stubs).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)]))
@@ -372,9 +374,20 @@ test('the real wipe read looks afresh at each press: owner entry, edits held in 
   const warn = console.warn
   console.warn = () => {}
   try {
+    await body(
+      (...names) => (listing = () => Promise.resolve(names.map((name) => ({name})))),
+      (to) => (listing = to),
+    )
+  } finally {
+    console.warn = warn
+    for (const [k, d] of Object.entries(before)) d ? Object.defineProperty(globalThis, k, d) : delete (globalThis as Record<string, unknown>)[k]
+  }
+}
+
+test('the real wipe read looks afresh at each press: owner entry, edits held in memory and the replica database must all be gone', () =>
+  realRead(async (listed, unlist) => {
     assert.equal(await wipedNow(), false, 'no replica named in this tab: cannot tell')
     nameReplica('replica-here')
-    const listed = (...names: string[]) => (listing = () => Promise.resolve(names.map((name) => ({name}))))
 
     win.localStorage.setItem('barkever-owner', 'kept')
     listed()
@@ -387,16 +400,69 @@ test('the real wipe read looks afresh at each press: owner entry, edits held in 
     listed('replica-other')
     assert.equal(await wipedNow(), true)
 
-    listing = undefined
+    unlist(undefined)
     assert.equal(await wipedNow(), false, 'no database listing in this browser')
-    listing = () => Promise.reject(new Error('listing failed'))
+    unlist(() => Promise.reject(new Error('listing failed')))
     assert.equal(await wipedNow().catch(() => false), false, 'a failed listing')
+  }))
 
+// Another tab's unsent text lives only in the shared journal (localStorage, `${replica}-journal`).
+const otherTabJot = JSON.stringify({'note-in-other-tab': {seq: 1, steps: [{seq: 1, tab: 'other-tab', base: [], after: [{id: 'b1', type: 'paragraph'}]}]}})
+
+test('the real wipe read: an edit jotted in another tab is not gone, so Try again asks before it signs out', () =>
+  realRead(async (listed) => {
+    nameReplica('replica-here')
     listed()
+    win.localStorage.setItem('barkever-owner', 'kept')
+    const counts = [held<number | null>(), held<number | null>(), held<number | null>()]
+    const posts = [held<boolean>(), held<boolean>(), held<boolean>()]
+    const f = fake({
+      wiped: () => (f.calls.wiped++, wipedNow()),
+      count: () => counts[f.calls.count++].promise,
+      forget: () => (f.calls.forget++, win.localStorage.removeItem('barkever-owner'), Promise.resolve()),
+      post: () => posts[f.calls.post++].promise,
+    })
+    counts[0].resolve(2)
+    posts[0].resolve(false)
+    await f.flow.press()
+    assert.equal(f.flow.step(), 'unsure')
+    assert.equal(f.said(), 'count 1, wipe reads 1, asked 1, forget 1, post 1, go 0')
+    assert.equal(await wipedNow(), true, 'this tab wiped and nothing is jotted: gone')
+
+    win.localStorage.setItem('replica-here-journal', otherTabJot)
+    assert.equal(await wipedNow(), false, 'another tab jotted an edit: not gone')
+    counts[1].resolve(null)
+    posts[1].resolve(false)
+    await f.flow.press()
+    assert.deepEqual(f.calls.ask, [lossWarning(2), lossWarning(null)], 'Try again asks about the other tab\'s edit')
+    assert.equal(f.said(), 'count 2, wipe reads 2, asked 2, forget 2, post 2, go 0')
+
+    win.localStorage.removeItem('replica-here-journal')
+    posts[2].resolve(true)
+    await f.flow.press()
+    assert.equal(f.said(), 'count 2, wipe reads 3, asked 2, forget 2, post 3, go 1', 'journal clean again: only the request is sent')
+  }))
+
+test('the real wipe read: a write that failed and is held in memory is not gone; once it is written, it is gone', () =>
+  realRead(async (listed) => {
+    nameReplica('replica-here')
+    listed()
+    assert.equal(await wipedNow(), true, 'clean journal, nothing unwritten, owner entry and database gone')
+    const write = held<string>()
+    const failed = recorded('note-write-failed', write.promise)
+    write.resolve(Promise.reject(new Error('disk full')) as never)
+    assert.equal(await failed, undefined)
+    assert.equal(await wipedNow(), false, 'a failed write is still held in this tab')
+    assert.equal(await recorded('note-write-failed', Promise.resolve('written')), 'written')
+    assert.equal(await wipedNow(), true, 'written now: nothing held, gone again')
+  }))
+
+test('the real wipe read: with the journal clean and nothing unwritten, gone needs nothing typed either', () =>
+  realRead(async (listed) => {
+    nameReplica('replica-here')
+    listed()
+    assert.equal(await wipedNow(), true, 'clean journal, nothing unwritten, owner entry and database gone')
+    // Typed edits stay in memory for the rest of this file, so this check runs last.
     markDirty('note-typed-after-the-wipe', 'body')
     assert.equal(await wipedNow(), false, 'an edit typed after the wipe is held in memory')
-  } finally {
-    console.warn = warn
-    for (const [k, d] of Object.entries(before)) d ? Object.defineProperty(globalThis, k, d) : delete (globalThis as Record<string, unknown>)[k]
-  }
-})
+  }))
