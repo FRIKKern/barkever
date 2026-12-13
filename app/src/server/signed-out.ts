@@ -22,7 +22,7 @@ const LAST_S = 8_640_000_000_000
 // - a list that cannot be read, a list from before generations (v1) with a cutoff in force, a list past its cap, and a
 //   clock seen to go back all draw a random one.
 // - 0 is kept for no list at all and for a v1 list without a cutoff in force (with its entries).
-// Why: #188/#189 cannot read a v2 list. A rollback to them takes it as corrupt and rewrites it as a v1 list with a cutoff and
+// Why: PR 188/189 cannot read a v2 list. A rollback to them takes it as corrupt and rewrites it as a v1 list with a cutoff and
 // no entries, so the generation and every sign-out listed under it are lost. If the redeploy then landed on a predictable
 // generation (1, or the old one + 1), that could be the generation the v2 list had before the rollback, and a cookie
 // signed out under it would pass again. A random generation meets any earlier one with a 2^-48 chance.
@@ -38,7 +38,7 @@ const LAST_S = 8_640_000_000_000
 // when the list opens, on every prune, and before refuses(), add() and generation() answer. Every save writes `seen`, and
 // both ways an entry is lost save: a prune that drops one, and every add().
 type Saved = {v: 2; generation: number; seen: number; hashes: Record<string, number>}
-// A list saved before generations (#188/#189). `before` was a cutoff in force when not 0.
+// A list saved before generations (PR 188/189). `before` was a cutoff in force when not 0.
 type Before = {v: 1; before: number; hashes: Record<string, number>}
 export type SignedOut = {
   refuses(cookie: string, exp: number, generation: number): boolean
