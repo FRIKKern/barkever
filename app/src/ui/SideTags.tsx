@@ -1,6 +1,7 @@
 import {useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent} from 'react'
 import {Link} from '@tanstack/react-router'
 import {sameTag, type Search} from '../lib/scope'
+import {ringFocus} from './focus-ring'
 
 const TOP_TAGS = 8
 
@@ -29,7 +30,7 @@ export function SideTags({tags, s, onPick}: Props) {
     if (!was || !lost || to(was.tag)) return
     held.current = null
     const next = links[Math.min(was.at, links.length - 1)] ?? box.current?.querySelector<HTMLElement>('button')
-    next?.focus()
+    if (next) ringFocus(next)
   })
 
   if (!tags.length) return null
