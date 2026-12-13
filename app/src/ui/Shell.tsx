@@ -164,6 +164,7 @@ export function Shell({s}: {s: Search}) {
                   focusTitle={focusTitle?.id === note.id ? focusTitle : undefined}
                   focusBody={focusBody?.id === note.id ? focusBody : undefined}
                   back={back}
+                  rail={rail}
                   onEscape={() => list.current?.row(note.id) || back.go()}
                   onRail={toggleRail}
                   onTrashed={setMoved}

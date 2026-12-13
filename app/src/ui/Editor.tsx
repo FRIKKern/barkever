@@ -1,12 +1,10 @@
 import {useEffect, useRef, useState} from 'react'
-import {useQueryClient} from '@tanstack/react-query'
 import {Link, useNavigate} from '@tanstack/react-router'
-import {star} from '../lib/library'
 import {linkCandidates, linkPreview, linkTitle, type Linker} from '../lib/link-pick'
 import type {Note} from '../lib/model'
 import type {Reach} from '../lib/online'
 import {markDirty, markSaved, savePoint, recorded, useSaveStatus} from '../lib/saver'
-import {editTitle, owesTitle, savedTitle, trashNote} from '../replica/local'
+import {editTitle, owesTitle, savedTitle} from '../replica/local'
 import {scopeName, type Search} from '../lib/scope'
 import {afterTyping} from '../lib/typing'
 import {bridge} from '../lib/ask'
@@ -21,7 +19,7 @@ import {ConflictView} from './ConflictView'
 import {When} from './day-clock'
 import type {BackStep} from './history'
 import {Icon} from './icons'
-import {exportNote} from './markdown-files'
+import {NoteTools} from './NoteTools'
 import {NotebookPick, TagEdit} from './Organize'
 import type {World} from './world'
 
@@ -29,8 +27,7 @@ const LABEL = {saved: 'Saved', saving: 'Saving…', offline: 'Offline · saved o
 
 type Props = {w: World; s: Search; note: Note; reach: Reach; focusTitle?: {id: string}; focusBody?: {id: string}; back: BackStep; onEscape: () => void; onRail: () => void; onTrashed: (id: string) => void}
 
-export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape, onRail, onTrashed}: Props) {
-  const qc = useQueryClient()
+export function Editor({w, s, note, reach, focusTitle, focusBody, back, rail, onEscape, onRail, onTrashed}: Props & {rail: boolean | null}) {
   const navigate = useNavigate()
   const [title, setTitle] = useState(note.title)
   const status = useSaveStatus(note.id, reach)
@@ -87,14 +84,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
     void edit.start(instruction, picked)
   }
   const ins = w.links.backs(note.id).length
-  const remove = () =>
-    void recorded(note.id, trashNote(note.id).then(() => true)).then((done) => {
-      if (!done) return
-      onTrashed(note.id)
-      void navigate({to: '/', search: {...s, n: undefined}})
-    })
   const path = w.shelf.path(note.notebook)
-  const starred = w.prefs.shortcuts.includes(note.id)
   const outs = w.links.outs(note.id).length
   const named = (id: string | null) => w.shelf.path(id).join(' › ')
   const linker: Linker = {pick: (q) => linkCandidates(w.lib.notes, note.id, q, named), preview: (id) => linkPreview(w.links.byId, id, named), resolve: (id) => linkTitle(w.links.byId, id), title: w.links.title}
@@ -119,18 +109,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, onEscape
             {label}
           </span>
           {canEdit && <AiEditButton ready={ready} onOpen={() => setPrompting(true)} />}
-          <button className="icon-btn" onClick={() => star(qc, note.id, !starred)} aria-pressed={starred} title={starred ? 'Remove from Shortcuts' : 'Add to Shortcuts'} data-testid="star">
-            <Icon name="star" />
-          </button>
-          <button className="icon-btn" onClick={onRail} title="Connections" aria-label="Toggle connections">
-            <Icon name="rail" />
-          </button>
-          <button className="icon-btn" onClick={() => exportNote(note, w)} title="Export as Markdown" aria-label="Export as Markdown" data-testid="export-note">
-            <Icon name="download" />
-          </button>
-          <button className="icon-btn" onClick={remove} disabled={locked('trashed')} title="Move to Trash" aria-label="Move to Trash" data-testid="delete-note">
-            <Icon name="trash" />
-          </button>
+          <NoteTools w={w} s={s} note={note} rail={rail} locked={locked('trashed')} onRail={onRail} onTrashed={onTrashed} close={(at) => void navigate({to: '/', search: {...at, n: undefined}})} />
         </div>
       </div>
       {prompting && <AiPrompt onRun={run} onCancel={() => setPrompting(false)} />}
