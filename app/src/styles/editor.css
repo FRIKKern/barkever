@@ -43,7 +43,8 @@
 .blocks img { display: block; margin: 0 0 var(--sp-3); border: 1px solid var(--c-border-soft); border-radius: var(--r-m); background: var(--c-rail); color: var(--c-muted); }
 .blocks .bp-role-pullquote { padding-left: var(--sp-4); border-left: 3px solid var(--c-border-soft); color: var(--c-text-2); }
 .wl { color: var(--c-accent); background: var(--c-accent-soft); border-radius: var(--r-s); padding: 0 var(--sp-1); white-space: nowrap; }
-.wl::before { content: "↗ "; font-size: .8em; opacity: .7; }
+/* The ↗ is decorative: the empty alt text after "/" keeps it out of the link's accessible name, so a note link is named by its title alone. The first content is the fallback for engines without alt text. */
+.wl::before { content: "↗ "; content: "↗ " / ""; font-size: .8em; opacity: .7; }
 .wl:hover { background: var(--c-accent); color: var(--c-on-accent); }
 .canvas-note { font-size: var(--fs-s); color: var(--c-warn-fg); background: var(--c-warn-bg); border-radius: var(--r-m); padding: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-3); }
 .doc-body.live .blocks { display: none; }
