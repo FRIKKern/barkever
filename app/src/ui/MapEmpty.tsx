@@ -1,58 +1,28 @@
-import {useEffect, useRef} from 'react'
 import type {Reach} from '../lib/online'
-import {Icon} from './icons'
 
-type Props = {reach: Reach; onNew: (() => void) | null; onLeave: () => void}
+type Props = {reach: Reach; canNew: boolean}
 
 export const NOTHING = 'Nothing on the map yet.'
 export const DOTS = 'Each note shows here as a dot, grouped by notebook, with a line for each link.'
-export const NOWHERE = 'No notebooks yet, so there is nowhere to put a new note.'
+// Says what this device holds, never what the account holds: on a new device the first sync brings notebooks before
+// notes, and offline or unreachable nothing arrives at all, so "no notebooks" here may be untrue for the account.
+export const NOWHERE = 'No notebooks on this device yet, so a new note has nowhere to go.'
 export const AWAY: Record<Reach, string | null> = {
   online: null,
   offline: 'This device is offline, so notes from Barkpark can’t arrive yet.',
   unreachable: 'Barkpark isn’t answering, so notes from it can’t arrive yet.',
 }
+export const WHY = 'map-none-why'
 
-const typingIn = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
-const nowhere = () => !document.activeElement || document.activeElement === document.body
-
-export function MapEmpty({reach, onNew, onLeave}: Props) {
-  const first = useRef<HTMLButtonElement>(null)
-  const leave = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    if (nowhere()) (first.current ?? leave.current)?.focus()
-  }, [])
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || typingIn(e.target) || e.metaKey || e.ctrlKey || e.altKey) return
-      e.preventDefault()
-      onLeave()
-    }
-    addEventListener('keydown', onKey)
-    return () => removeEventListener('keydown', onKey)
-  }, [onLeave])
+// The body of an empty map. NotesMap shows it in place of the dots and keeps its own bar (Notes, New note) mounted,
+// so a control you are on stays put when the first note arrives.
+export function MapEmpty({reach, canNew}: Props) {
   const away = AWAY[reach]
   return (
-    <section className="map" aria-label="Map" data-testid="map">
-      <div className="bar map-bar">
-        <button ref={leave} className="btn" onClick={onLeave} aria-keyshortcuts="Escape" data-testid="map-leave">
-          <Icon name="back" />
-          Notes <kbd aria-hidden>Esc</kbd>
-        </button>
-        <b>Map</b>
-      </div>
-      <div className="map-none" data-testid="map-empty">
-        <p className="map-none-t">{NOTHING}</p>
-        <p id="map-none-why">{onNew ? DOTS : NOWHERE}</p>
-        {away && <p data-testid="map-empty-away">{away}</p>}
-        {onNew && (
-          <button ref={first} className="btn primary" onClick={onNew} aria-keyshortcuts="N" aria-describedby="map-none-why" data-testid="map-new">
-            <Icon name="plus" />
-            New note
-            <kbd aria-hidden>N</kbd>
-          </button>
-        )}
-      </div>
-    </section>
+    <div className="map-none" data-testid="map-empty">
+      <p className="map-none-t">{NOTHING}</p>
+      <p id={WHY}>{canNew ? DOTS : NOWHERE}</p>
+      {away && <p data-testid="map-empty-away">{away}</p>}
+    </div>
   )
 }

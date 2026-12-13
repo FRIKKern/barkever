@@ -136,7 +136,7 @@ export function Shell({s}: {s: Search}) {
     return (
       <>
         {localCopy && notice}
-        {w.lib.notes.length ? <NotesMap w={w} from={s.n} onLeave={leaveMap} /> : <MapEmpty reach={reach} onNew={newNote} onLeave={leaveMap} />}
+        <NotesMap w={w} from={s.n} onLeave={leaveMap} onNew={newNote} none={<MapEmpty reach={reach} canNew={!!newNote} />} />
         {shown}
         {making.notice && <div className="notices">{making.notice}</div>}
       </>
