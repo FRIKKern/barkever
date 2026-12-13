@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import {test, type TestContext} from 'node:test'
-import {act, createElement} from 'react'
+import {act, createElement, useState} from 'react'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {Window, type HTMLButtonElement, type HTMLInputElement} from 'happy-dom'
 import {register} from 'tsx/esm/api'
 import {indexLinks} from '../lib/links.ts'
 import type {Note} from '../lib/model.ts'
 import {shelve} from '../lib/notebooks.ts'
-import {parseSearch, visibleNotes} from '../lib/scope.ts'
+import {parseSearch, visibleNotes, type Search} from '../lib/scope.ts'
 import type {World} from './world.ts'
 
 process.env.NODE_ENV = 'test'
@@ -153,4 +153,89 @@ test('a typing pause announces the same result again after a character is typed 
   assert.deepEqual(messages(), [message])
   await advance(500)
   assert.deepEqual(updates.filter(Boolean), [message])
+})
+
+async function openHeld(t: TestContext) {
+  let show = (_: {s: Search; notes: Note[]}) => {}
+  function Notes() {
+    const [state, setState] = useState({s: {q: 'Orchard'} as Search, notes: lib.notes})
+    show = setState
+    const world = {...w, lib: {...lib, notes: state.notes}}
+    return createElement(NoteList, {w: world, s: state.s, found: visibleNotes(state.notes, state.s, w.shelf), onMenu() {}, onNew: null, onOpen() {}})
+  }
+  const router = createRouter({
+    routeTree: createRootRoute({validateSearch: parseSearch}),
+    history: createMemoryHistory({initialEntries: ['/?q=Orchard']}),
+    isServer: false,
+  })
+  const client = new QueryClient()
+  const root = createRoot(document.body as unknown as HTMLElement)
+  t.after(async () => {
+    await act(() => root.unmount())
+    client.clear()
+  })
+  await act(() => root.render(createElement(QueryClientProvider, {
+    client, children: createElement(RouterContextProvider, {router, children: createElement(Notes)}),
+  })))
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="Search notes"]')!
+  const setValue = Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')!.set!
+  const type = (value: string) => act(() => {
+    setValue.call(input, value)
+    input.dispatchEvent(new dom.Event('input', {bubbles: true}))
+  })
+  const statuses = [...document.querySelectorAll('[role="status"]')]
+  const messages = () => statuses.map((status) => status.textContent).filter(Boolean)
+  return {input, type, messages, show: (s: Search, notes = lib.notes) => act(() => show({s, notes}))}
+}
+
+test('a late address update from an earlier keystroke never undoes newer typing', async (t) => {
+  const {input, type, show} = await openHeld(t)
+  input.focus()
+  await type('Or')
+  await type('Orc')
+  await show({q: 'Or'})
+  assert.equal(input.value, 'Orc', 'the echo of an earlier keystroke keeps what was typed since')
+  await show({q: 'Orc'})
+  assert.equal(input.value, 'Orc')
+
+  await type('')
+  await show({})
+  assert.equal(input.value, '')
+  await show({q: 'Harbor'})
+  assert.equal(input.value, 'Harbor', 'a search set from elsewhere still fills the field')
+  await type('Harbo')
+  await show({q: 'Orchard'})
+  assert.equal(input.value, 'Orchard', 'a search set from elsewhere wins over an echo still on its way')
+  await show({q: 'Harbo'})
+  assert.equal(input.value, 'Harbo', 'once a search comes from elsewhere, older keystrokes no longer count as echoes')
+})
+
+test('a settled search is said once; notes changing under it are not said again', async (t) => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const {messages, show} = await openHeld(t)
+  await act(() => t.mock.timers.tick(500))
+  assert.deepEqual(messages(), ['1 note matches “Orchard”.'])
+
+  const updates: string[] = []
+  const observer = new dom.MutationObserver((records) => {
+    for (const {target} of records) updates.push(target.textContent ?? '')
+  })
+  for (const status of document.querySelectorAll('[role="status"]')) observer.observe(status, {childList: true, characterData: true, subtree: true})
+  t.after(() => observer.disconnect())
+  await show({q: 'Orchard'}, [...lib.notes, note('Orchard walk')])
+  await act(() => t.mock.timers.tick(500))
+  assert.deepEqual(updates, [], 'a synced or edited note does not speak over what the reader is doing')
+  assert.match(document.querySelector('[data-testid="list-head"]')!.textContent!, /2 notes/)
+})
+
+test('the result said after a pause counts the notes as they are when it is said', async (t) => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const {messages, show} = await openHeld(t)
+  await show({q: 'Harbor'})
+  await act(() => t.mock.timers.tick(150))
+  await show({q: 'Harbor'}, [...lib.notes, note('Harbor lights')])
+  await act(() => t.mock.timers.tick(150))
+  assert.deepEqual(messages(), ['2 notes match “Harbor”.'])
+  await act(() => t.mock.timers.tick(500))
+  assert.deepEqual(messages(), ['2 notes match “Harbor”.'])
 })
