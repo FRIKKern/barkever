@@ -17,6 +17,8 @@
 .mp-node { cursor: pointer; }
 .mp-node circle { stroke: var(--c-bg); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .mp-node:focus { outline: none; }
+.mp-node:focus-visible circle { stroke: var(--c-accent); stroke-width: 3; }
+.map-zoom .icon-btn[aria-disabled="true"], .map-zoom .icon-btn[aria-disabled="true"]:hover { color: var(--c-faint); background: none; cursor: default; }
 .mp-ring { fill: none; stroke: var(--c-accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .mp-labels { pointer-events: none; }
 .mp-label { font-size: var(--fs-graph-center); text-anchor: middle; fill: var(--c-text-2); paint-order: stroke; stroke: var(--c-bg); stroke-width: 3px; stroke-linejoin: round; }
