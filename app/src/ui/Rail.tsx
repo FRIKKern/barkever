@@ -1,5 +1,6 @@
 import {useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode} from 'react'
 import {Link} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {linkContext, UNTITLED, type Note} from '../lib/model'
 import type {Search} from '../lib/scope'
 import {AskPanel} from './Ask'
@@ -59,6 +60,7 @@ export function Rail({w, s, note, onRail}: Props) {
         <Link
           to="/"
           search={{...s, n: id}}
+          {...opensNote}
           className={`rel-row${hover === id ? ' hl' : ''}`}
           onClick={(e) => plainClick(e) && onFollow(id)}
           onMouseEnter={() => setHover(id)}

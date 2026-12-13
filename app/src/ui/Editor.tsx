@@ -12,6 +12,7 @@ import {editable} from '../lib/ai-edit'
 import {AiBar, AiBody, AiEditButton, AiPrompt} from './AiEdit'
 import {useAi} from './local-prefs'
 import {useAiEdit} from './use-ai-edit'
+import {byApp, noteScroller, openAtTitle, useNotePlace} from './note-place'
 import {BodyCanvas, type BodyHandle} from './BodyCanvas'
 import {UnreadableBody, UnreadableNotice} from './UnreadableNote'
 import {lockedIn} from '../replica/malformed'
@@ -32,6 +33,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, rail, on
   const [title, setTitle] = useState(note.title)
   const status = useSaveStatus(note.id, reach)
   const titleRef = useRef<HTMLTextAreaElement>(null)
+  const main = useRef<HTMLElement>(null)
   const body = useRef<BodyHandle>(null)
   const keys = useRef(0)
   const lastKey = useRef(0)
@@ -39,6 +41,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, rail, on
   const edit = useAiEdit(note, body)
   const [picked, setPicked] = useState<string[]>([])
   const [prompting, setPrompting] = useState(false)
+  useNotePlace(main, note.id, !focusBody && !s.line && !!note.title)
 
   useEffect(() => {
     if (prompting) return
@@ -60,10 +63,10 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, rail, on
   )
 
   useEffect(() => {
-    if (focusTitle || (!note.title && !s.line)) titleRef.current?.focus()
+    if (focusTitle || (!note.title && !s.line)) openAtTitle(main.current, titleRef.current)
   }, [focusTitle])
 
-  useEffect(() => void (focusBody && body.current?.focus()), [focusBody])
+  useEffect(() => void (focusBody && byApp(() => body.current?.focus())), [focusBody])
 
   const onTitle = (v: string) => {
     const value = v.replace(/\n/g, ' ')
@@ -90,7 +93,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, rail, on
   const linker: Linker = {pick: (q) => linkCandidates(w.lib.notes, note.id, q, named), preview: (id) => linkPreview(w.links.byId, id, named), resolve: (id) => linkTitle(w.links.byId, id), title: w.links.title}
 
   return (
-    <main className="editor" aria-label="Note" data-note-id={note.id} onKeyDown={(e) => e.key === 'Escape' && !e.defaultPrevented && (e.preventDefault(), onEscape())}>
+    <main ref={main} className="editor" aria-label="Note" data-note-id={note.id} onKeyDown={(e) => e.key === 'Escape' && !e.defaultPrevented && (e.preventDefault(), onEscape())}>
       <div className="mhead">
         <Link className="back" to="/" search={back.to} replace onClick={(e) => (e.preventDefault(), back.go())}>
           <Icon name="back" />
@@ -114,7 +117,7 @@ export function Editor({w, s, note, reach, focusTitle, focusBody, back, rail, on
       </div>
       {prompting && <AiPrompt onRun={run} onCancel={() => setPrompting(false)} />}
       {edit.run && <AiBar w={w} s={s} edit={{...edit, run: edit.run}} />}
-      <div className="ed-scroll">
+      <div className="ed-scroll" role="region" aria-label={title || 'Note text'} {...noteScroller(note.id)}>
         <article className="doc">
           <textarea
             ref={titleRef}

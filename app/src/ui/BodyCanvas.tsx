@@ -1,6 +1,7 @@
 import {useEffect, useImperativeHandle, useRef, useState, type Ref} from 'react'
 import {flushSync} from 'react-dom'
 import {useNavigate} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {linkAtCaret, loadCanvas, Outdated, retryIn, vocabulary, type CanvasElement, type CanvasOps} from '../lib/canvas-load'
 import {focusCanvas, heldBlocks, typeHeld} from '../lib/canvas-focus'
 import {findLine} from '../lib/board'
@@ -96,7 +97,7 @@ export function BodyCanvas({note, s, handle, linker, toTitle}: Props) {
       if (!composing) onInput()
     }
     const live = (to: string | null | undefined): to is string => !!to && !('missing' in links.current.resolve(to))
-    const go = (to: string) => navigate({to: '/', search: (prev: Search) => ({...prev, n: to})})
+    const go = (to: string) => navigate({to: '/', search: (prev: Search) => ({...prev, n: to}), ...opensNote})
     const onOpen = (e: Event) => {
       const d = (e as CustomEvent<{kind?: string; docId?: string; target?: string}>).detail
       if (d.kind === 'link') return

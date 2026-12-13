@@ -3,6 +3,8 @@
 .saved { font-size: var(--fs-xs); color: var(--c-muted); margin-right: var(--sp-2); }
 .saved.failed { color: var(--c-del-fg); }
 .ed-scroll { flex: 1; overflow: auto; }
+/* WCAG 2.4.7: a keyboard open of a note with a place focuses its scroller; the ring sits inside, so the app's clipping can't hide it. */
+.ed-scroll:focus-visible { outline-offset: -2px; }
 .doc { max-width: var(--w-doc); margin: 0 auto; padding: var(--sp-6) var(--sp-6) var(--sp-7); }
 .doc-title { display: block; width: 100%; resize: none; border: 0; outline: 0; padding: 0; background: none; field-sizing: content; font-size: var(--fs-xl); line-height: var(--lh-tight); font-weight: var(--fw-bold); margin: 0 0 var(--sp-2); letter-spacing: -.01em; color: var(--c-text); }
 .doc-title::placeholder { color: var(--c-muted); }
