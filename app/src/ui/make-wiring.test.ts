@@ -59,12 +59,12 @@ function fake({notes = [] as boolean[], days = [] as boolean[]} = {}): Fake {
   return io
 }
 
-function mount(io: Io) {
+function mount(io: Io, url = '/') {
   document.body.innerHTML = '<button id="new">New note</button><input id="search" />'
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
-  const router = createRouter({routeTree: createRootRoute(), history: createMemoryHistory()})
+  const router = createRouter({routeTree: createRootRoute(), history: createMemoryHistory({initialEntries: [url]})})
   // Under Node the router runs as on a server and does not move, so the test keeps where New note and Today sent it.
   const went: {to?: unknown; search?: unknown}[] = []
   router.navigate = (async (o: {to?: unknown; search?: unknown}) => void went.push({to: o.to, search: o.search})) as typeof router.navigate
@@ -87,7 +87,11 @@ function mount(io: Io) {
     act(() => root.unmount())
     await settle()
   }
-  return {seen, opened, elsewhere, went, q, text, heard, at, done}
+  // Where the person goes while the write is out: the URL changes the way M, a notebook or the search box changes it.
+  const go = (to: string) => act(() => router.history.push(to))
+  // Every note navigated to, in order, as one string.
+  const ns = () => went.map((g) => (g.search as {n?: string} | undefined)?.n ?? '').join()
+  return {seen, opened, elsewhere, went, q, text, heard, at, done, go, ns}
 }
 
 test('New note that cannot be written shows the notice; Try again writes the same note and opens it', async () => {
@@ -238,30 +242,116 @@ test('a New note that lands late does not hide a Try again that failed after it 
   await m.done()
 })
 
-test('Today that lands after you moved focus elsewhere opens the note but leaves focus where you put it', async () => {
-  const io = fake()
-  const answers: (() => void)[] = []
+// Today's writes answered by hand: each write waits until the test lands or fails it by its day.
+function days(io: Fake) {
+  const waiting = new Map<string, (ok: boolean) => void>()
   io.makeDay = async (day: Day) => {
     io.days.push(day.id)
-    await new Promise<void>((r) => answers.push(r))
+    if (!(await new Promise<boolean>((r) => waiting.set(day.id, r)))) throw new Error('blocked')
   }
+  return async (id: string, ok = true) => {
+    act(() => waiting.get(id)!(ok))
+    waiting.delete(id)
+    await settle()
+  }
+}
+
+const D12 = 'note-day-2026-12-12'
+const D13 = 'note-day-2026-12-13'
+
+for (const first of [D13, D12])
+  test(`(b) across midnight, a try begun before it cannot open yesterday over today (${first === D13 ? 'newer' : 'older'} lands first)`, async () => {
+    hush()
+    const io = fake()
+    const answer = days(io)
+    io.clock = new Date(2026, 11, 12, 23, 59)
+    const m = mount(io)
+    act(() => m.seen.openToday!())
+    await settle()
+    await answer(D12, false)
+    assert.equal(m.q('make-failed') !== null, true, 'the first T failed')
+    act(() => m.seen.openToday!())
+    await settle()
+    io.clock = new Date(2026, 11, 13, 0, 1)
+    act(() => m.q('make-retry')!.click())
+    await settle()
+    assert.equal(io.days.join(), [D12, D12, D13].join(), 'T at 23:59 is still writing when Try again at 00:01 starts')
+    await answer(first)
+    await answer(first === D13 ? D12 : D13)
+    assert.equal(m.ns(), D13, 'only the newest try navigates, to its own day')
+    assert.equal(m.opened.join(), D13, 'and only it opens')
+    await m.done()
+  })
+
+test('(b)(d) T pressed again while the first is still writing, even past midnight, starts nothing and opens once', async () => {
+  const io = fake()
+  const answer = days(io)
+  io.clock = new Date(2026, 11, 12, 23, 59)
   const m = mount(io)
+  act(() => m.seen.openToday!())
+  await settle()
+  io.clock = new Date(2026, 11, 13, 0, 1)
+  act(() => m.seen.openToday!())
+  await settle()
+  assert.equal(io.days.join(), D12, 'the second T wrote nothing')
+  await answer(D12)
+  assert.equal(m.ns(), D12, 'one navigation')
+  assert.equal(m.opened.join(), D12)
+  act(() => m.seen.openToday!())
+  await settle()
+  assert.equal(io.days.join(), [D12, D13].join(), 'once it has landed, T works out the day afresh')
+  await answer(D13)
+  assert.equal(m.ns(), [D12, D13].join())
+  await m.done()
+})
+
+test('(e) T, then typing in search before the day lands: the note is made and listed, nothing opens, focus stays', async () => {
+  const io = fake()
+  const answer = days(io)
+  const m = mount(io, '/?nb=inbox')
   document.getElementById('new')!.focus()
   act(() => m.seen.openToday!())
   await settle()
-  const search = document.getElementById('search')!
+  const search = document.getElementById('search') as HTMLInputElement
   search.focus()
-  act(() => answers.shift()!())
-  await settle()
-  assert.equal(m.at(), 'note-day-2026-12-12', 'the note still opens')
-  assert.deepEqual(m.opened, [], 'but the note body does not take focus')
-  assert.ok(document.activeElement === search)
+  search.value = 'plan'
+  m.go('/?nb=inbox&q=plan')
+  await answer(D12)
+  assert.equal(io.days.join(), D12, 'the note was made')
+  assert.equal(io.refreshed.map((r) => r.join()).join('|'), D12, 'and read back into its list')
+  assert.equal(m.ns(), '', 'landing navigated and would wipe the search')
+  assert.equal(m.opened.join(), '', 'nothing opens')
+  assert.equal(document.activeElement === search, true, 'focus stays in search')
+  assert.equal(m.q('make-failed') === null, true, 'no notice for a note that was made')
+  await m.done()
+})
 
+test('(e) T, then M for the map before the day lands: the note is made and listed, nothing opens, focus stays', async () => {
+  const io = fake()
+  const answer = days(io)
+  const m = mount(io, '/?nb=inbox')
   act(() => m.seen.openToday!())
   await settle()
-  act(() => answers.shift()!())
+  m.go('/?nb=inbox&view=map')
+  await answer(D12)
+  assert.equal(io.days.join(), D12, 'the note was made')
+  assert.equal(io.refreshed.map((r) => r.join()).join('|'), D12, 'and read back into its list')
+  assert.equal(m.ns(), '', 'landing pulled the person out of the map')
+  assert.equal(m.opened.join(), '', 'nothing opens')
+  assert.equal(document.activeElement === document.body, true, 'focus was not touched')
+  await m.done()
+})
+
+test('(e) T with the person staying put opens the day and gives it focus as before', async () => {
+  const io = fake()
+  const answer = days(io)
+  const m = mount(io, '/?nb=inbox&tag=x')
+  document.getElementById('new')!.focus()
+  act(() => m.seen.openToday!())
   await settle()
-  assert.deepEqual(m.opened, ['note-day-2026-12-12'], 'with focus left where T was pressed, the body takes it as before')
+  await answer(D12)
+  assert.equal(m.ns(), D12)
+  assert.equal(m.opened.join(), D12)
   await m.done()
 })
 

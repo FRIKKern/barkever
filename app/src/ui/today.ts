@@ -1,6 +1,6 @@
 import {useEffect, useRef} from 'react'
 import {useQueryClient} from '@tanstack/react-query'
-import {useNavigate} from '@tanstack/react-router'
+import {useNavigate, useRouter} from '@tanstack/react-router'
 import {refresh} from '../lib/library'
 import {recorded} from '../lib/saver'
 import {today, type Day} from '../lib/today'
@@ -22,29 +22,50 @@ export function madeDay(day: Day, there: boolean, make: (day: Day) => Promise<vo
   })
 }
 
-// The write can take a while. If the reader put focus somewhere else meanwhile (typing in search, say), the note
-// still opens but focus stays where they put it.
+// The write can take a while. If the reader put focus somewhere else meanwhile (typing in search, say), or went to
+// another view or scope (M for the map, a notebook, a tag), the note is still made and listed but does not open:
+// opening it would pull them out of where they went and wipe what they typed. The same rule as New note.
 const stayed = (from: Element | null) => {
   const now = document.activeElement
   return !now || now === document.body || now === from
 }
 
+// The path, and the map/tasks/trash view, notebook and tag in the search, read from the URL itself so a move that is
+// still loading already counts.
+const route = ({pathname, search}: {pathname: string; search: string}) => {
+  const q = new URLSearchParams(search)
+  return JSON.stringify([pathname, q.get('view'), q.get('nb'), q.get('tag')])
+}
+
 export function useToday(w: World, onOpen: (id: string) => void, on: Made, io: Pick<Io, 'makeDay' | 'refresh' | 'now'> = {makeDay, refresh, now: () => new Date()}) {
   const qc = useQueryClient()
   const navigate = useNavigate()
+  const router = useRouter()
   const seen = useRef(w)
+  // `newest` numbers each try as it starts; only the newest may open its day, so a try begun before midnight that
+  // lands after one begun after it cannot open yesterday over today. `flying` counts tries still writing: T pressed
+  // while one is in flight starts nothing, so two quick presses open the note once.
+  const newest = useRef(0)
+  const flying = useRef(0)
   useEffect(() => void (seen.current = w))
   if (!today(io.now(), w.shelf)) return null
   // The day is worked out again on every try. Try again after midnight opens the new day, as T would then, and so
   // matches the notice, which says today's note; keeping the first day would open yesterday under that word.
-  return () =>
+  return () => {
+    if (flying.current > 0) return
     attempt(() => {
       const day = today(io.now(), seen.current.shelf)
       if (!day) return Promise.reject(new Error('there is no notebook for today’s note'))
+      const mine = ++newest.current
+      flying.current++
       const from = document.activeElement
+      const at = route(router.history.location)
+      const latest = () => mine === newest.current
+      const here = () => latest() && stayed(from) && route(router.history.location) === at
       return madeDay(day, seen.current.links.byId.has(day.id), io.makeDay)
         .then(() => io.refresh(qc, [day.id]))
-        .then(() => navigate({to: '/', search: {n: day.id}}))
-        .then(() => stayed(from) && onOpen(day.id))
+        .then(() => (here() ? navigate({to: '/', search: {n: day.id}}).then(() => latest() && stayed(from) && onOpen(day.id)) : undefined))
+        .finally(() => void flying.current--)
     }, on)()
+  }
 }
