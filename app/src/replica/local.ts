@@ -187,9 +187,20 @@ export async function trashState(id: string): Promise<'trash' | 'out' | undefine
 
 export const savedTitle = async (id: string) => (await (await db()).get('notes', id))?.title ?? ''
 
-export const keepVersion = (id: string, key: string, shown: Pick<NoteDoc, 'title' | 'body'>) => edit(id, (n, server) => keep(n, key, shown, now(), `local-${crypto.randomUUID()}`, deviceId(), server), 'adopt')
+// True when this write removed the version. False when it was already gone, because another device or tab resolved
+// it first, so the caller must not say that this press kept or dismissed it.
+const acted = (id: string, change: Edit, mode?: 'adopt') => {
+  let did = false
+  return edit(id, (n, server) => {
+    const next = change(n, server)
+    did = next !== n
+    return next
+  }, mode).then(() => did)
+}
 
-export const dismissVersion = (id: string, key: string) => edit(id, (n) => dismiss(n, key))
+export const keepVersion = (id: string, key: string, shown: Pick<NoteDoc, 'title' | 'body'>) => acted(id, (n, server) => keep(n, key, shown, now(), `local-${crypto.randomUUID()}`, deviceId(), server), 'adopt')
+
+export const dismissVersion = (id: string, key: string) => acted(id, (n) => dismiss(n, key))
 
 export async function editBody(id: string, base: Block[], after: Block[]) {
   const out = await journaled(id, {base, after})
