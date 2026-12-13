@@ -18,7 +18,7 @@ import type {World} from './world.ts'
 
 const unregister = register({tsconfig: new URL('../../tsconfig.json', import.meta.url).pathname})
 const {useMakers} = await import('./makers.ts')
-const {capturesKey, plainKey, todayKey, mapKey, opensPalette, setSingleKeys, singleKeysOn, GRACE_MS} = await import('./keys.ts')
+const {capturesKey, plainKey, todayKey, mapKey, opensPalette, setSingleKeys, singleKeysOn, forText, GRACE_MS, QUIET_MS} = await import('./keys.ts')
 const {useSingleKeys} = await import('./local-prefs.ts')
 
 const win = new Window({url: 'http://localhost/', settings: {disableCSSFileLoading: true, disableJavaScriptEvaluation: true}})
@@ -158,7 +158,9 @@ test('«Typed» right after New note, before the editor has focus, stays text: T
   assert.deepEqual(m.did, ['today'])
 })
 
-test('when New note fails, letters are shortcuts again at once', async (t) => {
+test('when New note fails, letters are shortcuts again once the typing stops', async (t) => {
+  mock.timers.enable({apis: ['setTimeout']})
+  t.after(() => mock.timers.reset())
   const m = mount(t)
   m.focus('new')
   act(() => m.seen.capture!())
@@ -166,6 +168,8 @@ test('when New note fails, letters are shortcuts again at once', async (t) => {
   m.notes[0].reject(new Error('blocked'))
   await settle()
   assert.equal(m.went.length, 0)
+  assert.equal(m.type('t'), '', 'T right after the failure, in the same typing burst, was taken as a shortcut')
+  mock.timers.tick(QUIET_MS)
   assert.equal(m.type('t'), 't')
   assert.deepEqual(m.did, ['today'])
 })
@@ -364,6 +368,104 @@ test('the note opened but focus never landed: after the grace time, the kept let
   mock.timers.tick(GRACE_MS)
   await m.land(m.ids[0])
   assert.equal(m.editor('title').value, '')
+})
+
+// After a failed open, the person is still typing what they meant for that note. Seen on the Air at 7d22957: storage
+// full, New note, «Typed» typed fast; the note failed, the next T opened Today and «yped» went into today's note. Until
+// the typing stops (QUIET_MS with no key, each key starting the wait again) or focus moves, letters and map keys are
+// not shortcuts and are discarded. Fake clock: the quiet wait is a setTimeout.
+const full = () => Object.assign(new Error('The quota has been exceeded.'), {name: 'QuotaExceededError'})
+const discarded = (key: string) => {
+  const e = new win.KeyboardEvent('keydown', {key, bubbles: true, cancelable: true})
+  act(() => void (document.activeElement ?? document.body).dispatchEvent(e as unknown as Event))
+  return e.defaultPrevented
+}
+
+test('storage full: New note, then «Typed» fast: Today does not open, nothing is typed anywhere, and the failure shows', async (t) => {
+  clocked(t)
+  const m = mount(t)
+  m.focus('new')
+  act(() => m.seen.capture!())
+  assert.equal(m.type('T'), '')
+  m.notes[0].reject(full())
+  await settle()
+  assert.deepEqual(m.went, [])
+  assert.match(document.querySelector('[data-testid="make-failed"]')?.textContent ?? '', /Couldn’t make a new note: this device is out of storage/)
+  assert.equal(m.type('yped'), '', 'a letter typed after the failure, in the same burst, was taken as a shortcut')
+  assert.equal(m.type('Tm/n+0'), '', 'T, M, /, N or a map key was taken as a shortcut in the same burst')
+  assert.ok(discarded('x'), 'a letter in the same burst was not discarded')
+  assert.deepEqual(m.did, [])
+  assert.equal(m.days.length, 0, 'Today opened on the letters meant for the note that failed')
+  assert.equal(m.notes.length, 1)
+  assert.equal((document.getElementById('title') as HTMLInputElement).value, '')
+  assert.match(document.querySelector('[data-testid="make-failed"]')?.textContent ?? '', /out of storage/, 'the failure line went away')
+})
+
+test('Today fails to open: «oday» typed after it does not open Today again or make a note', async (t) => {
+  clocked(t)
+  const m = mount(t)
+  m.focus('row')
+  assert.equal(m.type('T'), 'T')
+  m.days[0].reject(full())
+  await settle()
+  assert.equal(m.type('oday Tn'), '')
+  assert.deepEqual(m.did, ['today'])
+  assert.equal(m.days.length + m.notes.length, 1)
+})
+
+test('after a failed open, T opens Today again once no key has been typed for the quiet time; each key starts it again', async (t) => {
+  clocked(t)
+  const m = mount(t)
+  m.focus('new')
+  act(() => m.seen.capture!())
+  m.notes[0].reject(full())
+  await settle()
+  mock.timers.tick(QUIET_MS - 1)
+  assert.ok(forText(document.activeElement), 'the stand-down ended before the quiet time')
+  mock.timers.tick(1)
+  assert.ok(!forText(document.activeElement), 'no key for the quiet time, and letters are still not shortcuts')
+
+  act(() => m.seen.capture!())
+  m.notes[1].reject(full())
+  await settle()
+  mock.timers.tick(QUIET_MS - 1)
+  assert.equal(m.type('e'), '')
+  mock.timers.tick(QUIET_MS - 1)
+  assert.ok(forText(document.activeElement), 'the quiet wait did not start again on a key')
+  mock.timers.tick(1)
+  assert.ok(!forText(document.activeElement))
+  assert.equal(m.type('T'), 'T')
+  assert.deepEqual(m.did, ['today'])
+  assert.equal(m.days.length, 1)
+})
+
+test('after a failed open, moving focus ends the stand-down at once', async (t) => {
+  clocked(t)
+  const m = mount(t)
+  m.focus('new')
+  act(() => m.seen.capture!())
+  m.notes[0].reject(full())
+  await settle()
+  assert.equal(m.type('x'), '')
+  m.focus('row')
+  assert.equal(m.type('t'), 't')
+  assert.deepEqual(m.did, ['today'])
+})
+
+test('after a failed open, ⌘N / Ctrl+N still makes a note, and letters after it are kept for that note', async (t) => {
+  clocked(t)
+  const m = mount(t)
+  m.focus('new')
+  act(() => m.seen.capture!())
+  m.notes[0].reject(full())
+  await settle()
+  assert.equal(m.type('n', mod()), 'n')
+  assert.equal(m.notes.length, 2)
+  assert.equal(m.type('Hi'), '')
+  m.notes[1].resolve()
+  await settle()
+  await m.land(m.ids[1])
+  assert.equal(m.editor('title').value, 'Hi')
 })
 
 // Single-key shortcuts can be turned off (WCAG 2.1.4 (a)). Off, no plain letter or map key does anything; ⌘ and Ctrl

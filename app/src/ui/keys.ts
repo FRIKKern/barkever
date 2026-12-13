@@ -12,12 +12,20 @@ export const typingIn = (t: EventTarget | null) => t instanceof HTMLElement && (
 // note being opened (its title, or its text for Today). They are dropped if the note does not open, if focus lands
 // anywhere else, if the person clicks or taps during the wait, or when the grace time runs out. Keys with ⌘, Ctrl or
 // Option, and keys that are part of an IME composition, are not kept.
+//
+// When the note does not open (storage full, say), the person is most likely still typing what they meant for it. Seen
+// on the Air: «Typed» after New note with storage full, the note failed, and the next T opened Today and «yped» went
+// into today's note. So after a failed open, letters and map keys stay text until the typing stops: QUIET_MS with no key
+// (each key starts the wait again), or until focus moves. Printable keys typed then are discarded, not kept.
 export const GRACE_MS = 1500
+export const QUIET_MS = 1500
 let waiting: object | undefined
 let grace: ReturnType<typeof setTimeout> | undefined
 let kept: string[] = []
 let keeping = false
 let into = ''
+let holding = false
+let quiet: ReturnType<typeof setTimeout> | undefined
 
 const editable = (t: EventTarget | null): t is HTMLElement =>
   t instanceof HTMLElement && (t.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(t.tagName) && !(t as HTMLInputElement).readOnly && !(t as HTMLInputElement).disabled))
@@ -55,10 +63,30 @@ const landedIn = (e: FocusEvent) => {
   if (text && ours) queueMicrotask(() => typeAt(el, text))
 }
 
+// A key in the stand-down after a failed open: the quiet wait starts again, and a printable key is discarded.
+const hush = (e: KeyboardEvent) => {
+  clearTimeout(quiet)
+  quiet = setTimeout(stop, QUIET_MS)
+  if (!e.defaultPrevented && !typingIn(e.target) && printable(e)) e.preventDefault()
+}
+
+const standDown = () => {
+  stop()
+  holding = true
+  quiet = setTimeout(stop, QUIET_MS)
+  document.addEventListener('focusin', stop, true)
+  window.addEventListener('keydown', hush)
+}
+
 const stop = () => {
   waiting = undefined
+  holding = false
   clearTimeout(grace)
+  clearTimeout(quiet)
+  grace = quiet = undefined
   drop()
+  document.removeEventListener('focusin', stop, true)
+  window.removeEventListener('keydown', hush)
   document.removeEventListener('focusin', landedIn, true)
   document.removeEventListener('pointerdown', drop, true)
   document.removeEventListener('mousedown', drop, true)
@@ -78,14 +106,15 @@ export function textComing(id: string): (opened: boolean) => void {
   window.addEventListener('keydown', keep)
   return (opened) => {
     if (waiting !== mine) return
-    if (!opened) return stop()
+    if (!opened) return standDown()
     clearTimeout(grace)
     grace = setTimeout(() => waiting === mine && stop(), GRACE_MS)
   }
 }
 
-// Keys here are text, not shortcuts: focus is in a text field, or on its way to one.
-export const forText = (t: EventTarget | null) => !!waiting || typingIn(t)
+// Keys here are text, not shortcuts: focus is in a text field, on its way to one, or the person is still typing what
+// they meant for a note that did not open.
+export const forText = (t: EventTarget | null) => !!waiting || holding || typingIn(t)
 
 // Single-key shortcuts can be turned off in the sidebar (WCAG 2.1.4). Off, a plain letter or map key does nothing;
 // shortcuts with ⌘ or Ctrl stay.
