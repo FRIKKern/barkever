@@ -492,6 +492,13 @@ async function routerPage(at: string) {
       this.dispatchEvent(new window.Event('scroll') as unknown as Event)
     },
   })
+  // Like a browser: focus() scrolls the focused title into view before focusin fires, unless preventScroll. The title is at the top.
+  const area = window.HTMLTextAreaElement.prototype as unknown as {focus: (options?: FocusOptions) => void}
+  area.focus = function (this: HTMLTextAreaElement, options?: FocusOptions) {
+    const port = this.closest('.ed-scroll')
+    if (!options?.preventScroll && port) port.scrollTop = 0
+    ;(window.HTMLElement.prototype.focus as unknown as (o?: FocusOptions) => void).call(this, options)
+  }
   function Note({id, focusTitle}: {id: string; focusTitle: boolean}) {
     const main = useRef<HTMLElement>(null)
     const title = useRef<HTMLTextAreaElement>(null)
@@ -548,11 +555,19 @@ async function routerPage(at: string) {
     await act(async () => void row(id).dispatchEvent(new window.MouseEvent('click', {button: 0, bubbles: true, cancelable: true}) as unknown as Event))
     await settle()
   }
+  // Escape from the body of the note to its row, as the Editor does: a key pressed in the note, then focus on the row.
+  const escape = (id: string) => {
+    const blocks = document.querySelector('.blocks') as unknown as HTMLElement
+    blocks.focus()
+    blocks.dispatchEvent(new window.KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}) as unknown as Event)
+    row(id).focus()
+  }
   const close = async () => {
     await act(async () => root.unmount())
+    delete (area as {focus?: unknown}).focus
     if (before) Object.defineProperty(proto, 'scrollTop', before)
   }
-  return {port, title, read, enter, click, close, href: () => router.state.location.href}
+  return {port, title, read, enter, escape, click, close, href: () => router.state.location.href}
 }
 
 test('Air 5, with the router: you read note a down to 3924, then Enter on the row of b (saved at 1000): b opens at its focused title', async () => {
@@ -582,5 +597,20 @@ test('with the router: a click on the row of b (saved at 4230), coming from a re
   await r.click('b')
   assert.equal(r.href(), '/?n=b')
   assert.deepEqual({focused: has(r.title()), top: String(r.port().scrollTop)}, {focused: false, top: '4230'})
+  await r.close()
+})
+
+test('Air 5c, with the router: a opens at its place 7521, Escape to its row and Enter put it at the title; b, then a again: a is back at 7521', async () => {
+  remember('a', 7521)
+  const r = await routerPage('/?n=b')
+  await r.click('a')
+  assert.equal(String(r.port().scrollTop), '7521')
+  r.escape('a')
+  await r.enter('a')
+  assert.deepEqual({focused: has(r.title()), top: String(r.port().scrollTop)}, {focused: true, top: '0'})
+  await r.click('b')
+  assert.equal(String(placeOf('a')), '7521', 'the title focus did not take 0 as the place')
+  await r.click('a')
+  assert.deepEqual({focused: has(r.title()), top: String(r.port().scrollTop)}, {focused: false, top: '7521'})
   await r.close()
 })

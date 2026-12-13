@@ -46,7 +46,9 @@ export function openAtTitle(editor: HTMLElement | null, title: HTMLElement | nul
   if (!editor || !title) return
   const at = document.activeElement
   if (at && at !== title && editor.contains(at)) return
-  byApp(() => title.focus())
+  // No scroll from the focus itself: a browser scrolls a focused element into view before focusin fires, so the note would read
+  // its place as 0 there and forget it (the Air, 5c). The top is set just below, after the place was kept.
+  byApp(() => title.focus({preventScroll: true}))
   const port = viewportOf(editor)
   if (port) port.scrollTop = 0
 }
