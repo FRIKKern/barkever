@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {test, type TestContext} from 'node:test'
 import {requestHandler} from '@tanstack/react-start/server'
 import {seal} from './seal.ts'
-import {FILE, openSignedOut} from './signed-out.ts'
+import {FILE, openSignedOut, SKEW_S} from './signed-out.ts'
 
 registerHooks({
   resolve: (specifier, context, next) => next(/^\.\/[a-z-]+$/.test(specifier) ? `${specifier}.ts` : specifier, context),
@@ -181,3 +181,143 @@ for (const [what, spoil] of [
     noSecrets(readFileSync(file, 'utf8') + logged.join('\n'), earlier)
   })
 }
+
+for (const when of ['at server start', 'only at the first sign-in'] as const) {
+  test(`with a corrupt signed-out list opened ${when}, a sign-in as the first request after a restart gives a cookie that is accepted next`, async (t) => {
+    const {dir, logged} = world(t, async (path) => (path === '/v1/auth/login' ? Response.json({token: TOKEN, user: {email: EMAIL}}) : new Response(null, {status: 204})))
+    const file = join(dir, FILE)
+    writeFileSync(file, '{"v":1,"before":0,"hashes":{"x":')
+    const earlier = sealed()
+    if (when !== 'at server start') delete process.env.BARKEVER_DATA_DIR
+    const s = await boot()
+    assert.equal(logged.some((l) => /could not be read/.test(l)), when === 'at server start', 'the list is opened at server start only when the data dir is set then')
+    process.env.BARKEVER_DATA_DIR = dir
+    const fresh = setCookie(await run(() => s.signIn({email: EMAIL, password: 'fixture-password'})))!
+    assert.ok(fresh)
+    assert.equal((await who(s, fresh))?.email, EMAIL)
+    assert.equal(await who(s, earlier), null)
+    const restarted = await boot()
+    assert.equal((await who(restarted, fresh))?.email, EMAIL)
+    assert.equal(await who(restarted, earlier), null)
+    assert.ok(logged.some((line) => /signed-out list could not be read \(SyntaxError\)/.test(line)), logged.join('\n'))
+    assert.equal(statSync(file).mode & 0o777, 0o600)
+    noSecrets(readFileSync(file, 'utf8') + logged.join('\n'), earlier, fresh)
+  })
+}
+
+const signsIn: Upstream = async (path) => (path === '/v1/auth/login' ? Response.json({token: TOKEN, user: {email: EMAIL}}) : new Response(null, {status: 204}))
+const FROZEN = Date.UTC(2026, 11, 13, 12)
+const DAY_MS = 24 * 60 * 60 * 1000
+const iso = (seconds: number) => new Date(seconds * 1000).toISOString()
+const savedCutoff = (file: string) => iso(JSON.parse(readFileSync(file, 'utf8')).before)
+const clampLines = (logged: string[]) => logged.filter((line) => /ahead of this server's clock/.test(line))
+const refusedLines = (logged: string[]) => logged.filter((line) => /refused by the signed-out cutoff/.test(line))
+
+test('a cutoff left by a clock that ran ahead, but within the skew allowance, never stretches a new session past its normal life: that cookie is refused instead', async (t) => {
+  const {dir} = world(t, signsIn)
+  t.mock.timers.enable({apis: ['Date'], now: FROZEN})
+  writeFileSync(join(dir, FILE), JSON.stringify({v: 1, before: now() + MAX_AGE + SKEW_S, hashes: {}}), {mode: 0o600})
+  const s = await boot()
+  const fresh = setCookie(await run(() => s.signIn({email: EMAIL, password: 'fixture-password'})))!
+  assert.ok(fresh)
+  assert.equal(await who(s, fresh), null)
+})
+
+test('a cutoff saved while the clock ran 30 days ahead is clamped in memory when the list loads: a new sign-in works, also after a restart, an earlier session stays refused, the file keeps the saved cutoff, and it is logged once per start without secrets', async (t) => {
+  const {dir, logged} = world(t, signsIn)
+  t.mock.timers.enable({apis: ['Date'], now: FROZEN})
+  const file = join(dir, FILE)
+  writeFileSync(file, '{"v":1,"before":0,"hashes":{"x":')
+  const earlier = sealed()
+  const ahead = FROZEN + 30 * DAY_MS
+  openSignedOut(dir, MAX_AGE, () => ahead)
+  const original = readFileSync(file, 'utf8')
+  assert.equal(savedCutoff(file), iso(ahead / 1000 + MAX_AGE), 'the corrupt list is rewritten with the cutoff of a clock 30 days ahead')
+  const signIn = (s: SessionModule) => run(() => s.signIn({email: EMAIL, password: 'fixture-password'}))
+  const s = await boot()
+  assert.equal(readFileSync(file, 'utf8'), original, 'the clamp is never saved')
+  const fresh = setCookie(await signIn(s))!
+  assert.equal((await who(s, fresh))?.email, EMAIL)
+  assert.equal(await who(s, earlier), null)
+  assert.equal(await who(s, earlier), null)
+  const restarted = await boot()
+  assert.equal((await who(restarted, fresh))?.email, EMAIL)
+  assert.equal(await who(restarted, earlier), null)
+  assert.equal(readFileSync(file, 'utf8'), original, 'a restart leaves the saved cutoff alone')
+  assert.equal(clampLines(logged).length === 2, true, `one clamp line per server start\n${logged.join('\n')}`)
+  for (const line of clampLines(logged)) {
+    assert.equal(line.includes(`${iso(ahead / 1000 + MAX_AGE)} was more than ${SKEW_S} s ahead`), true)
+    assert.equal(line.includes(`${iso(now() + MAX_AGE)} is used in memory`), true)
+  }
+  assert.equal(refusedLines(logged).length === 2, true, 'one refusal line per server start')
+
+  // An hour later the lockout is still fixed after a restart: a new sign-in is accepted and the file is unchanged. A session
+  // issued under the clamp of the run before is refused now (documented residual: the clamp is set again at each start).
+  t.mock.timers.setTime(FROZEN + 60 * 60 * 1000)
+  const later = await boot()
+  const again = setCookie(await signIn(later))!
+  assert.equal((await who(later, again))?.email, EMAIL)
+  assert.equal(await who(later, fresh), null)
+  assert.equal(await who(later, earlier), null)
+  assert.equal(readFileSync(file, 'utf8'), original)
+  assert.equal(clampLines(logged).length === 3, true)
+  assert.equal(statSync(file).mode & 0o777, 0o600)
+  noSecrets(readFileSync(file, 'utf8') + logged.join('\n'), earlier, fresh, again)
+})
+
+test('a clock that steps back two days after detection lets a cookie from the day before detection through only while it is behind: once the clock is fixed it is refused again, also after a restart', async (t) => {
+  const {dir, logged} = world(t, signsIn)
+  t.mock.timers.enable({apis: ['Date'], now: FROZEN})
+  const file = join(dir, FILE)
+  writeFileSync(file, '{"v":1,"before":0,"hashes":{"x":')
+  const dayBefore = sealed(FROZEN / 1000 - DAY_MS / 1000 + MAX_AGE)
+  const s = await boot()
+  assert.equal(savedCutoff(file), iso(FROZEN / 1000 + MAX_AGE), 'detection with an honest clock saves now + MAX_AGE')
+  const original = readFileSync(file, 'utf8')
+  assert.equal(await who(s, dayBefore), null)
+
+  t.mock.timers.setTime(FROZEN - 2 * DAY_MS)
+  assert.equal((await who(s, dayBefore))?.email, EMAIL, 'documented residual: accepted while the clock runs behind')
+  assert.equal((await who(s, dayBefore))?.email, EMAIL)
+  assert.equal(readFileSync(file, 'utf8'), original, 'the clamp is never saved')
+
+  t.mock.timers.setTime(FROZEN)
+  assert.equal(await who(s, dayBefore), null, 'the clock is fixed: the saved cutoff applies again')
+  assert.equal(await who(await boot(), dayBefore), null, 'and it still does after a restart')
+  assert.equal(readFileSync(file, 'utf8'), original)
+  assert.equal(clampLines(logged).length === 1, true, `the clamp is logged once in the run where it fired\n${logged.join('\n')}`)
+  assert.equal(statSync(file).mode & 0o777, 0o600)
+  noSecrets(readFileSync(file, 'utf8') + logged.join('\n'), dayBefore)
+})
+
+test('a cutoff within the skew allowance is left alone, and one past it is clamped in memory before it is used, in the same process, without saving the clamp', (t) => {
+  const {dir, logged} = world(t)
+  const file = join(dir, FILE)
+  const at = FROZEN / 1000
+  writeFileSync(file, JSON.stringify({v: 1, before: at + MAX_AGE + SKEW_S, hashes: {}}), {mode: 0o600})
+  const kept = openSignedOut(dir, MAX_AGE, () => FROZEN)
+  assert.equal(iso(kept.cutoff()), iso(at + MAX_AGE + SKEW_S))
+  assert.equal(savedCutoff(file), iso(at + MAX_AGE + SKEW_S))
+  assert.equal(kept.refuses('v1.issued-now', at + MAX_AGE), true)
+  assert.equal(clampLines(logged).length === 0, true)
+
+  let clock = FROZEN + 30 * DAY_MS
+  writeFileSync(file, 'not a list')
+  const live = openSignedOut(dir, MAX_AGE, () => clock)
+  const ahead = savedCutoff(file)
+  assert.equal(ahead, iso(at + 30 * DAY_MS / 1000 + MAX_AGE))
+  clock = FROZEN
+  assert.equal(live.refuses('v1.issued-before-detection', at + MAX_AGE - 60), true)
+  assert.equal(live.refuses('v1.issued-after-clamp', at + MAX_AGE + 1), false)
+  assert.equal(iso(live.cutoff()), iso(at + MAX_AGE))
+  assert.equal(savedCutoff(file), ahead, 'after a clamp the file still holds the original cutoff')
+  clock += 60 * 60 * 1000
+  assert.equal(live.refuses('v1.issued-after-clamp', at + MAX_AGE + 1), false, 'within one run the clamp holds still')
+  live.add('v1.signed-out-under-clamp', at + MAX_AGE + 2)
+  assert.equal(live.refuses('v1.signed-out-under-clamp', at + MAX_AGE + 2), true)
+  assert.equal(savedCutoff(file), ahead, 'a save for another reason keeps the original cutoff')
+  clock = FROZEN - DAY_MS
+  assert.equal(iso(live.cutoff()), iso(at - DAY_MS / 1000 + MAX_AGE), 'a further step back lowers the clamp again')
+  assert.equal(clampLines(logged).length === 1, true, logged.join('\n'))
+  noSecrets(readFileSync(file, 'utf8') + logged.join('\n'))
+})
