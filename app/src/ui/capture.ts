@@ -4,17 +4,15 @@ import {useNavigate} from '@tanstack/react-router'
 import {refresh} from '../lib/library'
 import {landing, type Search} from '../lib/scope'
 import {createNote} from '../replica/local'
-import {attempt, once, type Made} from './made'
+import {attempt, once, type Io, type Made} from './made'
 import type {World} from './world'
-
-type Io = {createNote: typeof createNote; refresh: typeof refresh}
 
 const stayed = (from: Element | null) => {
   const now = document.activeElement
   return !now || now === document.body || now === from
 }
 
-export function useCapture(w: World, s: Search, on: Made, io: Io = {createNote, refresh}) {
+export function useCapture(w: World, s: Search, on: Made, io: Pick<Io, 'createNote' | 'refresh'> = {createNote, refresh}) {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const making = useRef(false)
