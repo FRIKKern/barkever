@@ -43,23 +43,26 @@ const world: World = {
   tasks: {columns: [], open: 0, done: 0, lists: 0}, perNotebook: new Map(), tags: [],
 }
 
-function mount() {
+function mount(at = '/') {
   document.body.innerHTML = '<button id="new">New note</button><input id="search" />'
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
-  const router = createRouter({routeTree: createRootRoute(), history: createMemoryHistory()})
+  const router = createRouter({routeTree: createRootRoute(), history: createMemoryHistory({initialEntries: [at]})})
   const opened: string[] = []
   router.navigate = (async (o: {search?: {n?: string}}) => void opened.push(o.search?.n ?? '')) as typeof router.navigate
   const writes: {id: string; d: ReturnType<typeof deferred>}[] = []
   const refreshes: ReturnType<typeof deferred>[] = []
+  const refreshed: string[] = []
+  const done: string[] = []
   const io = {
     createNote: (n: {id: string}) => {
       const d = deferred()
       writes.push({id: n.id, d})
       return d.promise
     },
-    refresh: async () => {
+    refresh: async (_qc: unknown, ids: string[]) => {
+      refreshed.push(...ids)
       const d = refreshes.shift()
       if (d) await d.promise
     },
@@ -69,7 +72,8 @@ function mount() {
     const [, tick] = useState(0)
     seen.rerender = () => tick((t) => t + 1)
     const making = useMaking(() => {})
-    seen.capture = useCapture(world, {}, making.made('note'), io)
+    const made = making.made('note')
+    seen.capture = useCapture(world, {}, {done: (n?: number) => (done.push('made'), made.done(n)), fail: made.fail}, io)
     return making.notice as ReactNode
   }
   act(() => root.render(createElement(QueryClientProvider, {client: new QueryClient()}, createElement(RouterContextProvider, {router, children: createElement(Harness)}))))
@@ -81,7 +85,9 @@ function mount() {
   const line = () => q('make-failed')?.querySelector('.t')?.textContent ?? ''
   const heard = () => document.getElementById('heard')?.textContent ?? ''
   const unmount = () => act(() => root.unmount())
-  return {writes, refreshes, opened, press, q, line, heard, unmount}
+  // Where the person goes while the note is being made: the URL changes the way M or a notebook in the sidebar changes it.
+  const go = (to: string) => act(() => router.history.push(to))
+  return {writes, refreshes, refreshed, done, opened, press, q, line, heard, unmount, go}
 }
 
 test('(d) two fast presses of New note while the first is still being made write one note and open it once', async () => {
@@ -264,6 +270,50 @@ test('(e) a create that lands after you moved focus elsewhere leaves focus there
   await settle()
   assert.deepEqual(m.opened, [])
   assert.equal(document.activeElement === search, true)
+  m.unmount()
+  await settle()
+})
+
+test('(e) New note by N, then M for the map before the note lands: the note is made and said once, nothing opens, focus stays', async () => {
+  const m = mount('/')
+  m.press()
+  m.go('/?view=map')
+  m.writes[0].d.resolve()
+  await settle()
+  assert.equal(m.opened.join(','), '', 'landing pulled the person out of the map')
+  assert.equal(m.refreshed.join(','), m.writes[0].id, 'the note was not read back into its list')
+  assert.equal(m.done.join(','), 'made', 'the note was not said to be made exactly once')
+  assert.equal(m.line() + m.heard(), '', 'a made note said it failed')
+  assert.equal(document.activeElement === document.body, true, 'focus was moved')
+  m.unmount()
+  await settle()
+})
+
+for (const [scope, from, to] of [['notebook', '/?nb=inbox', '/?nb=work'], ['tag', '/?tag=x', '/?tag=y']])
+test(`(e) New note by the button, then another ${scope} before the note lands: nothing opens`, async () => {
+  const m = mount(from)
+  const button = document.getElementById('new')!
+  button.focus()
+  m.press()
+  button.remove()
+  m.go(to)
+  m.writes[0].d.resolve()
+  await settle()
+  assert.equal(document.activeElement === document.body, true, 'the press did not leave focus on the page body')
+  assert.equal(m.opened.join(','), '', `landing pulled the person out of the ${scope} they went to`)
+  assert.equal(m.done.join(','), 'made')
+  m.unmount()
+  await settle()
+})
+
+test('New note that lands while the person is still on the same view and scope opens it as before', async () => {
+  const m = mount('/?nb=inbox&tag=x')
+  document.getElementById('new')!.focus()
+  m.press()
+  m.writes[0].d.resolve()
+  await settle()
+  assert.equal(m.opened.join(','), m.writes[0].id)
+  assert.equal(m.done.join(','), 'made')
   m.unmount()
   await settle()
 })

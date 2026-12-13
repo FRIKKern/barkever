@@ -1,9 +1,10 @@
 import {useEffect, useRef} from 'react'
 import {useQueryClient} from '@tanstack/react-query'
-import {useNavigate} from '@tanstack/react-router'
+import {useNavigate, useRouter} from '@tanstack/react-router'
 import {refresh} from '../lib/library'
 import {landing, type Search} from '../lib/scope'
 import {createNote} from '../replica/local'
+import {textComing} from './keys'
 import {attempt, once, type Io, type Made} from './made'
 import type {World} from './world'
 
@@ -12,9 +13,17 @@ const stayed = (from: Element | null) => {
   return !now || now === document.body || now === from
 }
 
+// The view and scope the person is on: the path, and the map/tasks/trash view, notebook and tag in the search. Read from
+// the URL itself, so a move that is still loading (M, a notebook in the sidebar) already counts.
+const route = ({pathname, search}: {pathname: string; search: string}) => {
+  const q = new URLSearchParams(search)
+  return JSON.stringify([pathname, q.get('view'), q.get('nb'), q.get('tag')])
+}
+
 export function useCapture(w: World, s: Search, on: Made, io: Pick<Io, 'createNote' | 'refresh'> = {createNote, refresh}) {
   const qc = useQueryClient()
   const navigate = useNavigate()
+  const router = useRouter()
   const making = useRef(false)
   const live = useRef(true)
   useEffect(() => {
@@ -37,10 +46,16 @@ export function useCapture(w: World, s: Search, on: Made, io: Pick<Io, 'createNo
     attempt(() => {
       making.current = true
       const from = document.activeElement
+      const at = route(router.history.location)
+      // If the person moved to another view or scope while the note was being made (M for the map, a notebook, a tag),
+      // the note is still made and listed, but opening it would pull them back out of where they went.
+      const here = () => live.current && stayed(from) && route(router.history.location) === at
+      const landed = textComing(id)
+      let opened = false
       return write()
         .then(() => io.refresh(qc, [id]))
-        .then(() => (live.current && stayed(from) ? navigate({to: '/', search: {...spot.search, n: id}}) : undefined))
-        .finally(() => (making.current = false))
+        .then(() => (here() ? ((opened = true), navigate({to: '/', search: {...spot.search, n: id}})) : undefined))
+        .finally(() => ((making.current = false), landed(opened)))
     }, heard)()
   }
 }

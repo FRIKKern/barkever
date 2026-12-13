@@ -7,24 +7,11 @@ import {stepTags, type TagStep} from '../replica/organize'
 import {lockedIn} from '../replica/malformed'
 import {hear, heardRegion} from './heard'
 import type {World} from './world'
+import {NotebookChoice, type MoveWrite} from './NotebookChoice'
 
-export function NotebookPick({w, note}: {w: World; note: Note}) {
-  const {shelf} = w
-  const options = shelf.roots.flatMap((nb) => [nb, ...shelf.children(nb.id)])
-  const placed = !!note.notebook && shelf.byId.has(note.notebook)
-  return (
-    <label className="nbchip pick" title="Move to notebook">
-      <span className="dot" style={{background: shelf.colour(note.notebook)}} />
-      <select value={note.notebook ?? ''} disabled={lockedIn(note, 'notebook')} onChange={(e) => void recorded(note.id, moveNote(note.id, note.notebook, e.target.value))} aria-label="Notebook" data-testid="notebook-pick">
-        {!placed && <option value={note.notebook ?? ''}>No notebook</option>}
-        {options.map((nb) => (
-          <option key={nb.id} value={nb.id}>
-            {shelf.path(nb.id).join(' › ')}
-          </option>
-        ))}
-      </select>
-    </label>
-  )
+export function NotebookPick({w, note, write}: {w: World; note: Note; write?: MoveWrite}) {
+  const id = note.id
+  return <NotebookChoice key={id} w={w} note={note} write={write ?? ((from, to) => recorded(id, moveNote(id, from, to).then(() => true as const)))} />
 }
 
 type Failed = {step: TagStep; tag: string; n: number}
