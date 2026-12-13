@@ -26,9 +26,9 @@ async function seenByBoth(writer: string, reader: string) {
 }
 
 async function signIn(page: Page, password: string) {
-  await page.getByLabel('Email').fill(ACCOUNT.email)
-  await page.getByLabel('Password').fill(password)
-  await page.getByRole('button', {name: 'Sign in'}).click()
+  await page.getByLabel('Email', {exact: true}).fill(ACCOUNT.email)
+  await page.getByLabel('Password', {exact: true}).fill(password)
+  await page.getByRole('button', {name: 'Sign in', exact: true}).click()
 }
 
 test.describe('signed out', () => {
@@ -45,7 +45,7 @@ test.describe('signed out', () => {
 
     await signIn(page, 'not-the-password')
     await expect(page.getByRole('alert')).toHaveText('That email and password don’t match.')
-    await expect(page.getByLabel('Password')).toHaveValue('')
+    await expect(page.getByLabel('Password', {exact: true})).toHaveValue('')
     await expect(page).toHaveURL(/\/sign-in/)
 
     await signIn(page, ACCOUNT.password)
