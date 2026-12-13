@@ -73,6 +73,8 @@ const RAIL = css('shell.css', '.rail', 'background')
 const ROW_HOVER = css('list.css', '.row:hover', 'background')
 const ROW_SEL = css('list.css', '.row.sel', 'background')
 const ROWS = [LIST, ROW_HOVER, ROW_SEL]
+// The note's own text fields. Each sets outline: 0 and must show the ring again on focus.
+const EDITABLE = ['.doc-title', '.held', 'bp-paper-canvas .ProseMirror[contenteditable]']
 const NOTEBOOKS = Object.keys(tokens.light).filter((k) => k.startsWith('nb-'))
 
 export const PAIRS: Pair[] = [
@@ -123,6 +125,8 @@ export const PAIRS: Pair[] = [
     [SIDEBAR, LIST, EDITOR, RAIL, 'c-raised', 'c-bg', 'c-hover', ROW_SEL, 'c-warn-bg', 'c-accent-soft'],
     'focus ring',
   ),
+  // The title and body put the ring back over their own outline: 0; it sits on the editor ground.
+  ...EDITABLE.flatMap((e) => part(css('editor.css', `${e}:focus-visible`, 'outline'), [EDITOR], `focus ring on ${e}`)),
   ...part(css('list.css', '.search:focus-within', 'border-color'), [css('list.css', '.search', 'background')], 'search focus border'),
   ...part(css('editor.css', '.blocks .cb', 'border'), [css('editor.css', '.blocks .cb', 'background')], 'checkbox edge'),
   ...part(css('board.css', '.tk .cb i', 'border'), [css('board.css', '.tk .cb i', 'background')], 'task box edge'),
@@ -181,6 +185,28 @@ test('the reader finds rules, tokens and opacity, and throws on what it cannot r
 test('every listed text pair reaches 4.5:1 and every UI pair 3:1, in light and dark (WCAG 1.4.3, 1.4.11)', () => {
   assert.ok(PAIRS.length > 100)
   assert.deepEqual(shortfalls(PAIRS), [])
+})
+
+// WCAG 2.4.7: a focused field shows where focus is. An outline or box-shadow, never a border, so focus moves nothing.
+export function focusRing(css: string, selector: string): string[] {
+  const decls = Object.assign({}, ...rules(css).filter((r) => r.selectors.includes(`${selector}:focus-visible`)).map((r) => r.decls))
+  const width = (v: string | undefined) => (!v || /^(0|none)\b/.test(v) ? 0 : Number(v.match(/^(\d+(?:\.\d+)?)px\b/)?.[1] ?? 0))
+  const shadow = decls['box-shadow'] && decls['box-shadow'] !== 'none'
+  const out = width(decls.outline) >= 2 || shadow ? [] : [`${selector}:focus-visible has no outline of 2px or more and no box-shadow`]
+  return [...out, ...Object.keys(decls).filter((k) => k.startsWith('border') && k !== 'border-radius').map((k) => `${selector}:focus-visible sets ${k}, which moves the text`)]
+}
+
+test('the focus check needs a 2px outline or a box-shadow, and no border', () => {
+  assert.deepEqual(focusRing('.a:focus-visible { outline: 2px solid var(--c-accent) }', '.a'), [])
+  assert.deepEqual(focusRing('.a:focus-visible { box-shadow: 0 0 0 2px var(--c-accent) }', '.a'), [])
+  assert.equal(focusRing('.a { outline: 0 }', '.a').length, 1)
+  assert.equal(focusRing('.a:focus-visible { outline: 0 }', '.a').length, 1)
+  assert.equal(focusRing('.a:focus-visible { outline: 1px solid var(--c-accent) }', '.a').length, 1)
+  assert.equal(focusRing('.a:focus-visible { outline: 2px solid var(--c-accent); border: 1px solid var(--c-accent) }', '.a').length, 1)
+})
+
+test('the title, the held body and the body editor show the focus ring (WCAG 2.4.7)', () => {
+  assert.deepEqual(EDITABLE.flatMap((e) => focusRing(sheet('editor.css'), e)), [])
 })
 
 test('no text is faded with opacity; dimmed labels change colour instead', () => {
