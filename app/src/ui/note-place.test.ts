@@ -897,6 +897,25 @@ test('Air 6: a keyboard open of a note with a place, the editor still loading: i
   assert.equal(String(placeOf('a')), '1200', 'where you read last, not the stale 4000')
 })
 
+test('Air 6: you scroll before the place landed, then Escape and Enter: the place not landed is dropped, and the late swap does not pull you to it', async () => {
+  remember('a', 4230)
+  const p = page(1000)
+  const kept = keepPlace(p.editor, 'a', true)
+  assert.equal(String(p.view.top), '500', 'the read-only copy is short: clamped, 4230 not landed yet')
+  p.wheel(200)
+  openAtTitle(p.editor, p.title)
+  assert.deepEqual({scroller: has(p.port), top: String(p.view.top), place: String(placeOf('a'))}, {scroller: true, top: '200', place: '200'})
+  const writes = p.view.writes
+  p.view.height = 6000
+  resize()
+  await p.goLive()
+  resize()
+  assert.deepEqual({top: String(p.view.top), writes: p.view.writes}, {top: '200', writes}, 'no pull to the old 4230 after the await')
+  assert.equal(String(placeOf('a')), '200')
+  kept.stop()
+  assert.equal(String(placeOf('a')), '200', 'the place matches what you see')
+})
+
 test('Air 6: you leave a keyboard-opened note before it loaded: no write from the note that left, and its place stands', async () => {
   remember('a', 4000)
   const p = page(1000)

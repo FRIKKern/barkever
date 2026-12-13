@@ -117,7 +117,9 @@ export function keepPlace(editor: HTMLElement, id: string, restore: boolean): Pl
   const yours = (target: EventTarget | null) => target instanceof Node && (editor.contains(target) || target === viewport())
   const takeOver = (event: Event) => {
     if (!yours(event.target)) return
-    if (event.type !== 'focusin' || !appFocus) return void (touched = true)
+    // You took over (scroll, press, key or your own focus): a place not yet landed is dropped with it, so nothing that runs later
+    // (the editor going live, a resize, Escape and Enter clearing touched) can pull you back to it.
+    if (event.type !== 'focusin' || !appFocus) return void ((touched = true), (want = undefined))
     // The app focused the note's own scroller (a keyboard open of a note with a place): the place keeps landing.
     if (event.target === scrollport) return
     // The app's focus on open wins: a place not yet landed is dropped, so a late swap cannot scroll away from the focused title.
