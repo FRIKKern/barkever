@@ -15,7 +15,7 @@ const dbHook = registerHooks({
 })
 const unregister = register({tsconfig: new URL('../../tsconfig.json', import.meta.url).pathname})
 const win = new Window({url: 'http://localhost/', settings: {disableCSSFileLoading: true, disableJavaScriptEvaluation: true}})
-const globals = {window: win, document: win.document, navigator: win.navigator, HTMLElement: win.HTMLElement, Element: win.Element, Node: win.Node, Event: win.Event, KeyboardEvent: win.KeyboardEvent, MouseEvent: win.MouseEvent, IS_REACT_ACT_ENVIRONMENT: true}
+const globals = {window: win, document: win.document, navigator: win.navigator, HTMLElement: win.HTMLElement, Element: win.Element, Node: win.Node, Event: win.Event, KeyboardEvent: win.KeyboardEvent, MouseEvent: win.MouseEvent, localStorage: win.localStorage, IS_REACT_ACT_ENVIRONMENT: true}
 for (const [k, v] of Object.entries(globals)) Object.defineProperty(globalThis, k, {value: v, configurable: true, writable: true})
 after(() => win.happyDOM.close())
 
@@ -44,6 +44,7 @@ const {useMaking} = await import('./MakeFailed.tsx')
 const {attempt} = await import('./made.ts')
 const {shelve} = await import('../lib/notebooks.ts')
 const {firstSyncQuery, markSynced} = await import('../lib/first-sync')
+const {setSingleKeys} = await import('./keys.ts')
 await unregister()
 dbHook.deregister()
 
@@ -88,6 +89,34 @@ test('a new account sees “No notes yet.” and a New note button that makes on
   act(() => button.click())
   assert.equal(made, 1)
   act(() => root.unmount())
+})
+
+// The accessible name a browser computes from content: the text without aria-hidden parts.
+const text = (n: Node): string =>
+  n.nodeType === 3 ? n.textContent ?? '' : (n as Element).getAttribute?.('aria-hidden') === 'true' ? '' : [...n.childNodes].map(text).join('')
+
+// The N hint and aria-keyshortcuts follow the sidebar's Single-key shortcuts switch (#208): off, N does nothing, so
+// neither the button nor the line offers it. The button is named «New note» either way.
+test('the pane’s N hint and aria-keyshortcuts show only while single-key shortcuts are on', async () => {
+  try {
+    for (const keys of [true, false]) {
+      localStorage.setItem('barkever.single-keys', keys ? 'on' : 'off')
+      let root = mount({}, 0, () => {})
+      await settle()
+      const button = q('empty-new')!
+      assert.equal(text(button).replace(/\s+/g, ' ').trim(), 'New note')
+      assert.equal(button.getAttribute('aria-keyshortcuts'), keys ? 'N' : null, `aria-keyshortcuts with single keys ${keys ? 'on' : 'off'}`)
+      assert.equal(button.querySelector('kbd')?.getAttribute('aria-hidden') ?? null, keys ? 'true' : null, `N hint with single keys ${keys ? 'on' : 'off'}`)
+      act(() => root.unmount())
+      root = mount({}, 2, () => {})
+      await settle()
+      assert.equal(q('empty-pane')!.textContent, keys ? 'Pick a note, or press N for a new one.' : 'Pick a note.')
+      act(() => root.unmount())
+    }
+  } finally {
+    localStorage.clear()
+    setSingleKeys(true)
+  }
 })
 
 test('an empty notebook names itself; a list with notes or no notebook offers no button', () => {

@@ -37,6 +37,7 @@ test('"Pick a note" only when there is one to pick, and N only when N works', ()
   assert.deepEqual(pane({shown: 3}), {line: 'Pick a note, or press N for a new one.', make: false})
   assert.deepEqual(pane({shown: 3, s: {nb: 'nb-garden'}}).line, 'Pick a note, or press N for a new one.')
   assert.deepEqual(pane({shown: 3, canNew: false, shelf: bare}).line, 'Pick a note.')
+  assert.deepEqual(pane({shown: 3, keys: false}).line, 'Pick a note.', 'single-key shortcuts are off, so N does nothing')
   for (const s of [{}, {nb: 'nb-garden'}, {tag: 'seeds'}, {q: 'tulips'}, {nb: 'nb-gone'}]) assert.doesNotMatch(pane({s}).line, /Pick a note/)
 })
 
