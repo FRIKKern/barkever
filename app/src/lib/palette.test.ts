@@ -22,19 +22,22 @@ const ask = (q: string, more: Partial<Ask> = {}): Ask => ({q, here: {}, notes, s
 const keys = (a: Ask) => rank(a).picks.map((p) => p.key)
 const pick = (a: Ask, key: string) => rank(a).picks.find((p) => p.key === key)
 
-test('one query ranks tags, notebooks and notes together: exact, then prefix, then body words, then a search of all notes', () => {
+test('one query ranks tags, notebooks and notes together: exact, then prefix, then body words, then a search of all notes when a note matches', () => {
   assert.deepEqual(keys(ask('garden')), ['tag:garden', 'note:garden', 'notebook:nb-g', 'note:plan', 'note:sync', 'search'])
   assert.deepEqual(keys(ask('#gard')), ['notebook:nb-g', 'tag:garden', 'note:garden', 'note:plan', 'note:sync', 'search'])
   assert.deepEqual(keys(ask('shed')), ['note:sync', 'search'])
-  assert.deepEqual(keys(ask('xyzzy')), ['search'])
+  assert.deepEqual(keys(ask('xyzzy')), [])
+  assert.deepEqual(keys(ask('gardening')), ['notebook:nb-g'], 'no search of all notes when it would open an empty list')
+  assert.equal(pick(ask('garden'), 'search')?.detail, '3 notes')
+  assert.equal(pick(ask('shed'), 'search')?.detail, '1 note')
 })
 
 test('commands match by their words, and only show when they can run', () => {
   assert.equal(keys(ask('new'))[0], 'new')
-  assert.equal(keys(ask('new', {canNew: false}))[0], 'search')
+  assert.ok(!keys(ask('new', {canNew: false})).includes('new'))
   assert.equal(keys(ask('today'))[0], 'today')
   assert.equal(keys(ask('daily'))[0], 'today')
-  assert.equal(keys(ask('today', {canNew: false}))[0], 'search')
+  assert.ok(!keys(ask('today', {canNew: false})).includes('today'))
   assert.deepEqual(keys(ask('board')), ['note:board', 'tasks', 'search'])
   assert.equal(keys(ask('todo'))[0], 'tasks')
   assert.equal(keys(ask('all notes', {here: {nb: 'nb-w'}}))[0], 'all')
