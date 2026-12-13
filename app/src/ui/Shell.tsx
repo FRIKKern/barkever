@@ -16,7 +16,7 @@ import {recorded} from '../lib/saver'
 import {Board, type BoardHandle} from './Board'
 import {Editor} from './Editor'
 import {useBackStep, useLeave, useLeaveView} from './history'
-import {useRail} from './local-prefs'
+import {useRail, useSingleKeys} from './local-prefs'
 import {MapEmpty} from './MapEmpty'
 import {NoteList, type ListHandle} from './NoteList'
 import {NotesMap} from './NotesMap'
@@ -25,14 +25,10 @@ import {Rail} from './Rail'
 import {Sidebar} from './Sidebar'
 import {TrashedNote, TrashList, TrashNotice, type TrashHandle} from './Trash'
 import {useWorld} from './world'
-import {capturesKey, typingIn} from './keys'
+import {capturesKey, plainKey, todayKey} from './keys'
 
 const RECENT_AFTER_MS = 800
 const AWAY = {offline: 'Offline. Changes made now won’t reach Barkpark until you reconnect.', unreachable: 'Can’t reach Barkpark. Changes stay on this device until it answers.'}
-
-const plainKey = (e: KeyboardEvent, key: string) => e.key === key && !e.metaKey && !e.ctrlKey && !e.altKey && !typingIn(e.target)
-
-const todayKey = (e: KeyboardEvent) => e.key.toLowerCase() === 't' && !e.shiftKey && !e.repeat && plainKey(e, e.key)
 
 export function Shell({s}: {s: Search}) {
   const qc = useQueryClient()
@@ -41,6 +37,7 @@ export function Shell({s}: {s: Search}) {
   const reach = useReach()
   const localCopy = useLocalCopy() && reach === 'online'
   const [rail, toggleRail] = useRail()
+  useSingleKeys()
   const [drawer, setDrawer] = useState(false)
   const [focusTitle, setFocusTitle] = useState<{id: string}>()
   const [focusBody, setFocusBody] = useState<{id: string}>()

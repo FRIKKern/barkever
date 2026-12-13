@@ -5,6 +5,7 @@ import {refresh} from '../lib/library'
 import {recorded} from '../lib/saver'
 import {today, type Day} from '../lib/today'
 import {makeDay} from '../replica/local'
+import {textComing} from './keys'
 import {attempt, type Io, type Made} from './made'
 import type {World} from './world'
 
@@ -67,10 +68,12 @@ export function useToday(w: World, onOpen: (id: string) => void, on: Made, io: P
       const at = route(router.history.location)
       const latest = () => mine === newest.current
       const here = () => latest() && stayed(from) && route(router.history.location) === at
+      const landed = textComing(day.id)
+      let opened = false
       return madeDay(day, seen.current.links.byId.has(day.id), io.makeDay)
         .then(() => io.refresh(qc, [day.id]))
-        .then(() => (here() ? navigate({to: '/', search: {n: day.id}}).then(() => latest() && stayed(from) && onOpen(day.id)) : undefined))
-        .finally(() => void flying.current--)
+        .then(() => (here() ? navigate({to: '/', search: {n: day.id}}).then(() => latest() && stayed(from) && ((opened = true), onOpen(day.id))) : undefined))
+        .finally(() => (flying.current--, landed(opened)))
     }, heard)()
   }
 }
