@@ -28,9 +28,13 @@ function parse(text: string): Saved {
 export function openSignedOut(dir: string | undefined, maxAge: number, now = () => Date.now(), cap = CAP): SignedOut {
   const file = dir ? join(dir, FILE) : undefined
   const seconds = () => Math.floor(now() / 1000)
+  // `before` is the saved cutoff. `clamped` is a lower cutoff that lives in memory only (0 when not clamped); see clamp().
   let before = 0
+  let clamped = 0
   let hashes = new Map<string, number>()
   let toldRefused = false
+  let toldClamped = false
+  const cut = () => clamped || before
   const iso = (s: number) => new Date(s * 1000).toISOString()
 
   const save = () => {
@@ -49,25 +53,42 @@ export function openSignedOut(dir: string | undefined, maxAge: number, now = () 
   const prune = () => {
     const at = seconds()
     const size = hashes.size
-    for (const [hash, exp] of hashes) if (exp <= at || exp <= before) hashes.delete(hash)
-    if (before && before <= at) before = 0
+    // Prune by the cutoff in use, so an entry the saved cutoff covers is still kept while a clamp has lowered it.
+    for (const [hash, exp] of hashes) if (exp <= at || exp <= cut()) hashes.delete(hash)
+    if (before && before <= at) before = clamped = 0
     if (hashes.size > cap) {
       const kept = [...hashes].sort((a, b) => b[1] - a[1])
       before = Math.max(before, kept[cap]![1])
-      hashes = new Map(kept.slice(0, cap).filter(([, exp]) => exp > before))
-      console.warn(`[session] The signed-out list passed ${cap} entries; every cookie that expires by ${new Date(before * 1000).toISOString()} is refused`)
+      if (clamped) clamped = Math.max(clamped, kept[cap]![1])
+      hashes = new Map(kept.slice(0, cap).filter(([, exp]) => exp > cut()))
+      console.warn(`[session] The signed-out list passed ${cap} entries; every cookie that expires by ${iso(cut())} is refused`)
     }
     return hashes.size !== size
   }
 
-  // A cutoff from a clock that ran ahead would refuse every new sign-in until it passes. Clamp it to what this clock issues
-  // now: every cookie from before the clamp still expires by it and stays refused; only cookies issued after it pass.
+  // A saved cutoff far past what this clock can issue (now + maxAge) would refuse every new sign-in until it passes. That
+  // happens when the cutoff was set while the clock ran ahead, or when the clock now runs behind (a VM restore, a boot
+  // before NTP). This server cannot tell the two apart, so the clamp lowers the cutoff in memory only and never saves it:
+  // - The saved cutoff is kept. Once the clock is right again the clamp stops, the saved cutoff applies again, and every
+  //   cookie it covers is refused again, also after a restart (fail closed). Saving the clamp would make a clock that runs
+  //   behind accept those cookies for good.
+  // - Cookies from before the clamp still expire by it only if the clock is honest now. While the clock runs behind, a
+  //   cookie that expires between the clamp and the saved cutoff is accepted (residual). Closing that needs a list
+  //   generation stamped into the sealed cookie, which changes the cookie format (planned follow-up).
+  // - The clamp is set again at every server start, at that start's clock, so a session issued under a clamp in one run is
+  //   refused after a restart in a later second, and once more when the clock catches up with the saved cutoff (residual).
+  // Within one run the clamp holds still, so sessions issued under it are accepted; it moves only if the clock steps back.
   const clamp = () => {
     const fresh = seconds() + maxAge
-    if (before <= fresh + SKEW_S) return
-    console.warn(`[session] The signed-out cutoff ${iso(before)} was more than ${SKEW_S} s ahead of this server's clock; it is now ${iso(fresh)}, so new sign-ins work again (reason: clock skew)`)
-    before = fresh
-    save()
+    if (before <= fresh + SKEW_S) {
+      clamped = 0
+      return
+    }
+    if (clamped && clamped <= fresh + SKEW_S) return
+    clamped = fresh
+    if (toldClamped) return
+    toldClamped = true
+    console.warn(`[session] The signed-out cutoff ${iso(before)} was more than ${SKEW_S} s ahead of this server's clock; until the clock catches up, ${iso(fresh)} is used in memory and the saved cutoff is kept, so new sign-ins work (reason: clock skew; logged once per server start)`)
   }
 
   if (file) {
@@ -92,10 +113,10 @@ export function openSignedOut(dir: string | undefined, maxAge: number, now = () 
   return {
     refuses(cookie, exp) {
       clamp()
-      if (exp > before) return hashes.has(fingerprint(cookie))
+      if (exp > cut()) return hashes.has(fingerprint(cookie))
       if (!toldRefused) {
         toldRefused = true
-        console.warn(`[session] A session was refused by the signed-out cutoff: cookies that expire by ${iso(before)} must sign in again (logged once per server start)`)
+        console.warn(`[session] A session was refused by the signed-out cutoff: cookies that expire by ${iso(cut())} must sign in again (logged once per server start)`)
       }
       return true
     },
@@ -106,6 +127,6 @@ export function openSignedOut(dir: string | undefined, maxAge: number, now = () 
       save()
     },
     prune: () => void (prune() && save()),
-    cutoff: () => (clamp(), before),
+    cutoff: () => (clamp(), cut()),
   }
 }
