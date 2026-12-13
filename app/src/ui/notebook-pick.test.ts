@@ -21,6 +21,7 @@ Object.assign(globalThis, {window, document: window.document, localStorage: wind
 const unregister = register()
 const {createRoot} = await import('react-dom/client')
 const {NotebookPick} = await import('./Organize.tsx')
+const {BURST_MS} = await import('./NotebookChoice.tsx')
 const {nameReplica} = await import('../replica/db.ts')
 const {mergeLocal} = await import('../replica/merge.ts')
 const {move} = await import('../replica/organize.ts')
@@ -40,7 +41,9 @@ const shelf = shelve([
 const w = {shelf, tags: []} as unknown as World
 const note = (notebook: string | null): Note => ({id: 'n1', title: 'A note', notebook, tags: [], blocks: [], links: [], updatedAt: '2026-12-01T09:30:00Z', rev: 'r', conflicts: [], gen: 0})
 
-function mount() {
+type Clock = {tick(ms: number): void}
+
+function mount(clock: Clock) {
   const host = document.createElement('div')
   const away = document.createElement('textarea')
   document.body.replaceChildren(host, away)
@@ -51,9 +54,17 @@ function mount() {
     calls.push([from, to])
     return new Promise((done) => answers.push(done))
   }
+  const heard: string[] = []
+  new window.MutationObserver((changes) => {
+    for (const c of changes) if ((c.target as unknown as HTMLElement).dataset?.testid === 'notebook-said') for (const n of c.addedNodes) heard.push(n.textContent ?? '')
+  }).observe(window.document.body, {childList: true, subtree: true})
   const select = () => document.querySelector('[data-testid=notebook-pick]') as unknown as HTMLSelectElement
   return {
     calls, away, select,
+    wrote: () => JSON.stringify(calls),
+    heard: () => heard.join(' | '),
+    wait: (ms: number) => act(async () => clock.tick(ms)),
+    pause: () => act(async () => clock.tick(BURST_MS)),
     show: (at: string | null) => act(() => root.render(createElement(RouterContextProvider, {router, children: createElement(NotebookPick, {w, note: note(at), write})}))),
     pick: (to: string) =>
       act(() => {
@@ -69,8 +80,11 @@ function mount() {
   }
 }
 
-const start = async (t: {after: (fn: () => Promise<void>) => void}, at: string | null) => {
-  const v = mount()
+type T = {after: (fn: () => Promise<void>) => void; mock: {timers: Clock & {enable(o: {apis: 'setTimeout'[]}): void}}}
+
+const start = async (t: T, at: string | null) => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const v = mount(t.mock.timers)
   let gone = false
   t.after(() => (gone ? Promise.resolve() : v.unmount()))
   await v.show(at)
@@ -88,12 +102,16 @@ test('a keyboard pass through the list writes one move at a time, skips the note
   assert.equal(v.said(), '')
 
   await v.answer(0, true)
-  assert.deepEqual(v.calls, [['a', 'b'], ['b', 'd']])
+  assert.equal(v.wrote(), '[["a","b"]]', 'nothing more is written while the keys keep coming')
   assert.equal(v.said(), '', 'nothing is said for a notebook the user only passed over')
+
+  await v.pause()
+  assert.deepEqual(v.calls, [['a', 'b'], ['b', 'd']])
+  assert.equal(v.said(), '')
 
   await v.answer(1, true)
   assert.equal(v.said(), 'Moved to Work.')
-  assert.equal(v.spoken(), 1)
+  assert.equal(v.heard(), 'Moved to Work.')
   assert.equal(v.select().value, 'd')
   assert.equal(v.calls.length, 2)
 })
@@ -102,9 +120,11 @@ test('a pick right after a saved move, before the note is drawn again, moves fro
   const v = await start(t, 'a')
   await v.pick('b')
   await v.answer(0, true)
+  await v.pause()
   await v.pick('c')
   assert.deepEqual(v.calls, [['a', 'b'], ['b', 'c']])
   await v.answer(1, true)
+  await v.pause()
   assert.equal(v.said(), 'Moved to Ideas.')
 
   await v.show('b')
@@ -117,6 +137,7 @@ test('a quick second pick, saved through the replica merge, makes no conflict co
   const v = await start(t, 'a')
   await v.pick('b')
   await v.answer(0, true)
+  await v.pause()
   await v.pick('c')
   await v.answer(1, true)
   const AT = '2026-12-12T22:00:00.000Z'
@@ -130,6 +151,7 @@ test('a move made elsewhere after a saved move takes over: the next pick moves f
   const v = await start(t, 'a')
   await v.pick('b')
   await v.answer(0, true)
+  await v.pause()
   await v.show('c')
   assert.equal(v.select().value, 'c')
   await v.pick('d')
@@ -141,9 +163,11 @@ test('a move made elsewhere while a pass saves is newer than the last saved move
   await v.pick('b')
   await v.pick('c')
   await v.answer(0, true)
+  await v.pause()
   await v.show('d')
   await v.pick('d1')
   await v.answer(1, undefined)
+  await v.pause()
   assert.deepEqual(v.calls, [['a', 'b'], ['b', 'c'], ['d', 'd1']])
 })
 
@@ -151,6 +175,7 @@ test('a move back to the old notebook made elsewhere, between a saved move and i
   const v = await start(t, 'a')
   await v.pick('b')
   await v.answer(0, true)
+  await v.pause()
   await v.show('a')
   assert.equal(v.select().value, 'a')
 })
@@ -172,6 +197,7 @@ test('an answer for an earlier pick, or a list refresh it caused, never shows or
   assert.equal(v.select().value, 'd1')
   assert.equal(v.said(), '')
 
+  await v.pause()
   await v.answer(1, true)
   await v.show('b')
   assert.equal(v.select().value, 'd1', 'the refresh from the first move arrived late')
@@ -189,10 +215,22 @@ test('a move from elsewhere that arrives while a pick saves does not show over t
   await v.show('c')
   assert.equal(v.select().value, 'd')
   await v.answer(0, true)
+  await v.pause()
   assert.equal(v.select().value, 'd')
   assert.equal(v.said(), 'Moved to Work.')
   await v.show('d')
   assert.equal(v.select().value, 'd')
+})
+
+test('a move from elsewhere drawn while a pick saves, after the burst, does not show over the pick or cut its message', async (t) => {
+  const v = await start(t, 'a')
+  await v.pick('d')
+  await v.pause()
+  await v.show('c')
+  assert.equal(v.select().value, 'd')
+  await v.answer(0, true)
+  assert.equal(v.select().value, 'd')
+  assert.equal(v.heard(), 'Moved to Work.')
 })
 
 test('a move the device could not confirm says so, claims nothing, and shows where the note is', async (t) => {
@@ -200,6 +238,7 @@ test('a move the device could not confirm says so, claims nothing, and shows whe
   await v.pick('b')
   assert.equal(v.select().value, 'b')
   await v.answer(0, undefined)
+  await v.pause()
   assert.equal(v.select().value, 'a')
   assert.equal(v.alert(), 'Couldn’t confirm the move to Home.')
   assert.equal(v.said(), '')
@@ -213,6 +252,7 @@ test('a pass where a notebook in between fails still moves to the last pick and 
   await v.pick('b')
   await v.pick('d')
   await v.answer(0, undefined)
+  await v.pause()
   assert.deepEqual(v.calls, [['a', 'b'], ['a', 'd']])
   await v.answer(1, true)
   assert.equal(v.alert(), '')
@@ -231,15 +271,107 @@ test('leaving the note while a move saves: the last pick is still written, and n
   assert.equal(v.said(), null)
 })
 
+test('three picks 30 ms apart, each saved before the next key: two writes, ending on the last pick, and one message naming it', async (t) => {
+  const v = await start(t, 'a')
+  await v.pick('b')
+  await v.answer(0, true)
+  await v.wait(30)
+  await v.pick('c')
+  await v.wait(30)
+  await v.pick('d')
+  assert.equal(v.wrote(), '[["a","b"]]')
+  assert.equal(v.heard(), '', 'the first move landed, but the burst is not over')
+
+  await v.pause()
+  assert.equal(v.wrote(), '[["a","b"],["b","d"]]')
+  assert.equal(v.heard(), '', 'nothing is claimed before the last write lands')
+  await v.answer(1, true)
+  assert.equal(v.heard(), 'Moved to Work.')
+  await v.wait(BURST_MS * 3)
+  assert.equal(v.wrote(), '[["a","b"],["b","d"]]')
+  assert.equal(v.heard(), 'Moved to Work.')
+})
+
+test('a burst that ends back on the notebook already written writes nothing more and says that notebook once', async (t) => {
+  const v = await start(t, 'a')
+  await v.pick('b')
+  await v.answer(0, true)
+  await v.wait(30)
+  await v.pick('c')
+  await v.wait(30)
+  await v.pick('b')
+  await v.pause()
+  assert.equal(v.wrote(), '[["a","b"]]')
+  assert.equal(v.heard(), 'Moved to Home.')
+})
+
+test('a pick made after the burst, while its save still runs, gives one follow-up write and one message', async (t) => {
+  const v = await start(t, 'a')
+  await v.pick('b')
+  await v.pause()
+  await v.pick('c')
+  await v.pause()
+  assert.equal(v.wrote(), '[["a","b"]]', 'one write at a time')
+  await v.answer(0, true)
+  assert.equal(v.wrote(), '[["a","b"],["b","c"]]')
+  assert.equal(v.heard(), '', 'the move to Home was superseded, so it is not said')
+  await v.answer(1, true)
+  assert.equal(v.heard(), 'Moved to Ideas.')
+  assert.equal(v.select().value, 'c')
+})
+
+test('a failed last write in a burst says only the failure line, never Moved', async (t) => {
+  const v = await start(t, 'a')
+  await v.pick('b')
+  await v.answer(0, true)
+  await v.wait(30)
+  await v.pick('c')
+  await v.pause()
+  await v.answer(1, undefined)
+  await v.wait(BURST_MS * 3)
+  assert.equal(v.wrote(), '[["a","b"],["b","c"]]')
+  assert.equal(v.heard(), '')
+  assert.equal(v.alert(), 'Couldn’t confirm the move to Ideas.')
+})
+
+test('the note drawn in its new notebook during the burst does not swallow the message', async (t) => {
+  const v = await start(t, 'a')
+  await v.pick('b')
+  await v.answer(0, true)
+  await v.show('b')
+  assert.equal(v.heard(), '')
+  await v.pause()
+  assert.equal(v.heard(), 'Moved to Home.')
+  assert.equal(v.select().value, 'b')
+})
+
+test('leaving the note during a burst writes the last pick at once, and nothing runs, is said or shown afterwards', async (t) => {
+  const v = await start(t, 'a')
+  await v.pick('b')
+  await v.answer(0, true)
+  await v.pick('d')
+  await v.unmount()
+  assert.equal(v.wrote(), '[["a","b"],["b","d"]]')
+  await v.wait(BURST_MS * 3)
+  await v.answer(1, true)
+  await v.wait(BURST_MS * 3)
+  assert.equal(v.wrote(), '[["a","b"],["b","d"]]')
+  assert.equal(v.alert(), '')
+  assert.equal(String(v.said()), 'null')
+})
+
 test('a move never takes focus: it stays on the picker, or wherever the user went while it saved', async (t) => {
   const v = await start(t, 'a')
   await v.pick('b')
   await v.answer(0, true)
+  await v.pause()
   assert.equal(document.activeElement, v.select())
 
   await v.pick('c')
   await act(() => v.away.focus())
   await v.answer(1, undefined)
+  await v.pause()
+  assert.equal(v.alert(), 'Couldn’t confirm the move to Ideas.')
   assert.equal(document.activeElement, v.away)
 })
 

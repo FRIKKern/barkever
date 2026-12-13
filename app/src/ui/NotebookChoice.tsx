@@ -7,10 +7,14 @@ import type {World} from './world'
 export type MoveWrite = (from: string | null, to: string) => Promise<true | undefined>
 
 // `at` is the last move this device confirmed. Until the note is drawn again, the note shown is older than that.
-type Run = {busy: boolean; want?: string; passed: Set<string | null>; at?: string}
+// `sent` is the last pick written, `ok` its answer. `quiet` runs until the picks have paused for BURST_MS.
+type Run = {busy: boolean; want?: string; passed: Set<string | null>; at?: string; sent?: string; ok?: true; quiet?: ReturnType<typeof setTimeout>}
+
+export const BURST_MS = 300
 
 // A closed select changes on every arrow key or typed letter, so a keyboard pass through the list is many picks.
-// One move is written at a time and the newest pick follows it; picks in between are never written.
+// The first pick of a burst is written at once; the rest wait until the burst pauses, then only the newest is written.
+// One move is written at a time, and the note's new place is said once, after the last write has landed.
 export function NotebookChoice({w, note, write}: {w: World; note: Note; write: MoveWrite}) {
   const {shelf} = w
   const at = note.notebook
@@ -28,7 +32,14 @@ export function NotebookChoice({w, note, write}: {w: World; note: Note; write: M
   useEffect(() => {
     alive.current = true
     heardRegion()
-    return () => void (alive.current = false)
+    return () => {
+      alive.current = false
+      const r = run.current
+      if (!r.quiet) return
+      clearTimeout(r.quiet)
+      r.quiet = undefined
+      drive()
+    }
   }, [])
 
   const settle = () => {
@@ -39,27 +50,30 @@ export function NotebookChoice({w, note, write}: {w: World; note: Note; write: M
   useEffect(() => {
     const r = run.current
     if (!r.passed.has(at)) r.at = undefined
-    if (!r.busy && r.want !== undefined && (at === r.want || !r.passed.has(at))) settle()
+    if (!r.busy && !r.quiet && r.want !== undefined && (at === r.want || !r.passed.has(at))) settle()
   }, [at])
 
-  async function follow() {
+  function drive(lead = false) {
     const r = run.current
-    r.busy = true
-    let to: string
-    let ok: true | undefined
-    do {
-      to = r.want!
-      ok = await live.current.write(r.at ?? live.current.at, to).catch(() => undefined)
-      if (ok) r.passed.add((r.at = to))
-    } while (r.want !== to)
-    r.busy = false
+    if (r.busy || r.want === undefined || (r.quiet && !lead)) return
+    if (r.want !== r.sent) return void send(r, r.want)
     if (!alive.current) return
-    if (!ok) {
+    const to = r.sent
+    if (!r.ok) {
       settle()
       return hear(`Couldn’t confirm the move to ${name(to)}.`)
     }
     if (live.current.at === to) settle()
     setSaid((x) => ({n: (x?.n ?? 0) + 1, text: `Moved to ${name(to)}.`}))
+  }
+
+  async function send(r: Run, to: string) {
+    r.busy = true
+    r.sent = to
+    r.ok = await live.current.write(r.at ?? live.current.at, to).catch(() => undefined)
+    if (r.ok) r.passed.add((r.at = to))
+    r.busy = false
+    drive()
   }
 
   const pick = (to: string) => {
@@ -68,7 +82,13 @@ export function NotebookChoice({w, note, write}: {w: World; note: Note; write: M
     if (r.want === undefined) r.passed = new Set([at])
     r.want = to
     setWant(to)
-    if (!r.busy) void follow()
+    const lead = !r.quiet
+    clearTimeout(r.quiet)
+    r.quiet = setTimeout(() => {
+      r.quiet = undefined
+      drive()
+    }, BURST_MS)
+    drive(lead)
   }
 
   return (
