@@ -443,3 +443,46 @@ test('a flap whose check already cleared within the wait still says All changes 
   settle()
   assert.deepEqual(said, [sending(2), HEARD.allSent])
 })
+
+// #213 review: SaveLabel no longer says offline or can't-reach, so a cold start in either state must be said here.
+for (const [name, start, words] of [['offline', off(), HEARD.offline], ['unable to reach Barkpark', away(), HEARD.unreachable]] as const) {
+  test(`opening the app already ${name} says it once, after the settle wait`, (t) => {
+    const {said, settle} = teller(t, start)
+    assert.deepEqual(said, [], 'not before the wait')
+    settle()
+    assert.deepEqual(said, [words])
+    t.mock.timers.tick(STALL_MS * 2)
+    assert.deepEqual(said, [words], 'and only once')
+  })
+}
+
+test('opening the app online still says nothing', (t) => {
+  const {said, settle} = teller(t, on())
+  settle()
+  t.mock.timers.tick(STALL_MS * 2)
+  assert.deepEqual(said, [])
+})
+
+test('a teller that carries on from another, already offline, does not say it again', (t) => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const said: string[] = []
+  const first = syncTeller(off(), (text) => said.push(text))
+  t.mock.timers.tick(SETTLE_MS)
+  const carry = first.stop()
+  syncTeller(off(), (text) => said.push(text), {from: carry})
+  t.mock.timers.tick(SETTLE_MS * 2)
+  assert.deepEqual(said, [HEARD.offline])
+})
+
+test('a remount before the settle wait still says the cold start once, and the next teller does not repeat it', (t) => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const said: string[] = []
+  const first = syncTeller(off(), (text) => said.push(text))
+  t.mock.timers.tick(SETTLE_MS / 2)
+  const second = syncTeller(off(), (text) => said.push(text), {from: first.stop()})
+  t.mock.timers.tick(SETTLE_MS)
+  assert.deepEqual(said, [HEARD.offline])
+  syncTeller(off(), (text) => said.push(text), {from: second.stop()})
+  t.mock.timers.tick(SETTLE_MS * 2)
+  assert.deepEqual(said, [HEARD.offline])
+})
