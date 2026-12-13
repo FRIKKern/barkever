@@ -205,6 +205,40 @@ test('(d) exporting an empty notebook says so in its own line, apart from the im
   assert.equal(document.activeElement, m.q('export-notebook'))
 })
 
+test('the import and export regions are mounted, empty and quiet when idle, and each says its answer once when used', async () => {
+  const m = mount(world(WORK), fakes().write, 'empty')
+  const regions = () => [...m.host.querySelectorAll('[role="status"]')]
+  const [importer, exporter] = regions()
+  assert.equal(regions().length, 2)
+  assert.deepEqual(regions().map((r) => r.textContent), ['', ''])
+  assert.ok(regions().every((r) => r.getAttribute('aria-live') === null), 'role="status" stays polite; nothing is assertive')
+  const said = new Map<Node, string[]>([[importer, []], [exporter, []]])
+  const Observer = win.MutationObserver as unknown as typeof MutationObserver
+  const observer = new Observer((records) => {
+    for (const {target} of records) for (const [region, lines] of said) if (region.contains(target)) lines.push(region.textContent ?? '')
+  })
+  for (const region of said.keys()) observer.observe(region, {childList: true, characterData: true, subtree: true})
+  const heard = async () => (await settle(), [...said.values()].map((lines) => lines.filter(Boolean)))
+  try {
+    await settle()
+    assert.deepEqual(await heard(), [[], []], 'idle regions say nothing')
+
+    await act(async () => m.io().start([md('a.md')]))
+    const afterImport = await heard()
+    assert.deepEqual(afterImport[0].filter((line) => line !== 'Importing 1 file…'), ['Imported 1 note.'], 'the import answer is said once, after any progress line')
+    assert.deepEqual(afterImport[1], [], 'an import does not touch the export region')
+    const importSaid = said.get(importer)!.length
+
+    await act(async () => m.q('export-notebook')!.click())
+    const afterExport = await heard()
+    assert.deepEqual(afterExport[1], ['Empty has no notes yet, so there is nothing to export.'])
+    assert.equal(said.get(importer)!.length, importSaid, 'an export does not repeat the import answer')
+    assert.ok(regions().every((r, i) => r === [importer, exporter][i]), 'both regions stay the same nodes')
+  } finally {
+    observer.disconnect()
+  }
+})
+
 test('an export that cannot be made says why, and a notebook with notes downloads one zip', () => {
   const w = world(WORK, [note('n1', 'work'), note('n2', 'work')])
   const saved: string[] = []
