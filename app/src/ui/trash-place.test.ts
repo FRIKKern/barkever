@@ -138,7 +138,7 @@ test('Empty Trash lands focus on the empty Trash message and says how many notes
   assert.equal(ui.said().textContent, 'Deleted 3 notes forever.')
 })
 
-test('a restore this device could not write says so with Try again, keeps focus, and Try again restores once and keeps the place', async (t) => {
+test('a restore this device could not write or read back says it cannot tell, with Try again, keeps focus, and Try again restores once and keeps the place', async (t) => {
   const d = device(['Alpha', 'Beta'])
   const ui = await mount(t, d)
 
@@ -147,7 +147,7 @@ test('a restore this device could not write says so with Try again, keeps focus,
   await ui.press(ui.control('alpha', 'trash-restore'))
   assert.equal(ui.focused(), 'alpha trash-restore')
   assert.match(ui.said().className, /failed/)
-  assert.equal(ui.said().textContent, 'Couldn’t restore “Alpha” on this device.Try again')
+  assert.equal(ui.said().textContent, 'Couldn’t tell whether “Alpha” was restored.Try again')
   assert.ok(d.stores.notes.get('alpha') && (d.stores.notes.get('alpha') as NoteDoc).trashed)
 
   use(d)
@@ -178,11 +178,11 @@ test('Try again that fails again is said again: the line is a new node, not the 
   t.mock.method(console, 'warn', () => {})
   await ui.press(ui.control('alpha', 'trash-restore'))
   const first = ui.said().firstElementChild
-  assert.equal(first?.textContent, 'Couldn’t restore “Alpha” on this device.')
+  assert.equal(first?.textContent, 'Couldn’t tell whether “Alpha” was restored.')
 
   await ui.press(ui.q('[data-testid="trash-retry"]')!)
   const again = ui.said().firstElementChild
-  assert.equal(again?.textContent, 'Couldn’t restore “Alpha” on this device.')
+  assert.equal(again?.textContent, 'Couldn’t tell whether “Alpha” was restored.')
   assert.notEqual(again, first)
   assert.equal(first?.isConnected, false)
   use(d)
@@ -196,7 +196,7 @@ test('Try again on Delete forever after the note was restored elsewhere deletes 
   use(undefined as never)
   t.mock.method(console, 'warn', () => {})
   await ui.press(ui.control('alpha', 'trash-forever'))
-  assert.equal(ui.said().textContent, 'Couldn’t delete “Alpha” on this device.Try again')
+  assert.equal(ui.said().textContent, 'Couldn’t tell whether “Alpha” was deleted.Try again')
 
   use(d)
   const {restoreNote} = await import('../replica/local.ts')

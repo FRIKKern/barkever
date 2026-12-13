@@ -5,6 +5,7 @@ import type {Search} from '../lib/scope'
 import {Icon} from './icons'
 import {highlight, marker} from './NoteList'
 import type {World} from './world'
+import {opensPalette} from './keys'
 
 type Back = {el: HTMLElement; range?: Range}
 
@@ -15,8 +16,6 @@ function remember(): Back | undefined {
   const r = sel?.rangeCount ? sel.getRangeAt(0) : undefined
   return {el, range: r && el.isContentEditable && el.contains(r.startContainer) ? r.cloneRange() : undefined}
 }
-
-const opensPalette = (e: KeyboardEvent) => e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey
 
 export function usePalette() {
   const [open, setOpen] = useState(false)

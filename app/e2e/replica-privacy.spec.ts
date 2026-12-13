@@ -15,9 +15,9 @@ test('sign out drops this device’s copy of the notes, its owner and its offlin
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   await page.goto('/')
-  await page.getByLabel('Email').fill(ACCOUNT.email)
-  await page.getByLabel('Password').fill(ACCOUNT.password)
-  await page.getByRole('button', {name: 'Sign in'}).click()
+  await page.getByLabel('Email', {exact: true}).fill(ACCOUNT.email)
+  await page.getByLabel('Password', {exact: true}).fill(ACCOUNT.password)
+  await page.getByRole('button', {name: 'Sign in', exact: true}).click()
   await expect(page.getByTestId('note-row').first()).toBeVisible({timeout: 20_000})
 
   await expect.poll(async () => (await replicas(page)).shell, {timeout: 20_000}).toBe(true)
@@ -49,9 +49,9 @@ test('a device delete that never answers still signs out, with the owner and jou
     IDBFactory.prototype.deleteDatabase = () => ({}) as IDBOpenDBRequest
   })
   await page.goto('/')
-  await page.getByLabel('Email').fill(ACCOUNT.email)
-  await page.getByLabel('Password').fill(ACCOUNT.password)
-  await page.getByRole('button', {name: 'Sign in'}).click()
+  await page.getByLabel('Email', {exact: true}).fill(ACCOUNT.email)
+  await page.getByLabel('Password', {exact: true}).fill(ACCOUNT.password)
+  await page.getByRole('button', {name: 'Sign in', exact: true}).click()
   await expect(page.getByTestId('note-row').first()).toBeVisible({timeout: 20_000})
   await page.getByTestId('sign-out').click()
   await expect(page).toHaveURL(/\/sign-in/, {timeout: 15_000})
@@ -65,9 +65,9 @@ test('a database open that never answers says so, and sign-out still works from 
     void d.accept()
   })
   await page.goto('/')
-  await page.getByLabel('Email').fill(ACCOUNT.email)
-  await page.getByLabel('Password').fill(ACCOUNT.password)
-  await page.getByRole('button', {name: 'Sign in'}).click()
+  await page.getByLabel('Email', {exact: true}).fill(ACCOUNT.email)
+  await page.getByLabel('Password', {exact: true}).fill(ACCOUNT.password)
+  await page.getByRole('button', {name: 'Sign in', exact: true}).click()
   await expect(page.getByTestId('note-row').first()).toBeVisible({timeout: 20_000})
   await page.addInitScript(() => {
     const real = IDBFactory.prototype.open
