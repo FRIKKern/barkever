@@ -8,7 +8,7 @@ import {groups} from '../lib/versions'
 import {when} from '../lib/when'
 import {useLeave} from './history'
 import {Icon} from './icons'
-import {fromList} from './note-place'
+import {opensNote} from './note-place'
 import {ImportLine, ListFiles, useDropFiles} from './ListFiles'
 import {useImport} from './markdown-files'
 import type {World} from './world'
@@ -67,7 +67,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
     if (row && step) (e.preventDefault(), (row[step] as HTMLElement | null)?.focus())
     else if (row && e.key === 'Enter') {
       e.preventDefault()
-      navigate({to: '/', search: {...s, n: row.dataset.noteId}, ...fromList})
+      navigate({to: '/', search: {...s, n: row.dataset.noteId}, ...opensNote})
       onOpen(row.dataset.noteId!)
     }
   }
@@ -159,7 +159,7 @@ export const NoteList = forwardRef<ListHandle, Props>(function NoteList({w, s, f
           const d = w.links.degree(n.id)
           const nb = w.shelf.byId.get(n.notebook ?? '')
           return (
-            <Link key={n.id} to="/" search={{...s, n: n.id}} {...fromList} className={`row${n.id === s.n ? ' sel' : ''}`} role="option" aria-selected={n.id === s.n} tabIndex={n.id === active ? 0 : -1} onFocus={() => setCursor(n.id)} data-testid="note-row" data-note-id={n.id}>
+            <Link key={n.id} to="/" search={{...s, n: n.id}} {...opensNote} className={`row${n.id === s.n ? ' sel' : ''}`} role="option" aria-selected={n.id === s.n} tabIndex={n.id === active ? 0 : -1} onFocus={() => setCursor(n.id)} data-testid="note-row" data-note-id={n.id}>
               <div className="row-top">
                 <span className={`row-title${n.title ? '' : ' untitled'}`} data-testid="note-title">
                   {highlight(n.title || UNTITLED, re)}

@@ -1,5 +1,6 @@
 import {useQueryClient} from '@tanstack/react-query'
 import {useNavigate} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {refresh} from '../lib/library'
 import {landing, type Search} from '../lib/scope'
 import {createNote} from '../replica/local'
@@ -18,7 +19,7 @@ export function useCapture(w: World, s: Search, on: Made) {
       () =>
         write()
           .then(() => refresh(qc, [id]))
-          .then(() => navigate({to: '/', search: {...spot.search, n: id}})),
+          .then(() => navigate({to: '/', search: {...spot.search, n: id}, ...opensNote})),
       on,
     )()
   }

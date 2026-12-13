@@ -1,5 +1,6 @@
 import {useQueryClient} from '@tanstack/react-query'
 import {useNavigate} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {refresh} from '../lib/library'
 import {recorded} from '../lib/saver'
 import {today, type Day} from '../lib/today'
@@ -31,7 +32,7 @@ export function useToday(w: World, onOpen: (id: string) => void, on: Made) {
       () =>
         madeDay(day, w.links.byId.has(day.id))
           .then(() => refresh(qc, [day.id]))
-          .then(() => navigate({to: '/', search: {n: day.id}}))
+          .then(() => navigate({to: '/', search: {n: day.id}, ...opensNote}))
           .then(() => onOpen(day.id)),
       on,
     )()

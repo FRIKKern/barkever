@@ -36,7 +36,7 @@ Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
 })
 const unregister = register()
-const {byApp, fromList, keepPlace, openAtTitle, placeOf, remember, forgetPlaces, useNotePlace} = await import('./note-place.ts')
+const {byApp, opensNote, keepPlace, openAtTitle, placeOf, remember, forgetPlaces, useNotePlace} = await import('./note-place.ts')
 const {act, createElement, useEffect, useRef, useState} = await import('react')
 const {createRoot} = await import('react-dom/client')
 await unregister()
@@ -474,9 +474,10 @@ test('Enter on the row of the note you are reading: it opens at the title, and w
 
 // The list and the note under the real router: Enter on a row navigates and asks for the title focus, as NoteList and Shell do,
 // a row is a Link, and the router's scroll restoration runs once the new route has rendered, after the app's own effects.
-async function routerPage(at: string) {
+async function routerPage(at: string, phone = false) {
   document.body.innerHTML = '<div id="root"></div>'
   const tops = new WeakMap<object, number>()
+  const written: {el: object; top: number}[] = []
   const proto = window.HTMLElement.prototype
   const before = Object.getOwnPropertyDescriptor(proto, 'scrollTop')
   Object.defineProperty(proto, 'scrollTop', {
@@ -486,6 +487,7 @@ async function routerPage(at: string) {
     },
     // Like a browser: a scrollTop that changes fires scroll, which is how the router learns which elements to put back.
     set(this: HTMLElement, v: number) {
+      written.push({el: this, top: v})
       const top = Math.max(0, Math.min(v, 9000))
       if (top === (tops.get(this) ?? 0)) return
       tops.set(this, top)
@@ -499,19 +501,34 @@ async function routerPage(at: string) {
     if (!options?.preventScroll && port) port.scrollTop = 0
     ;(window.HTMLElement.prototype.focus as unknown as (o?: FocusOptions) => void).call(this, options)
   }
+  type S = {n?: string; view?: string}
+  const NOTES = ['a', 'b', 'c']
+  // A [[link]] in the body opens its note as BodyCanvas does.
   function Note({id, focusTitle}: {id: string; focusTitle: boolean}) {
     const main = useRef<HTMLElement>(null)
     const title = useRef<HTMLTextAreaElement>(null)
+    const navigate = R.useNavigate()
     useNotePlace(main, id, !focusTitle)
     useEffect(() => void (focusTitle && openAtTitle(main.current, title.current)), [focusTitle])
+    const follow = (e: {target: EventTarget; preventDefault: () => void}) => {
+      const to = (e.target as HTMLElement).closest?.('[data-note-link]')?.getAttribute('data-note-link')
+      if (to) (e.preventDefault(), navigate({to: '/', search: (prev: S) => ({...prev, n: to}), ...opensNote} as never))
+    }
+    const links = NOTES.filter((n) => n !== id).map((n) => createElement('a', {key: n, className: 'wl', href: `/?n=${n}`, 'data-note-link': n}, n))
     return createElement(
       'main',
       {ref: main, className: 'editor'},
-      createElement('div', {className: 'ed-scroll'}, createElement('article', {className: 'doc'}, createElement('textarea', {ref: title, className: 'doc-title'}), createElement('div', {className: 'doc-body live'}, createElement('div', {className: 'blocks', tabIndex: 0})))),
+      createElement('div', {className: 'ed-scroll', style: phone ? {overflowY: 'visible'} : undefined}, createElement('article', {className: 'doc', onClick: follow}, createElement('textarea', {ref: title, className: 'doc-title'}), createElement('div', {className: 'doc-body live'}, createElement('div', {className: 'blocks', tabIndex: 0}, ...links)))),
     )
   }
+  // The map replaces the whole app while it is on, and a dot opens its note as NotesMap does.
+  function NotesMap() {
+    const navigate = R.useNavigate()
+    const open = (n: string) => navigate({to: '/', search: (prev: S) => ({...prev, n, view: undefined}), ...opensNote} as never)
+    return createElement('div', {className: 'map'}, ...NOTES.map((n) => createElement('button', {key: n, className: 'dot', 'data-note-id': n, onClick: () => void open(n)}, n)))
+  }
   function App() {
-    const s = R.useSearch({strict: false}) as {n?: string}
+    const s = R.useSearch({strict: false}) as S
     const navigate = R.useNavigate()
     const [focusTitle, setFocusTitle] = useState<{id: string}>()
     const shown = useRef(s.n)
@@ -523,12 +540,28 @@ async function routerPage(at: string) {
       const id = (e.target as HTMLElement).dataset.noteId
       if (e.key !== 'Enter' || !id) return
       e.preventDefault()
-      void navigate({to: '/', search: {n: id}, ...fromList})
+      void navigate({to: '/', search: {n: id}, ...opensNote})
       setFocusTitle({id})
     }
-    const rows = ['a', 'b'].map((id) => createElement(R.Link, {key: id, to: '/', search: {n: id} as never, ...fromList, className: 'row', ...{'data-note-id': id}}, id))
-    return createElement('div', {className: 'app'}, createElement('div', {className: 'rows', onKeyDown}, ...rows), s.n ? createElement(Note, {key: s.n, id: s.n, focusTitle: focusTitle?.id === s.n}) : null)
+    // Go to in the palette, as Shell's choose: navigate, then the title focus a frame later.
+    goTo = (id: string) => void navigate({to: '/', search: {n: id}, ...opensNote}).then(() => window.requestAnimationFrame(() => setFocusTitle({id})))
+    if (s.view === 'map') return createElement(NotesMap)
+    const rows = NOTES.map((id) => createElement(R.Link, {key: id, to: '/', search: {n: id} as never, ...opensNote, className: 'row', ...{'data-note-id': id}}, id))
+    // A note in the drawer (Shortcuts, Recent), as Sidebar links it.
+    const side = NOTES.map((id) => createElement(R.Link, {key: id, to: '/', search: {...s, view: undefined, n: id} as never, ...opensNote, className: 'si', ...{'data-note-id': id}}, id))
+    const map = createElement(R.Link, {key: 'map', to: '/', search: {...s, view: 'map'} as never, className: 'side-map'}, 'Map')
+    // Connections: a link to every other note, as Rail lists them.
+    const rail = NOTES.filter((id) => id !== s.n).map((id) => createElement(R.Link, {key: id, to: '/', search: {...s, n: id} as never, ...opensNote, className: 'rel-row', ...{'data-note-id': id}}, id))
+    return createElement(
+      'div',
+      {className: 'app'},
+      createElement('nav', {className: 'side'}, ...side, map),
+      createElement('div', {className: 'rows', onKeyDown}, ...rows),
+      s.n ? createElement(Note, {key: s.n, id: s.n, focusTitle: focusTitle?.id === s.n}) : null,
+      s.n ? createElement('aside', {className: 'rail'}, ...rail) : null,
+    )
   }
+  let goTo = (_id: string) => {}
   const router = R.createRouter({routeTree: R.createRootRoute({component: App}), history: R.createMemoryHistory({initialEntries: [at]}), scrollRestoration: true, isServer: false})
   const root = createRoot(document.getElementById('root') as unknown as HTMLElement)
   // Settled: the route has rendered, the router has run its scroll restoration, and React has run every effect.
@@ -539,7 +572,8 @@ async function routerPage(at: string) {
     })
   await act(async () => root.render(createElement(R.RouterProvider, {router})))
   await settle()
-  const port = () => document.querySelector('.ed-scroll') as unknown as HTMLElement
+  // On a phone the whole app scrolls (mobile.css): the list and the note share one scroller.
+  const port = () => document.querySelector(phone ? '.app' : '.ed-scroll') as unknown as HTMLElement
   const row = (id: string) => document.querySelector(`.row[data-note-id="${id}"]`) as unknown as HTMLElement
   const title = () => document.querySelector('.doc-title') as unknown as HTMLElement
   const read = (y: number) => {
@@ -567,7 +601,25 @@ async function routerPage(at: string) {
     delete (area as {focus?: unknown}).focus
     if (before) Object.defineProperty(proto, 'scrollTop', before)
   }
-  return {port, title, read, enter, escape, click, close, href: () => router.state.location.href}
+  // A click on the element that opens a note: a list row, a drawer item, a [[link]] in the body, a Connections link, a dot on the map.
+  const open = async (selector: string) => {
+    const el = document.querySelector(selector) as unknown as HTMLElement
+    assert.ok(el, selector)
+    await act(async () => void el.dispatchEvent(new window.MouseEvent('click', {button: 0, bubbles: true, cancelable: true}) as unknown as Event))
+    await settle()
+  }
+  const go = async (id: string) => {
+    await act(async () => goTo(id))
+    await settle()
+    await act(async () => void (await new Promise((r) => setTimeout(r, 30))))
+  }
+  const back = async () => {
+    await act(async () => router.history.back())
+    await settle()
+  }
+  // Every scrollTop written into the note's scroller now on the page, by anyone.
+  const writes = () => written.filter((w) => w.el === port()).map((w) => w.top)
+  return {port, title, read, enter, escape, click, open, go, back, writes, close, href: () => router.state.location.href}
 }
 
 test('Air 5, with the router: you read note a down to 3924, then Enter on the row of b (saved at 1000): b opens at its focused title', async () => {
@@ -612,5 +664,124 @@ test('Air 5c, with the router: a opens at its place 7521, Escape to its row and 
   assert.equal(String(placeOf('a')), '7521', 'the title focus did not take 0 as the place')
   await r.click('a')
   assert.deepEqual({focused: has(r.title()), top: String(r.port().scrollTop)}, {focused: false, top: '7521'})
+  await r.close()
+})
+
+// The follow-up to Air 5: every forward open of a note leaves its scroll to the note. You read a down to 3924, then open c, which has
+// no saved place, another way than a row: c opens at the top, not at a's 3924.
+const forward: [string, (r: Awaited<ReturnType<typeof routerPage>>) => Promise<void>][] = [
+  ['a pick in the drawer', (r) => r.open('nav.side .si[data-note-id="c"]')],
+  ['a [[link]] in the body', (r) => r.open('.blocks a.wl[data-note-link="c"]')],
+  ['a Connections link', (r) => r.open('aside.rail .rel-row[data-note-id="c"]')],
+  ['Go to in the palette', (r) => r.go('c')],
+  ['a dot on the map', async (r) => (await r.open('nav.side .side-map'), await r.open('.map .dot[data-note-id="c"]'))],
+]
+for (const [how, opening] of forward)
+  test(`with the router: ${how} from a read down to 3924 opens c (no saved place) at the top`, async () => {
+    const r = await routerPage('/?n=a')
+    r.read(3924)
+    await opening(r)
+    assert.equal(r.href(), '/?n=c')
+    assert.equal(String(r.port().scrollTop), '0')
+    assert.equal(r.writes().includes(3924), false, `no write of a's 3924 into c, not even for a frame: ${r.writes()}`)
+    assert.equal(String(placeOf('a')), '3924', 'a keeps its own place')
+    await r.close()
+  })
+
+test('with the router: Back still goes through the router, and puts a back at 3924 with no saved place of its own', async () => {
+  const r = await routerPage('/?n=a')
+  r.read(3924)
+  await r.open('aside.rail .rel-row[data-note-id="c"]')
+  assert.equal(String(r.port().scrollTop), '0')
+  forgetPlaces()
+  await r.back()
+  assert.equal(r.href(), '/?n=a')
+  assert.equal(String(r.port().scrollTop), '3924')
+  await r.close()
+})
+
+test('with the router: Back after Enter on the row of the note you are reading still goes through the router', async () => {
+  const r = await routerPage('/?n=a')
+  r.read(3924)
+  await r.click('b')
+  r.read(2000)
+  await r.enter('b')
+  assert.equal(String(r.port().scrollTop), '0')
+  forgetPlaces()
+  await r.back()
+  assert.equal(r.href(), '/?n=a')
+  assert.equal(String(r.port().scrollTop), '3924')
+  await r.close()
+})
+
+// Every <Link> and every {to: '/', …} the app navigates with, as source text: an opening tag up to its closing >, an object up to its }.
+function openers(src: string) {
+  const found: {line: number; text: string}[] = []
+  const skipString = (i: number) => {
+    const quote = src[i]
+    for (i++; i < src.length && src[i] !== quote; i++) if (src[i] === '\\') i++
+    return i
+  }
+  const scan = (from: number, tag: boolean) => {
+    let depth = 0
+    for (let i = from; i < src.length; i++) {
+      const c = src[i]
+      if (c === "'" || c === '"' || c === '`') i = skipString(i)
+      else if (c === '{' || c === '(' || c === '[') depth++
+      else if (c === '}' || c === ')' || c === ']') {
+        depth--
+        if (!tag && depth === 0) return src.slice(from, i + 1)
+      } else if (tag && depth === 0 && c === '>' && src[i - 1] !== '=') return src.slice(from, i + 1)
+    }
+    return src.slice(from)
+  }
+  for (const m of src.matchAll(/<Link\b|\{to: '\/'/g)) found.push({line: src.slice(0, m.index).split('\n').length, text: scan(m.index, m[0] === '<Link')})
+  return found
+}
+// Opens a note: sets n to something (n: id, or the shorthand n), not n: undefined.
+const opensANote = (text: string) => /\bn: (?!undefined\b)|[{,]\s*n\s*[,}]/.test(text)
+
+test('every Link and navigation in the app that opens a note leaves its scroll to the note (opensNote)', async () => {
+  const {readdirSync, readFileSync} = await import('node:fs')
+  const dir = new URL('.', import.meta.url)
+  const files = readdirSync(dir).filter((f) => /\.tsx?$/.test(f) && !f.includes('.test.'))
+  const opening: string[] = []
+  const missing: string[] = []
+  for (const f of files)
+    for (const {line, text} of openers(readFileSync(new URL(f, dir), 'utf8')))
+      if (opensANote(text)) (opening.push(`${f}:${line}`), /\bopensNote\b/.test(text) || missing.push(`${f}:${line}`))
+  assert.deepEqual(missing, [])
+  // The scan finds them: the list, the drawer, [[links]] (canvas and read-only copy), Connections, the cluster, the map, citations, tasks.
+  for (const f of ['NoteList.tsx', 'Sidebar.tsx', 'BodyCanvas.tsx', 'NoteDocument.tsx', 'Rail.tsx', 'LinkGraph.tsx', 'Cluster.tsx', 'NotesMap.tsx', 'Ask.tsx', 'Board.tsx'])
+    assert.ok(opening.some((at) => at.startsWith(`${f}:`)), `${f} opens a note: ${opening}`)
+  assert.ok(opening.length >= 20, String(opening.length))
+})
+
+test('on a phone, with the router: a tap on the row of c (no saved place) from a read down to 3924 opens c at the top', async () => {
+  const r = await routerPage('/?n=a', true)
+  r.read(3924)
+  await r.click('c')
+  assert.equal(r.href(), '/?n=c')
+  assert.equal(String(r.port().scrollTop), '0')
+  assert.equal(String(placeOf('a')), '3924')
+  await r.close()
+})
+
+test('on a phone, with the router: a tap on the row of b (saved at 4230) from a read down to 3924 opens b at 4230', async () => {
+  remember('b', 4230)
+  const r = await routerPage('/?n=a', true)
+  r.read(3924)
+  await r.click('b')
+  assert.equal(String(r.port().scrollTop), '4230')
+  await r.close()
+})
+
+test('on a phone, with the router: Back from c to a puts a back at 3924', async () => {
+  const r = await routerPage('/?n=a', true)
+  r.read(3924)
+  await r.click('c')
+  forgetPlaces()
+  await r.back()
+  assert.equal(String(r.port().scrollTop), '3924')
   await r.close()
 })

@@ -1,5 +1,6 @@
 import {forwardRef, useEffect, useImperativeHandle, useRef, useState, type FocusEvent} from 'react'
 import {Link, useNavigate} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {snippet, UNTITLED, type Note} from '../lib/model'
 import {recorded} from '../lib/saver'
 import {scopeName, type Search} from '../lib/scope'
@@ -23,7 +24,7 @@ function useTrashActions(w: World, s: Search, say: (said: Said | null) => void =
   const restore = (n: Note) =>
     void recorded(n.id, restoreNote(n.id).then(() => true)).then((done) => {
       say(done ? {text: restoredLine(n)} : {text: notRestoredLine(n), retry: () => restore(n), id: n.id, control: 'trash-restore'})
-      if (done && s.n === n.id) void navigate({to: '/', search: {n: n.id}})
+      if (done && s.n === n.id) void navigate({to: '/', search: {n: n.id}, ...opensNote})
     })
   const erase = (n: Note) =>
     void recorded(n.id, deleteForever(n.id)).then((done) => {
@@ -137,7 +138,7 @@ export const TrashList = forwardRef<TrashHandle, ListProps>(function TrashList({
         )}
         {trash.map((n) => (
           <div key={n.id} role="listitem" className={`row trash-row${n.id === s.n ? ' sel' : ''}`} data-testid="trash-row" data-note-id={n.id}>
-            <Link to="/" search={{view: 'trash', n: n.id}} className="trash-open" data-testid="trash-open">
+            <Link to="/" search={{view: 'trash', n: n.id}} {...opensNote} className="trash-open" data-testid="trash-open">
               <div className="row-top">
                 <span className={`row-title${n.title ? '' : ' untitled'}`} data-testid="note-title">
                   {n.title || UNTITLED}

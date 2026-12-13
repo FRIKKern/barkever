@@ -4,6 +4,7 @@ import {dismissDropped, droppedStarsQuery, stuckQuery} from '../lib/library'
 import {syncStatus} from '../lib/local-copy'
 import {useUnsynced} from '../lib/saver'
 import {Link} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {UNTITLED, type Notebook} from '../lib/model'
 import type {Reach} from '../lib/online'
 import type {Search} from '../lib/scope'
@@ -46,7 +47,7 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
     const nb = shelf.byId.get(id)
     if (!n && !nb) return null
     return (
-      <Link key={id} to="/" search={n ? {...s, q: undefined, view: undefined, n: id} : {nb: id}} onClick={() => onPick(n && id)} className={`si${s.n === id ? ' on' : ''}`} data-testid={testid}>
+      <Link key={id} to="/" search={n ? {...s, q: undefined, view: undefined, n: id} : {nb: id}} {...(n ? opensNote : undefined)} onClick={() => onPick(n && id)} className={`si${s.n === id ? ' on' : ''}`} data-testid={testid}>
         <Icon name={icon} />
         <span className="t">{n ? n.title || UNTITLED : nb!.name}</span>
       </Link>
@@ -109,7 +110,7 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
           </div>
         ))}
         {tooBig.map((x) => (
-          <Link key={x.id} to="/" search={{...s, q: undefined, n: x.id}} onClick={() => onPick(x.id)} className="side-dropped" data-testid="sync-too-big" role="status">
+          <Link key={x.id} to="/" search={{...s, q: undefined, n: x.id}} {...opensNote} onClick={() => onPick(x.id)} className="side-dropped" data-testid="sync-too-big" role="status">
             Too many versions of “{links.byId.get(x.id)?.title || UNTITLED}” to sync. Resolve some to continue.
           </Link>
         ))}

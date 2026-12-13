@@ -53,12 +53,13 @@ export function openAtTitle(editor: HTMLElement | null, title: HTMLElement | nul
   if (port) port.scrollTop = 0
 }
 
-// A note opened from the list (Enter or a click on its row) is placed here, not by the router. With scrollRestoration on, the router
-// remembers the note's scroller by its place in the page and, once the new route has rendered, writes the scrollTop it read when the
-// navigation began back into it: into the next note when you came from another one, into the same note when you press Enter on its
-// own row. That write lands after openAtTitle and after the saved place, so the focused title ended up thousands of pixels off-screen.
-// Back and Forward still go through the router.
-export const fromList = {resetScroll: false} as const
+// Every forward open of a note is placed here, not by the router: a row in the list, a drawer pick, a [[link]], a Connections link,
+// Go to, the map, a citation, a task card, a new note. With scrollRestoration on, the router remembers the note's scroller by its place
+// in the page and, once the new route has rendered, writes the scrollTop it read when the navigation began back into it: into the next
+// note when you came from another one, into the same note when you press Enter on its own row. That write lands after openAtTitle and
+// after the saved place, so a focused title ended up thousands of pixels off-screen, and a note with no place opened part-way down.
+// Every navigation that opens a note passes this (note-place.test.ts checks the source). Back and Forward still go through the router.
+export const opensNote = {resetScroll: false} as const
 
 export type Place = {cancel: () => void; stop: () => void}
 
@@ -98,6 +99,9 @@ export function keepPlace(editor: HTMLElement, id: string, restore: boolean): Pl
   const swapped = new MutationObserver(place)
   if (body) swapped.observe(body, {attributes: true, attributeFilter: ['class']})
   place()
+  // A note with no place opens at the top, with its title in view. On a phone the app's one scroller still holds the list's or the
+  // last note's scroll, and the router (opensNote) no longer moves it. A keyboard open, Go to and ?line= place the note themselves.
+  if (restore && !places.has(id) && viewport().scrollTop) viewport().scrollTop = 0
 
   return {
     cancel() {
