@@ -39,7 +39,7 @@ const shelf = shelve([
   {id: 'd1', name: 'Plans', parent: 'd'},
 ])
 const w = {shelf, tags: []} as unknown as World
-const note = (notebook: string | null): Note => ({id: 'n1', title: 'A note', notebook, tags: [], blocks: [], links: [], updatedAt: '2026-12-01T09:30:00Z', rev: 'r', conflicts: [], gen: 0})
+const note = (notebook: string | null, gen: number): Note => ({id: 'n1', title: 'A note', notebook, tags: [], blocks: [], links: [], updatedAt: '2026-12-01T09:30:00Z', rev: 'r', conflicts: [], gen})
 
 type Clock = {tick(ms: number): void}
 
@@ -49,7 +49,7 @@ function mount(clock: Clock) {
   document.body.replaceChildren(host, away)
   const root = createRoot(host as unknown as Element)
   const calls: [string | null, string][] = []
-  const answers: ((ok: true | undefined) => void)[] = []
+  const answers: ((gen: number | undefined) => void)[] = []
   const write: Write = (from, to) => {
     calls.push([from, to])
     return new Promise((done) => answers.push(done))
@@ -65,14 +65,14 @@ function mount(clock: Clock) {
     heard: () => heard.join(' | '),
     wait: (ms: number) => act(async () => clock.tick(ms)),
     pause: () => act(async () => clock.tick(BURST_MS)),
-    show: (at: string | null) => act(() => root.render(createElement(RouterContextProvider, {router, children: createElement(NotebookPick, {w, note: note(at), write})}))),
+    show: (at: string | null, gen = 0) => act(() => root.render(createElement(RouterContextProvider, {router, children: createElement(NotebookPick, {w, note: note(at, gen), write})}))),
     pick: (to: string) =>
       act(() => {
         select().focus()
         select().value = to
         select().dispatchEvent(new window.Event('change', {bubbles: true}) as unknown as Event)
       }),
-    answer: (i: number, ok: true | undefined) => act(async () => answers[i](ok)),
+    answer: (i: number, ok: true | undefined, gen = 0) => act(async () => answers[i](ok && gen)),
     said: () => document.querySelector('[data-testid=notebook-said]')?.textContent ?? null,
     spoken: () => document.querySelector('[data-testid=notebook-said]')?.children.length ?? 0,
     alert: () => document.getElementById('heard')?.textContent ?? '',
@@ -171,9 +171,60 @@ test('a move made elsewhere while a pass saves is newer than the last saved move
   assert.deepEqual(v.calls, [['a', 'b'], ['b', 'c'], ['d', 'd1']])
 })
 
-// Known gap, not tested here: a move back to the old notebook made elsewhere, between a saved move and its redraw,
-// does not show. The notebook never changes from where it was drawn, so nothing tells the picker; it needs an ordering
-// signal on the note that a stale snapshot cannot fake. scripts/test-proof.mjs rejects failing todo tests.
+test('a move back to the old notebook made elsewhere, between a saved move and its redraw, shows, and the next pick moves from there', async (t) => {
+  const v = await start(t, 'a')
+  await v.pick('b')
+  await v.answer(0, true)
+  await v.pause()
+  assert.equal(v.said(), 'Moved to Home.')
+  await v.show('a')
+  assert.equal(v.select().value, 'b', 'the same note drawn again is older than the move')
+  await v.show('a', 1)
+  assert.equal(v.select().value, 'a')
+  assert.equal(v.said(), 'Moved to Home.', 'nothing more is said for a move made elsewhere')
+  await v.pick('c')
+  assert.deepEqual(v.calls, [['a', 'b'], ['a', 'c']])
+})
+
+test('a move back made elsewhere, drawn after a saved pick but before the keys pause, shows and claims nothing', async (t) => {
+  const v = await start(t, 'a')
+  await v.pick('b')
+  await v.answer(0, true)
+  await v.show('a', 1)
+  assert.equal(v.select().value, 'b', 'the keys have not paused')
+  await v.pause()
+  assert.equal(v.select().value, 'a')
+  assert.equal(v.heard(), '')
+  assert.equal(v.alert(), '')
+  assert.deepEqual(v.calls, [['a', 'b']])
+})
+
+test('a move back made elsewhere during a pass is written over by the newer pick, which moves from there', async (t) => {
+  const v = await start(t, 'a')
+  await v.pick('b')
+  await v.answer(0, true)
+  await v.show('a', 1)
+  await v.pick('c')
+  await v.pause()
+  assert.deepEqual(v.calls, [['a', 'b'], ['a', 'c']])
+  await v.answer(1, true, 1)
+  assert.equal(v.select().value, 'c')
+  assert.equal(v.heard(), 'Moved to Ideas.')
+})
+
+test('a change from elsewhere that reached the device before the pick landed, drawn after it, does not show over the pick', async (t) => {
+  const v = await start(t, 'a')
+  await v.pick('d')
+  await v.answer(0, true, 1)
+  await v.pause()
+  await v.show('a', 1)
+  assert.equal(v.select().value, 'd')
+  assert.equal(v.heard(), 'Moved to Work.')
+  await v.show('d', 1)
+  assert.equal(v.select().value, 'd')
+  await v.show('a', 2)
+  assert.equal(v.select().value, 'a', 'a later change from elsewhere still shows')
+})
 
 test('choosing the notebook already shown writes nothing', async (t) => {
   const v = await start(t, 'a')
