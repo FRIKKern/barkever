@@ -11,10 +11,15 @@ import {appEnv} from './dev-standin.ts'
 
 const APP = fileURLToPath(new URL('..', import.meta.url))
 const TOKEN = 'fixture-session'
+const REPLICA = 'fixture-replica'
+const session = 'data:text/javascript,' + encodeURIComponent(`
+  export const sessionToken = () => "${TOKEN}", sharedToken = () => false
+  export const movedFrom = async (replica) => replica === "${REPLICA}" ? undefined : {moved: "${REPLICA}"}
+`)
 const hooks = registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === './session' && context.parentURL?.endsWith('/server/barkpark.ts')) {
-      return {url: `data:text/javascript,export const sessionToken = () => "${TOKEN}", sharedToken = () => false`, shortCircuit: true}
+    if (specifier === './session' && /\/server\/(barkpark|sync)\.ts$/.test(context.parentURL ?? '')) {
+      return {url: session, shortCircuit: true}
     }
     return next(/^\.\.?\/[\w/-]+$/.test(specifier) ? `${specifier}.ts` : specifier, context)
   },
@@ -59,12 +64,23 @@ test('npm run dev:standin refuses to start when the dev flag is missing', async 
 test('it listens on loopback above port 18000, never 8792 or 8793, and points vite dev at itself', () => {
   assert.ok(standin.port > 18000 && ![8792, 8793].includes(standin.port))
   assert.match(standin.url, /^http:\/\/127\.0\.0\.1:\d+$/)
+  assert.equal(standin.address().address, '127.0.0.1', 'the socket, not just the URL, is on loopback')
   const child = appEnv(standin, {BARKEVER_E2E: '1', BARKEVER_E2E_PASSWORD: 'x', BARKPARK_CLOUD_URL: 'https://cloud.invalid', BARKPARK_DATASET: 'production', PATH: '/bin'})
   assert.deepEqual(
     [child.BARKEVER_STANDIN, child.BARKEVER_SHARED_TOKEN, child.BARKPARK_URL, child.BARKPARK_TOKEN, child.BARKPARK_DATASET, child.PATH],
     ['1', '1', standin.url, TOKEN, STANDIN_DATASET, '/bin'],
   )
   for (const gone of ['BARKEVER_E2E', 'BARKEVER_E2E_PASSWORD', 'BARKPARK_CLOUD_URL']) assert.equal(child[gone], undefined, gone)
+})
+
+test('with port 0 the system picks the port, and the socket itself is bound to 127.0.0.1 only', async (t) => {
+  const own = await startStandin({env: DEV, port: 0, editor: 'off', quiet: true})
+  t.after(() => own.close())
+  const bound = own.address()
+  assert.deepEqual({address: bound.address, family: bound.family}, {address: '127.0.0.1', family: 'IPv4'}, 'never 0.0.0.0, :: or a LAN address')
+  assert.equal(bound.port, own.port)
+  assert.ok(bound.port > 18000 && ![8792, 8793].includes(bound.port), String(bound.port))
+  assert.equal(own.url, `http://127.0.0.1:${bound.port}`)
 })
 
 test('the fixture holds notebooks, notes, Trash, tags and a conflict, all readable by the app', () => {
@@ -91,7 +107,7 @@ test('the note list reads through the app’s own Barkpark client', async () => 
 
 test('saving creates, patches with a revision check and deletes, and the listen stream carries each write', async () => {
   const ac = new AbortController()
-  const stream = await sync.listen(String(standin.events.length), ac.signal)
+  const stream = await sync.listen(String(standin.events.length), REPLICA, ac.signal)
   const reader = stream.body!.getReader()
   const created = await sync.mutate([{create: {_id: 'standin-new', _type: 'note', title: 'New', notebook: {_ref: 'fx-nb-inbox'}}}])
   assert.equal(created.status, 200)

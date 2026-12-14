@@ -2,6 +2,7 @@ import {useEffect, useMemo, useRef, useState} from 'react'
 import {flushSync} from 'react-dom'
 import {useQueryClient} from '@tanstack/react-query'
 import {useNavigate} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {rememberRecent} from '../lib/library'
 import {LOCAL_COPY, useLocalCopy} from '../lib/local-copy'
 import {UNTITLED} from '../lib/model'
@@ -9,36 +10,29 @@ import type {Pick} from '../lib/palette'
 import {useReach} from '../lib/online'
 import {scopeName, visibleNotes, type Search} from '../lib/scope'
 import {prepare} from '../lib/search'
-import {useCapture} from './capture'
-import {useToday} from './today'
+import {useMakers} from './makers'
 import {dropBlankDrafts, dropIfBlank} from '../replica/drop'
 import {restoreNote} from '../replica/local'
 import {recorded} from '../lib/saver'
 import {Board, type BoardHandle} from './Board'
 import {Editor} from './Editor'
+import {EmptyPane} from './EmptyPane'
 import {useBackStep, useLeave, useLeaveView} from './history'
-import {useRail} from './local-prefs'
+import {useRail, useSingleKeys} from './local-prefs'
+import {MapEmpty} from './MapEmpty'
 import {NoteList, type ListHandle} from './NoteList'
+import {appScroller} from './note-place'
 import {NotesMap} from './NotesMap'
 import {Palette, usePalette} from './Palette'
 import {Rail} from './Rail'
 import {Sidebar} from './Sidebar'
+import {SyncHeard} from './SyncHeard'
 import {TrashedNote, TrashList, TrashNotice, type TrashHandle} from './Trash'
 import {useWorld} from './world'
+import {capturesKey, plainKey, todayKey} from './keys'
 
 const RECENT_AFTER_MS = 800
 const AWAY = {offline: 'Offline. Changes made now won’t reach Barkpark until you reconnect.', unreachable: 'Can’t reach Barkpark. Changes stay on this device until it answers.'}
-
-const typingIn = (t: EventTarget | null) => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
-
-const plainKey = (e: KeyboardEvent, key: string) => e.key === key && !e.metaKey && !e.ctrlKey && !e.altKey && !typingIn(e.target)
-
-const todayKey = (e: KeyboardEvent) => e.key.toLowerCase() === 't' && !e.shiftKey && !e.repeat && plainKey(e, e.key)
-
-function capturesKey(e: KeyboardEvent): boolean {
-  if (e.key.toLowerCase() !== 'n' || e.altKey || e.repeat) return false
-  return e.metaKey || e.ctrlKey ? !e.shiftKey : !typingIn(e.target)
-}
 
 export function Shell({s}: {s: Search}) {
   const qc = useQueryClient()
@@ -47,6 +41,7 @@ export function Shell({s}: {s: Search}) {
   const reach = useReach()
   const localCopy = useLocalCopy() && reach === 'online'
   const [rail, toggleRail] = useRail()
+  useSingleKeys()
   const [drawer, setDrawer] = useState(false)
   const [focusTitle, setFocusTitle] = useState<{id: string}>()
   const [focusBody, setFocusBody] = useState<{id: string}>()
@@ -54,8 +49,8 @@ export function Shell({s}: {s: Search}) {
   const boardRef = useRef<BoardHandle>(null)
   const trashRef = useRef<TrashHandle>(null)
   const [moved, setMoved] = useState<string>()
-  const capture = useCapture(w, s)
-  const openToday = useToday(w, (id) => setFocusBody({id}))
+  const making = useMakers(w, s, {onToday: (id) => setFocusBody({id}), elsewhere: () => list.current?.search()})
+  const {capture, openToday} = making
   const back = useBackStep(s)
   const navigate = useNavigate()
   const leaveMap = useLeaveView(s)
@@ -106,7 +101,7 @@ export function Shell({s}: {s: Search}) {
     if (p.act === 'new') return newNote?.()
     if (p.act === 'today') return goToday?.()
     if (p.act === 'rail') return toggleRail()
-    void navigate({to: '/', search: p.to}).then(() => requestAnimationFrame(() => (p.note ? setFocusTitle({id: p.note.id}) : list.current?.row('') || palette.restore())))
+    void navigate({to: '/', search: p.to, ...(p.to?.n ? opensNote : undefined)}).then(() => requestAnimationFrame(() => (p.note ? setFocusTitle({id: p.note.id}) : list.current?.row('') || palette.restore())))
   }
 
   useEffect(() => {
@@ -123,7 +118,7 @@ export function Shell({s}: {s: Search}) {
 
   const shown = palette.open && <Palette w={w} s={s} canNew={!!newNote} onPick={choose} onClose={() => palette.close(true)} />
   const notice = (localCopy || reach !== 'online') && (
-    <div className="offline" role="status" data-testid={localCopy ? 'local-copy' : 'offline'}>
+    <div className="offline" data-testid={localCopy ? 'local-copy' : 'offline'}>
       <span className="dot" />
       {reach !== 'online' ? AWAY[reach] : LOCAL_COPY}
     </div>
@@ -132,23 +127,26 @@ export function Shell({s}: {s: Search}) {
   if (mapOn)
     return (
       <>
+        <SyncHeard />
         {localCopy && notice}
-        <NotesMap w={w} from={s.n} onLeave={leaveMap} />
+        <NotesMap w={w} from={s.n} onLeave={leaveMap} onNew={newNote} none={<MapEmpty reach={reach} canNew={!!newNote} />} />
         {shown}
+        {making.notice && <div className="notices">{making.notice}</div>}
       </>
     )
 
   const undo = (id: string) => {
     setMoved(undefined)
     void recorded(id, restoreNote(id).then(() => true)).then((done) => {
-      if (done) void navigate({to: '/', search: {...s, view: undefined, n: id}})
+      if (done) void navigate({to: '/', search: {...s, view: undefined, n: id}, ...opensNote})
     })
   }
 
   const cls = ['app', open ? 'has-note' : 'no-note', (!note || rail === false) && 'no-rail', note && rail === true && 'rail-forced', drawer && 'drawer'].filter(Boolean).join(' ')
   return (
-    <div className={cls}>
+    <div className={cls} {...appScroller(open?.id)}>
       <Sidebar w={w} s={s} reach={reach} localCopy={localCopy} modal={drawer} onNew={newNote} onToday={goToday} onPick={pick} />
+      <SyncHeard />
       {drawer && <div className="scrim" onClick={closeDrawer} />}
       {shown}
       <div className="behind" inert={drawer}>
@@ -169,6 +167,7 @@ export function Shell({s}: {s: Search}) {
                   focusTitle={focusTitle?.id === note.id ? focusTitle : undefined}
                   focusBody={focusBody?.id === note.id ? focusBody : undefined}
                   back={back}
+                  rail={rail}
                   onEscape={() => list.current?.row(note.id) || back.go()}
                   onRail={toggleRail}
                   onTrashed={setMoved}
@@ -178,14 +177,17 @@ export function Shell({s}: {s: Search}) {
             ) : trashed ? (
               <TrashedNote w={w} s={s} note={trashed} back={back} />
             ) : (
-              <main className="editor" aria-label="Note">
-                <div className="empty-ed">{s.n ? 'That note is gone.' : trashOn ? 'Pick a note to restore it or delete it forever.' : 'Pick a note, or press N for a new one.'}</div>
-              </main>
+              <EmptyPane w={w} s={s} shown={found.notes.length} onNew={newNote} />
             )}
           </>
         )}
       </div>
-      {moved && <TrashNotice id={moved} onUndo={() => undo(moved)} onDone={() => setMoved(undefined)} />}
+      {(moved || making.notice) && (
+        <div className="notices">
+          {making.notice}
+          {moved && <TrashNotice id={moved} onUndo={() => undo(moved)} onDone={() => setMoved(undefined)} />}
+        </div>
+      )}
     </div>
   )
 }

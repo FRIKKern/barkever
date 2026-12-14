@@ -11,7 +11,7 @@ test.afterAll(() => dropProfilesAfter(quitAll))
 test.afterEach(({}, info) => keepScreenshotOnFailure(info))
 
 const ask = async (page: Page, question: string) => {
-  await page.getByLabel('Ask about your notes').fill(question)
+  await page.getByLabel('Ask about your notes', {exact: true}).fill(question)
   await page.keyboard.press('Enter')
 }
 
@@ -28,6 +28,9 @@ test('J07 in the Mac app: the bridge runs fake claude, falls back to fake codex,
   const run = await launchPlain(data, 'mock', {fake, overrides: {ANTHROPIC_API_KEY: 'e2e-not-a-key', OPENAI_API_KEY: 'e2e-not-a-key', CLAUDECODE: '1'}})
   const {page} = run
   await signIn(page)
+  // Hosted macos-15 holds the 1280-wide window to 1024, under the 1180 px rail breakpoint (app/src/styles/mobile.css).
+  // Open the rail as its own toggle would (barkever.rail), so the Ask tab shows at any width.
+  await page.evaluate(() => localStorage.setItem('barkever.rail', 'open'))
   await page.emulateMedia({colorScheme: 'dark'})
   await page.goto(`${new URL(page.url()).origin}/?n=fx-note-10`)
   await page.getByTestId('ask-tab').click()
@@ -98,7 +101,7 @@ test('J07 in the Mac app: the bridge runs fake claude, falls back to fake codex,
   expect(await direct()).toEqual({error: 'AI is off. Nothing leaves this Mac.'})
   expect(fake.calls()).toHaveLength(calls)
   await page.getByTestId('ai-switch').check()
-  await expect(page.getByLabel('Ask about your notes')).toBeVisible()
+  await expect(page.getByLabel('Ask about your notes', {exact: true})).toBeVisible()
   expect(await direct()).toMatchObject({found: true, provider: 'claude'})
   expect(fake.calls()).toHaveLength(calls + 1)
   await run.quit()

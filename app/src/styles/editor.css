@@ -1,13 +1,19 @@
 .crumb { display: flex; align-items: center; gap: var(--sp-half); font-size: var(--fs-s); color: var(--c-muted); min-width: 0; white-space: nowrap; }
 .ed-actions { margin-left: auto; display: flex; align-items: center; gap: var(--sp-1); }
 .saved { font-size: var(--fs-xs); color: var(--c-muted); margin-right: var(--sp-2); }
-.saved.failed { color: var(--c-del-fg); }
+.saved.unsaved { color: var(--c-del-fg); }
+.saved.unchecked { color: var(--c-warn-fg); }
 .ed-scroll { flex: 1; overflow: auto; }
+/* WCAG 2.4.7: a keyboard open of a note with a place focuses its scroller; the ring sits inside, so the app's clipping can't hide it. */
+.ed-scroll:focus-visible { outline-offset: -2px; }
 .doc { max-width: var(--w-doc); margin: 0 auto; padding: var(--sp-6) var(--sp-6) var(--sp-7); }
 .doc-title { display: block; width: 100%; resize: none; border: 0; outline: 0; padding: 0; background: none; field-sizing: content; font-size: var(--fs-xl); line-height: var(--lh-tight); font-weight: var(--fw-bold); margin: 0 0 var(--sp-2); letter-spacing: -.01em; color: var(--c-text); }
 .doc-title::placeholder { color: var(--c-muted); }
+/* WCAG 2.4.7: the title and body drop the browser outline, so they get the app's ring (base.css) back on focus. An outline, so nothing moves. Barkpark's canvas removes it with .bp-paper-surface .ProseMirror:focus (0,3,0); [contenteditable] lifts this rule to 0,3,1. */
+.doc-title:focus-visible, .held:focus-visible, bp-paper-canvas .ProseMirror[contenteditable]:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 1px; }
 .doc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-half) var(--sp-3); font-size: var(--fs-s); color: var(--c-muted); padding-bottom: var(--sp-4); margin-bottom: var(--sp-4); border-bottom: 1px solid var(--c-border-soft); }
 .nbchip { display: inline-flex; align-items: center; gap: var(--sp-half); color: var(--c-text-2); }
+.nbchip.pick:has(select:focus-visible) { outline: 2px solid var(--c-accent); outline-offset: 1px; }
 .held { display: block; width: 100%; padding: 0; border: 0; outline: none; resize: none; background: none; color: inherit; font: inherit; field-sizing: content; }
 .doc-body { font-size: var(--fs-body); line-height: var(--lh-body); min-height: var(--sp-7); }
 .doc-body, .doc-body .blocks { --bp-codeblock-radius: var(--r-m); --bp-codeblock-pad: var(--sp-3) var(--sp-4); --bp-codeblock-margin: var(--sp-3) 0; --bp-codeblock-size: var(--fs-s); --bp-codeblock-lh: var(--lh-body); }
@@ -42,7 +48,8 @@
 .blocks img { display: block; margin: 0 0 var(--sp-3); border: 1px solid var(--c-border-soft); border-radius: var(--r-m); background: var(--c-rail); color: var(--c-muted); }
 .blocks .bp-role-pullquote { padding-left: var(--sp-4); border-left: 3px solid var(--c-border-soft); color: var(--c-text-2); }
 .wl { color: var(--c-accent); background: var(--c-accent-soft); border-radius: var(--r-s); padding: 0 var(--sp-1); white-space: nowrap; }
-.wl::before { content: "↗ "; font-size: .8em; opacity: .7; }
+/* The ↗ is decorative: the empty alt text after "/" keeps it out of the link's accessible name, so a note link is named by its title alone. The first content is the fallback for engines without alt text. */
+.wl::before { content: "↗ "; content: "↗ " / ""; font-size: .8em; opacity: .7; }
 .wl:hover { background: var(--c-accent); color: var(--c-on-accent); }
 .canvas-note { font-size: var(--fs-s); color: var(--c-warn-fg); background: var(--c-warn-bg); border-radius: var(--r-m); padding: var(--sp-2) var(--sp-3); margin-bottom: var(--sp-3); }
 .doc-body.live .blocks { display: none; }
@@ -68,14 +75,21 @@ bp-paper-canvas [data-wikilink][data-missing], .wl.missing { color: var(--c-mute
   --paper-picker-rule: var(--c-border-soft); --paper-picker-rule-soft: var(--c-hover); --paper-picker-accent: var(--c-accent); --paper-picker-accent-soft: var(--c-accent-soft);
   --paper-picker-chrome-bg: var(--c-raised); --paper-picker-chrome-border: var(--c-border); --paper-picker-shadow: var(--shadow-pop);
 }
-.empty-ed { margin: auto; text-align: center; color: var(--c-muted); font-size: var(--fs-m); }
+.empty-ed { margin: auto; padding: var(--sp-4); max-width: 36ch; display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); text-align: center; color: var(--c-text-2); font-size: var(--fs-m); }
+.empty-ed p { margin: 0; }
+.empty-ed .empty-new { border: 1px solid var(--c-border); }
 .stuck-opening { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--sp-3); padding: var(--sp-4); text-align: center; color: var(--c-muted); font-size: var(--fs-m); }
 .nbchip.pick { border-radius: var(--r-pill); padding: 1px var(--sp-2) 1px var(--sp-half); margin-left: calc(-1 * var(--sp-half)); }
 .nbchip.pick:hover, .nbchip.pick:focus-within { background: var(--c-hover); }
 .nbchip select { appearance: none; field-sizing: content; border: 0; outline: 0; background: none; color: inherit; font: inherit; padding: 0; cursor: pointer; }
 .tag.chip { display: inline-flex; align-items: center; gap: var(--sp-hair); padding-right: var(--sp-1); }
-.tag.chip button { color: var(--c-muted); line-height: 1; padding: 0 var(--sp-hair); border-radius: var(--r-pill); }
+.tag.chip button { position: relative; color: var(--c-muted); line-height: 1; padding: 0 var(--sp-hair); border-radius: var(--r-pill); }
 .tag.chip button:hover { color: var(--c-text); background: var(--c-border); }
+/* WCAG 2.5.8: a 24×24 hit area for ×, grown right and up/down only, never left over the #tag link; the row gaps keep it off its neighbours. */
+.tag.chip button::after { content: ""; position: absolute; left: 0; top: 50%; width: var(--sp-5); height: var(--sp-5); transform: translateY(-50%); }
 .tag-add { width: calc(var(--sp-7) + var(--sp-4)); border: 0; outline: 0; background: none; font: inherit; color: var(--c-text); padding: 1px var(--sp-1); border-radius: var(--r-pill); }
 .tag-add::placeholder { color: var(--c-muted); }
 .tag-add:focus { background: var(--c-hover); width: calc(2 * var(--sp-7)); }
+.tag-add:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 1px; }
+.note-tags { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-half) var(--sp-3); min-width: 0; }
+.tag-failed { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); color: var(--c-del-fg); }

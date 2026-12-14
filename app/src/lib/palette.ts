@@ -94,5 +94,8 @@ export function rank(a: Ask): {picks: Pick[]; marks: string[]} {
   const picks = [...cmds, ...best(notebooks(a, q, ts), PLACES_SHOWN), ...best(tags(a, q, ts), PLACES_SHOWN), ...notes]
   picks.sort((x, y) => y.score - x.score || KIND_ORDER[x.kind] - KIND_ORDER[y.kind])
   const typed = a.q.trim()
-  return {picks: [...picks, {key: 'search', kind: 'command', label: `Search all notes for “${typed}”`, score: LAST, to: {q: typed}}], marks: found.marks}
+  const hits = found.notes.length
+  if (!hits) return {picks, marks: found.marks}
+  const all: Pick = {key: 'search', kind: 'command', label: `Search all notes for “${typed}”`, detail: `${hits} note${hits === 1 ? '' : 's'}`, score: LAST, to: {q: typed}}
+  return {picks: [...picks, all], marks: found.marks}
 }

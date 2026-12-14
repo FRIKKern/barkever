@@ -1,5 +1,6 @@
 import {PortableDoc, type PortableDocProps} from '@portable-doc/react'
 import {useRouter} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {Component, type MouseEvent} from 'react'
 import {linkWords, type Block, type Inline, type Note, type Title} from '../lib/model'
 import type {Search} from '../lib/scope'
@@ -31,7 +32,7 @@ export class ReplicaNoteDocument extends Component<ReplicaProps, never, (() => v
 
 export function NoteDocument({blocks, s, title, blockAttributes}: Props) {
   const router = useRouter()
-  const toNote = (n: string) => ({to: '/' as const, search: {...s, n}})
+  const toNote = (n: string) => ({to: '/' as const, search: {...s, n}, ...opensNote})
 
   function wikilink(node: Record<string, unknown>, defaultHtml: string) {
     const id = typeof node.docId === 'string' ? node.docId : undefined

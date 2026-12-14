@@ -1,18 +1,21 @@
-import {useEffect, useRef} from 'react'
+import {useRef} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {dismissDropped, droppedStarsQuery, stuckQuery} from '../lib/library'
 import {syncStatus} from '../lib/local-copy'
 import {useUnsynced} from '../lib/saver'
+import {useDay} from './day-clock'
 import {Link} from '@tanstack/react-router'
+import {opensNote} from './note-place'
 import {UNTITLED, type Notebook} from '../lib/model'
 import type {Reach} from '../lib/online'
 import type {Search} from '../lib/scope'
 import {dayId, dayKey} from '../lib/today'
+import {useDrawer} from './drawer'
 import {Icon} from './icons'
 import {MiniMap} from './MiniMap'
 import {SideTags} from './SideTags'
 import {SignOut} from './SignOut'
-import {toggleTheme} from './local-prefs'
+import {toggleTheme, useSingleKeys} from './local-prefs'
 import type {World} from './world'
 
 const RECENT_SHOWN = 5
@@ -22,15 +25,15 @@ type Props = {w: World; s: Search; reach: Reach; localCopy: boolean; modal: bool
 
 export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}: Props) {
   const self = useRef<HTMLElement>(null)
-  useEffect(() => {
-    if (modal) self.current?.querySelector<HTMLElement>('a[href], button:not(:disabled)')?.focus()
-  }, [modal])
+  useDrawer(self, modal, () => onPick())
   const pending = useUnsynced()
   const refused = useQuery(stuckQuery).data ?? []
   const tooBig = refused.filter((x) => x.why.includes(TOO_BIG))
   const stuck = refused.filter((x) => !x.why.includes(TOO_BIG))
   const dropped = useQuery(droppedStarsQuery).data ?? []
   const qc = useQueryClient()
+  const day = useDay()
+  const [keys, toggleKeys] = useSingleKeys()
   const {lib, shelf, prefs, links, perNotebook, tags} = w
   const count = (id: string) => shelf.scope(id).reduce((sum, nb) => sum + (perNotebook.get(nb) ?? 0), 0)
   const scoped = s.view || (!s.q && (s.nb || s.tag))
@@ -46,7 +49,7 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
     const nb = shelf.byId.get(id)
     if (!n && !nb) return null
     return (
-      <Link key={id} to="/" search={n ? {...s, q: undefined, view: undefined, n: id} : {nb: id}} onClick={() => onPick(n && id)} className={`si${s.n === id ? ' on' : ''}`} data-testid={testid}>
+      <Link key={id} to="/" search={n ? {...s, q: undefined, view: undefined, n: id} : {nb: id}} {...(n ? opensNote : undefined)} onClick={() => onPick(n && id)} className={`si${s.n === id ? ' on' : ''}`} data-testid={testid}>
         <Icon name={icon} />
         <span className="t">{n ? n.title || UNTITLED : nb!.name}</span>
       </Link>
@@ -62,11 +65,16 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
           <Icon name="brand" />
           Barkever
         </div>
+        {modal && (
+          <button className="icon-btn drawer-close" onClick={() => onPick()} title="Close" aria-label="Close" data-testid="drawer-close">
+            <Icon name="close" />
+          </button>
+        )}
       </div>
-      <button className="new-note" onClick={onNew ?? undefined} disabled={!onNew} data-testid="new-note">
+      <button className="new-note" onClick={onNew ?? undefined} disabled={!onNew} aria-keyshortcuts={keys ? 'N' : undefined} data-testid="new-note">
         <Icon name="plus" />
         New note
-        <kbd>N</kbd>
+        {keys && <kbd aria-hidden="true">N</kbd>}
       </button>
       <nav className="side-scroll">
         <Link to="/" search={{}} onClick={() => onPick()} className={`si${scoped || s.q ? '' : ' on'}`} data-testid="side-all">
@@ -74,20 +82,20 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
           All notes
           <span className="n">{lib.notes.length}</span>
         </Link>
-        <button className={`si${s.n === dayId(dayKey(new Date())) ? ' on' : ''}`} onClick={onToday ?? undefined} disabled={!onToday} data-testid="side-today">
+        <button className={`si${s.n === dayId(dayKey(day)) ? ' on' : ''}`} onClick={onToday ?? undefined} disabled={!onToday} aria-keyshortcuts={keys ? 'T' : undefined} data-testid="side-today">
           <Icon name="day" />
           Today
-          <kbd className="n">T</kbd>
+          {keys && <kbd className="n" aria-hidden="true">T</kbd>}
         </button>
         <Link to="/" search={{view: 'tasks'}} onClick={() => onPick()} className={`si${s.view === 'tasks' ? ' on' : ''}`} data-testid="side-tasks">
           <Icon name="tasks" />
           Tasks
           <span className="n">{w.tasks.open}</span>
         </Link>
-        <Link to="/" search={{...s, view: 'map'}} onClick={() => onPick()} className="si" data-testid="side-map">
+        <Link to="/" search={{...s, view: 'map'}} onClick={() => onPick()} className="si" aria-keyshortcuts={keys ? 'M' : undefined} data-testid="side-map">
           <Icon name="map" />
           Map
-          <kbd className="n">M</kbd>
+          {keys && <kbd className="n" aria-hidden="true">M</kbd>}
         </Link>
         <Link to="/" search={{view: 'trash'}} onClick={() => onPick()} className={`si${s.view === 'trash' ? ' on' : ''}`} data-testid="side-trash">
           <Icon name="trash" />
@@ -109,7 +117,7 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
           </div>
         ))}
         {tooBig.map((x) => (
-          <Link key={x.id} to="/" search={{...s, q: undefined, n: x.id}} onClick={() => onPick(x.id)} className="side-dropped" data-testid="sync-too-big" role="status">
+          <Link key={x.id} to="/" search={{...s, q: undefined, n: x.id}} {...opensNote} onClick={() => onPick(x.id)} className="side-dropped" data-testid="sync-too-big" role="status">
             Too many versions of “{links.byId.get(x.id)?.title || UNTITLED}” to sync. Resolve some to continue.
           </Link>
         ))}
@@ -118,6 +126,12 @@ export function Sidebar({w, s, reach, localCopy, modal, onNew, onToday, onPick}:
         <SideTags tags={tags} s={s} onPick={() => onPick()} />
         <MiniMap w={w} sel={s.n} />
       </nav>
+      <div className="side-set">
+        <label className="switch">
+          <input type="checkbox" checked={keys} onChange={toggleKeys} data-testid="single-keys-switch" />
+          Single-key shortcuts
+        </label>
+      </div>
       <div className="side-foot">
         <span className={`dot${reach === 'online' && !localCopy ? '' : ' off'}`} />
         <span data-testid="sync-status">{syncStatus(reach, pending, localCopy)}</span>

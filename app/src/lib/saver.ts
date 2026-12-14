@@ -5,7 +5,7 @@ import {jotted} from '../replica/journal'
 import {owesWords} from '../replica/local'
 import type {Reach} from './online'
 
-type SaveStatus = 'saved' | 'saving' | 'offline' | 'unreachable' | 'unchecked' | 'unsaved'
+export type SaveStatus = 'saved' | 'saving' | 'offline' | 'unreachable' | 'unchecked' | 'unsaved'
 export type Field = 'title' | 'body'
 type Stage = 'typed' | 'queued' | 'saved' | 'unchecked' | 'unsaved'
 
@@ -90,13 +90,17 @@ export const unsynced = () => (known && !failed ? new Set([...typed.keys(), ...q
 
 const READ_LIMIT_MS = 5000
 
+// Edits this tab holds outside the replica: typed, not yet written, or jotted in the journal.
+const held = () => [...typed.keys(), ...unwritten, ...jotted().map(([id]) => id)]
+export const heldNow = () => new Set(held()).size
+
 export function unsyncedNow(): Promise<number | null> {
   let timer: ReturnType<typeof setTimeout> | undefined
   return Promise.race([
     db()
       .then((d) => d.getAllKeys('outbox'))
       .then(
-        (keys) => new Set([...typed.keys(), ...unwritten, ...jotted().map(([id]) => id), ...keys]).size,
+        (keys) => new Set([...held(), ...keys]).size,
         () => null,
       ),
     new Promise<null>((done) => { timer = setTimeout(() => done(null), READ_LIMIT_MS) }),

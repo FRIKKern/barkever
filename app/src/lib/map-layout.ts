@@ -74,6 +74,17 @@ export function layoutNotesMap({notes, notebooks}: Library, links: Links): Notes
   return {areas: areas.sort(byId), nodes: nodes.sort((p, q) => rank(p.id, q.id)), at, edges, W, H}
 }
 
+// Every dot once, in the order you would read the map: notebook by notebook from the top left, then each notebook row by row, left to right.
+// Left and Right walk this list, so the keyboard reaches every dot whatever the layout.
+export function readingOrder(map: NotesMap): string[] {
+  const area = new Map(map.areas.map((a) => [a.id, a]))
+  const key = (n: MapNode) => [area.get(n.area)!.y, area.get(n.area)!.x, n.y, n.x]
+  return map.nodes
+    .map((n) => ({id: n.id, k: key(n)}))
+    .sort((p, q) => p.k.reduce((d, v, i) => d || v - q.k[i], 0) || (p.id < q.id ? -1 : 1))
+    .map((n) => n.id)
+}
+
 function areaLabel(a: Area, k: number): LabelBox | null {
   const room = a.w * k - 4 * MAP.r
   const chars = Math.floor(room / (MAP.titlePx * 0.56)) - 2

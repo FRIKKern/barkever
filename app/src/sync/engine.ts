@@ -2,6 +2,7 @@ import {confirmedSince, contactSince, isClosed, onClose} from '../lib/local-copy
 import {onChange} from '../replica/bus'
 import {db, replicaKey} from '../replica/db'
 import type {DocType} from '../replica/note'
+import {markSynced} from '../lib/first-sync'
 import {check, refetch} from './check'
 import {openFeed} from './feed'
 import {push} from './push'
@@ -113,7 +114,7 @@ async function session(lost: AbortSignal, replay: ReplayRetries) {
     await feed.close()
     return
   }
-  const stream = openStream(feed.since, feed.onFrame)
+  const stream = openStream(feed.since, replicaKey(), feed.onFrame)
   void stream.closed.then(() => active.abort())
   const stop = () => stream.close()
   window.addEventListener('offline', stop)
@@ -138,6 +139,7 @@ async function session(lost: AbortSignal, replay: ReplayRetries) {
     if (!(await stream.caughtUp)) return
     await feed.drained()
     feed.caughtUp()
+    await markSynced().catch((e) => console.warn('first sync', e))
     live = true
     if (!recover) run('catch-up', async () => {
       await verify()

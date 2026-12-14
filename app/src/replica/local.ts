@@ -21,28 +21,30 @@ export class ReadOnlyNote extends Error {
 
 type Change = (note: NoteDoc | undefined, entry: Entry | undefined, notebooks: NotebookDoc[]) => {note: NoteDoc | null; entry: Entry | null} | null
 
-async function write(id: string, change: Change, mode?: 'adopt' | 'drop') {
+async function write(id: string, change: Change, mode?: 'adopt' | 'drop'): Promise<number | undefined> {
   const tx = (await db()).transaction([...NOTE_STORES, 'notebooks', ...(mode === 'drop' ? ['meta'] as const : [])] as const, 'readwrite')
   const [notes, rows, outbox] = [tx.objectStore('notes'), tx.objectStore('rows'), tx.objectStore('outbox')]
   const [local, entry] = await Promise.all([notes.get(id), outbox.get(id)])
   const meta = mode === 'drop' ? tx.objectStore('meta') : undefined
   let blankJot: Jotted | undefined
   if (meta) {
-    if (!local || local.trashed || !empty(local) || (local._rev && (await meta.get(madeKey(id))) !== true)) return tx.done
+    if (!local || local.trashed || !empty(local) || (local._rev && (await meta.get(madeKey(id))) !== true)) return tx.done.then(() => undefined)
     blankJot = jottedOf(id)
-    if (owesWords(id) || (blankJot && holdsWords(blankJot))) return tx.done
+    if (owesWords(id) || (blankJot && holdsWords(blankJot))) return tx.done.then(() => undefined)
   }
   const next = change(local && stored(local), entry, local ? [] : await tx.objectStore('notebooks').getAll())
-  if (!next) return tx.done
+  if (!next) return tx.done.then(() => local && (local._gen ?? 0))
   if (local && next.note && holds(next.note, next.entry) && !sameContent(stored(local), next.note)) throw new ReadOnlyNote(id)
+  const gen = mode === 'adopt' ? (local?._gen ?? 0) + 1 : local?._gen
   await Promise.all([
-    ...(next.note ? [notes.put({...withRaw(next.note, rawOf(local)), _gen: mode === 'adopt' ? (local?._gen ?? 0) + 1 : local?._gen}), rows.put(toRow(next.note))] : [notes.delete(id), rows.delete(id)]),
+    ...(next.note ? [notes.put({...withRaw(next.note, rawOf(local)), _gen: gen}), rows.put(toRow(next.note))] : [notes.delete(id), rows.delete(id)]),
     next.entry ? outbox.put(next.entry) : outbox.delete(id),
     ...(meta ? [meta.delete(madeKey(id))] : []),
     tx.done,
   ])
   if (blankJot) unjotReplayed(id, blankJot.seq, false)
   notify({kind: 'local', ids: [id]})
+  return next.note ? (gen ?? 0) : undefined
 }
 
 const bump = (id: string, before: NoteDoc | null, entry: Entry | undefined, extra: Partial<Entry> = {}): Entry =>
@@ -89,6 +91,11 @@ function owe(list: Owed[], seq: number, p: Jot, joined?: number): Owed[] {
 const editFor = ({patch: p}: Owed): Edit => (isTitle(p) ? overTitle(p.shown ?? '', p.title!) : withBody(p.base!, p.after!))
 
 export const owesWords = (id: string) => owed.has(id)
+
+export const owedEdits = (id: string) => owed.get(id)?.length ?? 0
+
+// How many body blocks the owed edits would write, so a test can see that a joined edit does not grow on each join.
+export const owedBlocks = (id: string) => (owed.get(id) ?? []).reduce((n, o) => n + (o.patch.after?.length ?? 0), 0)
 
 const owedTitles = new Set<string>()
 
@@ -171,11 +178,31 @@ export const restoreNote = (id: string) => edit(id, (note) => {
   return n
 })
 
+// Where a note stands after a write that failed: still in Trash, out of it, or unknown when it cannot be read.
+export async function trashState(id: string): Promise<'trash' | 'out' | undefined> {
+  try {
+    return (await (await db()).get('notes', id))?.trashed ? 'trash' : 'out'
+  } catch {
+    return undefined
+  }
+}
+
 export const savedTitle = async (id: string) => (await (await db()).get('notes', id))?.title ?? ''
 
-export const keepVersion = (id: string, key: string, shown: Pick<NoteDoc, 'title' | 'body'>) => edit(id, (n, server) => keep(n, key, shown, now(), `local-${crypto.randomUUID()}`, deviceId(), server), 'adopt')
+// True when this write removed the version. False when it was already gone, because another device or tab resolved
+// it first, so the caller must not say that this press kept or dismissed it.
+const acted = (id: string, change: Edit, mode?: 'adopt') => {
+  let did = false
+  return edit(id, (n, server) => {
+    const next = change(n, server)
+    did = next !== n
+    return next
+  }, mode).then(() => did)
+}
 
-export const dismissVersion = (id: string, key: string) => edit(id, (n) => dismiss(n, key))
+export const keepVersion = (id: string, key: string, shown: Pick<NoteDoc, 'title' | 'body'>) => acted(id, (n, server) => keep(n, key, shown, now(), `local-${crypto.randomUUID()}`, deviceId(), server), 'adopt')
+
+export const dismissVersion = (id: string, key: string) => acted(id, (n) => dismiss(n, key))
 
 export async function editBody(id: string, base: Block[], after: Block[]) {
   const out = await journaled(id, {base, after})
