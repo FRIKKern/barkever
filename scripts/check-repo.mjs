@@ -209,7 +209,7 @@ function rawHtmlTagAt(text, start) {
         value = text.slice(valueStart, position);
       }
     }
-    if ((attribute === "src" || attribute === "srcset") && !attributes.has(attribute)) attributes.set(attribute, value);
+    if (["src", "srcset", "alt", "media", "href"].includes(attribute) && !attributes.has(attribute)) attributes.set(attribute, value);
   }
   return { start, end: text.length, incomplete: true };
 }
@@ -568,12 +568,9 @@ function markdownTokens(text, references) {
       }
       markNonText(opener.start);
       markers.lastIndex = link.end;
-      if (opener.image) {
-        tokens.length = opener.tokenStart;
-        tokens.push({ target: inline ? decodeMarkdownDestination(link.target) : link.target });
-      } else {
-        noLinkOpeners = true;
-      }
+      if (opener.image) tokens.length = opener.tokenStart;
+      else noLinkOpeners = true;
+      tokens.push({ image: opener.image, target: inline ? decodeMarkdownDestination(link.target) : link.target });
     } else if (!brackets.length && (marker[0] === "www." || /^(?:https?|ftp):\/\/$/i.test(marker[0]))) {
       const end = afterGfmUrl(text, marker.index, marker[0]);
       if (end !== undefined) markers.lastIndex = end;
@@ -798,15 +795,17 @@ function* srcsetUrls(value) {
   }
 }
 
-function* htmlImageTargets(token) {
+function* htmlTargets(token) {
+  if (token.name === "a" && !token.closing && token.attributes.has("href")) yield entities.decodeHTMLAttribute(token.attributes.get("href")).trim();
   if (token.closing || (token.name !== "img" && token.name !== "source")) return;
   for (const [attribute, raw] of token.attributes) {
     if (attribute === "srcset") yield* srcsetUrls(entities.decodeHTMLAttribute(raw));
-    else if (token.name === "img") yield trimSpace(entities.decodeHTMLAttribute(raw), htmlAsciiSpace);
+    else if (attribute === "src" && token.name === "img") yield trimSpace(entities.decodeHTMLAttribute(raw), htmlAsciiSpace);
   }
 }
 
-function* readmeImageTargets(readme) {
+export function* readmeElements(readme) {
+  entities ??= require("entities");
   const references = new Map();
   const footnotes = new Map();
   const blocks = [...readmeBlocks(readme, references, footnotes)];
@@ -826,7 +825,7 @@ function* readmeImageTargets(readme) {
   }
 
   const fragments = [];
-  const inlineImages = new Map();
+  const inlineTargets = new Map();
   let offset = 0;
   const append = (fragment) => {
     fragments.push(fragment, "\n");
@@ -838,20 +837,24 @@ function* readmeImageTargets(readme) {
     if (note) rendered.push(note);
   }
   for (const section of rendered) {
-    for (const { markup, target } of section) {
+    for (const { markup, target, image } of section) {
       if (target === undefined) append(markup);
       else {
-        inlineImages.set(offset, target);
-        append("<img>");
+        inlineTargets.set(offset, target);
+        append(image ? "<img>" : "<a>");
       }
     }
   }
-  const markdownImages = [];
+  const markdown = [];
   for (const token of htmlTokens(fragments.join(""))) {
-    if (inlineImages.has(token.start)) markdownImages.push(inlineImages.get(token.start));
-    else yield* htmlImageTargets(token);
+    if (inlineTargets.has(token.start)) markdown.push({ name: token.name, targets: [inlineTargets.get(token.start)] });
+    else yield { ...token, targets: [...htmlTargets(token)] };
   }
-  yield* markdownImages;
+  yield* markdown;
+}
+
+function* readmeImageTargets(readme) {
+  for (const { name, targets } of readmeElements(readme)) if (name !== "a") yield* targets;
 }
 
 function trackedImage(target, tracked) {
@@ -903,7 +906,8 @@ export function problems(files, read, size, tracked = new Set(files)) {
   for (const f of files.filter((f) => IMG.has(extname(f).toLowerCase()))) {
     const bytes = size(f);
     imgTotal += bytes;
-    if (f !== "favicon.svg" && !/^(reference|docs\/img)\//.test(f)) fail(f, "images live in reference/ or docs/img/ (run evidence goes on the Barkpark task)");
+    const hero = /^docs\/images\/(hero|brand\/hero-(light|dark))\.svg$/.test(f);
+    if (!hero && f !== "favicon.svg" && !/^(reference|docs\/img)\//.test(f)) fail(f, "images live in reference/ or docs/img/ (run evidence goes on the Barkpark task)");
     if (bytes > 300 * 1024) fail(f, `${Math.round(bytes / 1024)} KB, cap 300 KB`);
   }
   if (imgTotal > 5 * 1024 * 1024) fail("images", `${Math.round(imgTotal / 1024)} KB total, cap 5 MB`);

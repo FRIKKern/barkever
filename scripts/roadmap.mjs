@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { buildModel, readHeading, readJourneys, readP7Triage, readPlan } from "./roadmap/model.mjs";
+import { renderStrip } from "./roadmap/strip.mjs";
 import { renderRoute } from "./roadmap/route.mjs";
 import { renderJourneys } from "./roadmap/journeys.mjs";
 import { syncGithub } from "./roadmap/github.mjs";
@@ -11,7 +12,7 @@ const GOAL = "task-42e5633d742184c5";
 const ORIGIN = /[:/]FRIKKern\/barkever(\.git)?$/i;
 const UNSTAGE_TRIES = 15;
 const UNSTAGE_WAIT_S = "0.2";
-const PICTURES = ["docs/img/roadmap.svg", "docs/img/journeys.svg"];
+const PICTURES = ["docs/img/roadmap.svg", "docs/img/journeys.svg", "docs/img/milestones-light.svg", "docs/img/milestones-dark.svg"];
 const root = new URL("..", import.meta.url).pathname;
 const flags = new Set(process.argv.slice(2));
 const KNOWN = ["--publish", "--sync", "--dry-run"];
@@ -58,7 +59,12 @@ const withoutDate = (svg) => svg.replace(/As of \d{4}-\d{2}-\d{2}/g, "");
 const previous = (path) => { try { return text(path); } catch { return ""; } };
 
 function draw(model) {
-  const drawn = { [PICTURES[0]]: renderRoute(model), [PICTURES[1]]: renderJourneys(model) };
+  const drawn = {
+    [PICTURES[0]]: renderRoute(model),
+    [PICTURES[1]]: renderJourneys(model),
+    [PICTURES[2]]: renderStrip(model, "light"),
+    [PICTURES[3]]: renderStrip(model, "dark"),
+  };
   const changed = PICTURES.filter((path) => withoutDate(previous(path)) !== withoutDate(drawn[path]));
   const before = Object.fromEntries(changed.map((path) => [path, previous(path)]));
   for (const path of changed) writeFileSync(`${root}${path}`, drawn[path]);

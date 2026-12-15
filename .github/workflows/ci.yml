@@ -57,7 +57,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: npm run check
+      - name: Check README, generated artwork and repository
+        run: npm run check
       - name: test proof
         run: node scripts/test-proof.mjs
 

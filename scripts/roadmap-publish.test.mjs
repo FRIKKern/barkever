@@ -103,6 +103,7 @@ function sandbox({ originName = "FRIKKern/barkever.git", board = goodBoard(), gi
   writeFileSync(join(main, "mac/e2e/mac.spec.ts"), "");
   writeFileSync(join(main, "docs/img/roadmap.svg"), OLD_PICTURE);
   writeFileSync(join(main, "docs/img/journeys.svg"), OLD_PICTURE);
+  for (const theme of ["light", "dark"]) writeFileSync(join(main, `docs/img/milestones-${theme}.svg`), OLD_PICTURE);
   git(main, "add", ".");
   git(main, "commit", "-qm", "base");
   git(main, "remote", "add", "origin", origin);
@@ -130,6 +131,9 @@ test("publish pushes one picture commit, then makes milestones, issues, and clos
   const base = box.head();
   const r = box.run();
   assert.equal(r.status, 0, r.stderr);
+  for (const theme of ["light", "dark"]) {
+    assert.match(box.git("show", `HEAD:docs/img/milestones-${theme}.svg`), /Ground \(Done\), Web \(In progress\)/);
+  }
   assert.notEqual(box.originHead(), base);
   assert.equal(box.originHead(), box.head());
   assert.equal(box.git("rev-parse", "HEAD~1"), base);
