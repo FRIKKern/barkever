@@ -2,9 +2,9 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { decodeHTMLAttribute } from "entities";
+import { decodeHTML, decodeHTMLAttribute } from "entities";
 import { SaxesParser } from "saxes";
-import { readmeElements } from "./check-repo.mjs";
+import { readmeElements, readmeHeadings } from "./check-repo.mjs";
 
 const root = realpathSync(new URL("..", import.meta.url));
 const namespace = "http://www.w3.org/2000/svg";
@@ -27,6 +27,7 @@ export function checkSvg(xml) {
   requireThat(!/https?:\/\//i.test(xml.replaceAll(namespace, "")), "external URL in SVG");
   const parser = new SaxesParser({ xmlns: true });
   const stack = [];
+  const ids = new Set();
   const content = { title: "", desc: "", style: "" };
   parser.on("doctype", () => { throw new Error("SVG doctype"); });
   parser.on("processinginstruction", () => { throw new Error("SVG processing instruction"); });
@@ -36,6 +37,7 @@ export function checkSvg(xml) {
       requireThat(name === "svg" && /^0 0 830 [1-9]\d*$/.test(attributes.viewBox?.value), "expected viewBox 0 0 830 H");
     }
     stack.push(name);
+    if (attributes.id) ids.add(attributes.id.value);
     for (const attr of Object.values(attributes)) {
       if (attr.name === "xmlns" && attr.value === namespace) continue;
       requireThat(!attr.prefix && !/^on/i.test(attr.name), "unsafe SVG attribute " + attr.name);
@@ -55,11 +57,29 @@ export function checkSvg(xml) {
   requireThat(content.title.trim() && content.desc.trim(), "missing SVG title or description");
   safeStyle(content.style);
   requireThat(/@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{\s*\*\s*\{\s*animation\s*:\s*none\s*!important\s*;?\s*\}/i.test(content.style), "missing reduced motion override");
+  return ids;
+}
+
+function anchors(markdown) {
+  const ids = new Set();
+  for (const heading of readmeHeadings(markdown)) {
+    const text = heading.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/<[^>]+>/g, "");
+    const slug = decodeHTML(text).toLowerCase().replace(/[^\p{L}\p{M}\p{N} _-]/gu, "").replaceAll(" ", "-");
+    let id = slug;
+    for (let n = 1; ids.has(id); n++) id = slug + "-" + n;
+    ids.add(id);
+  }
+  for (const { name, attributes } of readmeElements(markdown)) {
+    if (attributes?.has("id")) ids.add(decodeHTMLAttribute(attributes.get("id")));
+    if (name === "a" && attributes?.has("name")) ids.add(decodeHTMLAttribute(attributes.get("name")));
+  }
+  return ids;
 }
 
 export function checkReadme(readme) {
   requireThat(!forbidden.test(readme), "placeholder, model name or local path in README");
   const svgs = new Set();
+  const fragments = new Map();
   let picture;
   for (const { name, closing, attributes, targets } of readmeElements(readme)) {
     if (name === "picture") {
@@ -83,20 +103,28 @@ export function checkReadme(readme) {
         requireThat(name === "a" && /^(https?:|mailto:)/i.test(target), "expected a local image or web link");
         continue;
       }
-      const path = decodeURIComponent(target.split(/[?#]/, 1)[0]).replace(/^\//, "");
-      if (!path && target.startsWith("#") && name === "a") continue;
+      const local = name === "a" && target.startsWith("#");
+      const path = local ? "README.md" : decodeURIComponent(target.split(/[?#]/, 1)[0]).replace(/^\//, "");
       requireThat(path && !path.split("/").includes(".."), "invalid relative path " + target);
       const file = realpathSync(resolve(root, path));
       const rel = relative(root, file);
       requireThat(rel !== ".." && !rel.startsWith(".." + sep), "link leaves the repository");
       requireThat(name === "a" || statSync(file).isFile(), "expected an image file at " + path);
       if (/\.svg$/i.test(path)) svgs.add(rel);
+      const hash = target.indexOf("#");
+      if ((name === "a" || svgs.has(rel)) && hash >= 0 && hash < target.length - 1) {
+        if (!fragments.has(rel)) fragments.set(rel, []);
+        fragments.get(rel).push({ target, id: decodeURIComponent(target.slice(hash + 1)) });
+      }
     }
   }
   requireThat(!picture, "unclosed picture");
-  for (const path of svgs) {
-    try { checkSvg(readFileSync(resolve(root, path), "utf8")); }
-    catch (error) { throw new Error(path + " — " + error.message); }
+  for (const path of new Set([...svgs, ...fragments.keys()])) {
+    const body = path === "README.md" ? readme : readFileSync(resolve(root, path), "utf8");
+    try {
+      const ids = svgs.has(path) ? checkSvg(body) : anchors(body);
+      for (const { target, id } of fragments.get(path) ?? []) requireThat(ids.has(id), "missing anchor " + target);
+    } catch (error) { throw new Error(path + " — " + error.message); }
   }
   return svgs;
 }

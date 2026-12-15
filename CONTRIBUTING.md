@@ -77,9 +77,11 @@ await page.evaluate(() => standinQuota())     // every write refuses; standinQuo
 | Change | Command |
 |---|---|
 | Edit the walk on Skye in [the hero generator](scripts/generate-hero.mjs) or [its drawing code](scripts/hero/) | `npm run hero` |
-| Check README links, pictures and generated files offline | `npm run check:readme` |
+| Check README links, anchors, pictures and generated files offline | `npm run check:readme` |
 
 The [roadmap](docs/ROADMAP.md) redraws both milestone strips from the same Barkpark tasks.
+
+The old [light](docs/img/hero-light.webp) and [dark](docs/img/hero-dark.webp) screenshots are tracked image fixtures for [the repository checks](scripts/check-repo.test.mjs).
 
 ## Land it
 

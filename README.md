@@ -28,11 +28,11 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/brand/hero-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/images/brand/hero-light.svg">
-    <img src="docs/images/brand/hero-light.svg" alt="A cliff walk, lighthouse sketch and packing list linked offline and synced together">
+    <img src="docs/images/brand/hero-light.svg" alt="Cliff walk links to Neist Point and Tide times on the map. Three packing tasks are checked.">
   </picture>
 </a>
 
-*One walk on Skye, illustrated across Notes, Map and Tasks.*
+*Plan a walk on Skye offline. Reconnect and the note syncs.*
 
 ## Run it
 

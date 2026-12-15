@@ -51,7 +51,7 @@ export function neistPoint() {
     const r = Math.round(Math.sqrt(81 - (y - 8.5) ** 2));
     return bar(43 - r, y + 10, 2 * r);
   }).join("");
-  return `<g transform="scale(2)" shape-rendering="crispEdges">
+  return `<g transform="scale(2.5)" shape-rendering="crispEdges">
 ${sky}
 ${shape("#fff5d9", sun)}
 ${shape("#f7f6ef", "M0 9h9V7h12v2h6v2h9v1H0ZM58 20h10v-2h12v1h6v2H58ZM113 8h7V6h15v2h11v2h-33Z")}

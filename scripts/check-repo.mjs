@@ -209,7 +209,7 @@ function rawHtmlTagAt(text, start) {
         value = text.slice(valueStart, position);
       }
     }
-    if (["src", "srcset", "alt", "media", "href"].includes(attribute) && !attributes.has(attribute)) attributes.set(attribute, value);
+    if (["src", "srcset", "alt", "media", "href", "name", "id"].includes(attribute) && !attributes.has(attribute)) attributes.set(attribute, value);
   }
   return { start, end: text.length, incomplete: true };
 }
@@ -686,8 +686,8 @@ function* readmeBlocks(readme, references, footnotes) {
       htmlBlock = openingHtmlBlock(content, atBlockStart || openedContainer);
     }
 
-    const standalone = blankLine.test(content) || atxHeading.test(content) || thematicBreak.test(content)
-      || (paragraph.length && sameContainer && !openedContainer && setextUnderline.test(content));
+    const setext = paragraph.length && sameContainer && !openedContainer && setextUnderline.test(content);
+    const standalone = blankLine.test(content) || atxHeading.test(content) || thematicBreak.test(content) || setext;
     if (htmlLines.length && (!htmlBlock || htmlFootnote !== footnote)) {
       yield { html: true, text: htmlLines.join("\n"), footnote: htmlFootnote };
       htmlLines = [];
@@ -710,7 +710,7 @@ function* readmeBlocks(readme, references, footnotes) {
       continue;
     }
     if (paragraph.length && (openedContainer || htmlBlock || fence || standalone)) {
-      yield { text: withoutReferenceDefinitions(paragraph.join("\n"), references), footnote: paragraphFootnote };
+      yield { text: withoutReferenceDefinitions(paragraph.join("\n"), references), footnote: paragraphFootnote, heading: setext };
       paragraph = [];
     }
 
@@ -726,7 +726,7 @@ function* readmeBlocks(readme, references, footnotes) {
       continue;
     }
     if (standalone) {
-      yield { text: content, footnote };
+      yield { text: content, footnote, heading: atxHeading.test(content) };
       continue;
     }
     if (paragraph.length) containers.push(...endedContainers);
@@ -801,6 +801,12 @@ function* htmlTargets(token) {
   for (const [attribute, raw] of token.attributes) {
     if (attribute === "srcset") yield* srcsetUrls(entities.decodeHTMLAttribute(raw));
     else if (attribute === "src" && token.name === "img") yield trimSpace(entities.decodeHTMLAttribute(raw), htmlAsciiSpace);
+  }
+}
+
+export function* readmeHeadings(readme) {
+  for (const { heading, text } of readmeBlocks(readme, new Map(), new Map())) {
+    if (heading) yield text.replace(atxHeading, "").replace(/[ \t]+#+[ \t]*$/, "").trim();
   }
 }
 

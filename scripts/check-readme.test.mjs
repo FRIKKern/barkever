@@ -19,6 +19,35 @@ test("a working image cannot hide a broken destination in a Markdown link, table
   assert.doesNotThrow(() => checkReadme("`[code](missing.md)`"));
 });
 
+test("local fragments must name an anchor in the linked document", () => {
+  const doc = [
+    "# Walks on *Skye*",
+    "## `Run it`!",
+    "## Run it",
+    "## [Café](#caf%C3%A9)",
+    "",
+    "The route",
+    "---",
+    "",
+    '<a name="start"></a>',
+    '<span id="end"></span>',
+    "",
+    "```md",
+    "# Example",
+    "```",
+  ].join("\n");
+  for (const target of [
+    "#walks-on-skye", "#run-it", "#run-it-1", "#the-route", "#start", "#end",
+    "./README.md#run-it", "docs/ROADMAP.md#p7-triage", "CONTRIBUTING.md?plain=1#see-screens-without-barkpark",
+    "docs/img/architecture-light.svg#desc", "https://example.test/#external",
+  ]) assert.doesNotThrow(() => checkReadme(doc + "\n\n[Read](" + target + ")"));
+  for (const target of [
+    "#missing", "#example", "#run-it-2", "README.md#missing", "docs/ROADMAP.md#run-it",
+    "CONTRIBUTING.md#see-screens-without-park", "docs/img/architecture-light.svg#missing",
+  ]) assert.throws(() => checkReadme(doc + '\n\n<a href="' + target + '">Read</a>'), /missing anchor/);
+  assert.throws(() => checkReadme("[Lost](#missing)"), /missing anchor #missing/);
+});
+
 test("picture pairs have two colour schemes and a meaningful fallback", () => {
   const picture = file("README.md").match(/<picture>[\s\S]*?<\/picture>/)[0];
   assert.equal(checkReadme(picture).size, 2);
