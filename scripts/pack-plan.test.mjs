@@ -67,7 +67,7 @@ const plan = (name, checks, checkout = bp, sync) => {
 };
 
 test("the real plan runs check-repo, pack-compare, the app's types and every test that reads the pack", () => {
-  assert.deepEqual(Object.keys(defaultChecks(root)), ["check-repo", "pack-compare", "types", "test:conformance/conformance.test.mjs", "test:scripts/check-repo.test.mjs", "test:scripts/pack.test.mjs", "test:scripts/sync-act-refusals.test.mjs", "test:scripts/sync-act.test.mjs"]);
+  assert.deepEqual(Object.keys(defaultChecks(root)), ["check-repo", "pack-compare", "types", "test:conformance/conformance.test.mjs", "test:scripts/check-readme.test.mjs", "test:scripts/check-repo.test.mjs", "test:scripts/pack.test.mjs", "test:scripts/sync-act-refusals.test.mjs", "test:scripts/sync-act.test.mjs"]);
 });
 
 test("when every check is green the plan pushes one commit of the new pack", () => {

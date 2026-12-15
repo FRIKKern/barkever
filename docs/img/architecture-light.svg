@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="492" viewBox="0 0 760 492" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="492" viewBox="0 0 830 492" role="img" aria-labelledby="title desc">
   <title id="title">One app, two ways to run it</title>
   <desc id="desc">A web browser or the Electron shell in mac/ runs the React app. On each device, IndexedDB stores notes and queued edits offline. Online, the sync engine pushes edits and streams changes through app/src/server/, the app’s only connection to Barkpark.</desc>
   <style>
@@ -10,7 +10,9 @@
     .panel { fill: #f4f0e9; stroke: #cec3b7; }
     .card { fill: #faf8f4; stroke: #cec3b7; }
     .flow { fill: none; stroke: #76685d; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-  </style>
+  @media (prefers-reduced-motion: reduce){*{animation:none!important}}
+</style>
+  <g transform="translate(35 0)">
   <rect x="0.5" y="0.5" width="759" height="491" rx="16" class="card"/>
   <path d="M30 37h5v5h5v5h-5v-5h-5z" fill="#e5577a" shape-rendering="crispEdges"/>
   <text x="51" y="51" class="headline">One app, two ways to run it</text>
@@ -48,4 +50,5 @@
   <text x="512" y="308" class="path">src/server/</text>
   <text x="512" y="332" class="detail">Barkpark bridge</text>
   <text x="512" y="451" class="name">Barkpark</text>
+</g>
 </svg>

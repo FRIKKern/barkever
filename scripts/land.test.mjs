@@ -680,7 +680,7 @@ describe("land", { concurrency: availableParallelism() }, () => {
   });
 
   const fakeRoadmap = (body, syncExit = 0) => async (m) => {
-    writeFileSync(join(m, "scripts", "roadmap.mjs"), `import { mkdirSync, writeFileSync } from "node:fs";\nif (process.argv[2] === "--sync") { writeFileSync("../../synced.txt", "y"); process.exit(${syncExit}); }\nmkdirSync("docs/img", { recursive: true });\nwriteFileSync("docs/img/roadmap.svg", "new");\nwriteFileSync("docs/img/journeys.svg", "new");\n${body}\n`);
+    writeFileSync(join(m, "scripts", "roadmap.mjs"), `import { mkdirSync, writeFileSync } from "node:fs";\nif (process.argv[2] === "--sync") { writeFileSync("../../synced.txt", "y"); process.exit(${syncExit}); }\nmkdirSync("docs/img", { recursive: true });\nwriteFileSync("docs/img/roadmap.svg", "new");\nwriteFileSync("docs/img/journeys.svg", "new");\nwriteFileSync("docs/img/milestones-light.svg", "new");\nwriteFileSync("docs/img/milestones-dark.svg", "new");\n${body}\n`);
     await git(m, "add", "scripts/roadmap.mjs");
     await git(m, "commit", "-qm", "add roadmap");
   };

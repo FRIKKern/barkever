@@ -72,6 +72,17 @@ await page.evaluate(() => standinQuota())     // every write refuses; standinQuo
 - **#157 (New note / Today):** arm the quota, press N or T, and screenshot the "Couldn't make a new note on this device" notice. Then run `standinQuota(false)` and click Try again.
 - **#162 (Trash):** open Trash, arm the quota, press Restore or Delete forever, and screenshot the failure line. Then run `standinQuota(false)` and click Try again.
 
+## README artwork
+
+| Change | Command |
+|---|---|
+| Edit the walk on Skye in [the hero generator](scripts/generate-hero.mjs) or [its drawing code](scripts/hero/) | `npm run hero` |
+| Check README links, anchors, pictures and generated files offline | `npm run check:readme` |
+
+The [roadmap](docs/ROADMAP.md) redraws both milestone strips from the same Barkpark tasks.
+
+The old [light](docs/img/hero-light.webp) and [dark](docs/img/hero-dark.webp) screenshots are tracked image fixtures for [the repository checks](scripts/check-repo.test.mjs).
+
 ## Land it
 
 ```sh

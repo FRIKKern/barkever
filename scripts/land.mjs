@@ -110,7 +110,7 @@ const abortMerge = () => {
   catch { return `; ${branch} could not be put back`; }
 };
 if (split) step("merge what staging holds and main lacks", "git", ["merge", "-q", "--no-edit", "origin/staging"], dir, abortMerge);
-const PICTURES = ["docs/img/roadmap.svg", "docs/img/journeys.svg"];
+const PICTURES = ["docs/img/roadmap.svg", "docs/img/journeys.svg", "docs/img/milestones-light.svg", "docs/img/milestones-dark.svg"];
 const hasRoadmap = existsSync(resolve(dir, "scripts/roadmap.mjs"));
 if (hasRoadmap) {
   console.error("land: redraw the roadmap");
