@@ -524,18 +524,17 @@ test('an unverified model executable found before the fakes ends the run, so the
   const edited = fakeBin().dir
   const at = (file: string) => JSON.stringify(new URL(file, import.meta.url).href)
   const probe = `
-    import {appendFileSync, mkdtempSync} from 'node:fs'
-    import {tmpdir} from 'node:os'
+    import {appendFileSync} from 'node:fs'
     import {join} from 'node:path'
     import {budget} from ${at('./ai/budget.ts')}
     import {claude} from ${at('./ai/claude.ts')}
     import {codex} from ${at('./ai/codex.ts')}
     import {firstAnswer} from ${at('./ai/first-answer.ts')}
     import {allowUnitTestCli} from ${at('./ai/test-cli.mjs')}
-    const [claudeBin, codexBin, edit, env] = process.argv.slice(1)
+    const [claudeBin, codexBin, edit, env, budgetDir] = process.argv.slice(1)
     if (process.env.NODE_TEST_CONTEXT) for (const bin of edit ? [claudeBin, codexBin] : [codexBin]) allowUnitTestCli(bin)
     if (edit) appendFileSync(claudeBin, ${JSON.stringify('\n' + write + '\n')})
-    const spend = budget(join(mkdtempSync(join(tmpdir(), 'barkever-budget-')), 'budget.json'), 1e9)
+    const spend = budget(join(budgetDir, 'budget.json'), 1e9)
     await firstAnswer([claude(claudeBin), codex(codexBin)], spend, {system: '', prompt: 'Question: x', schema: {}, env: JSON.parse(env), timeoutMs: 10_000}, (data) => data)
     console.log('the codex fallback answered')
   `
@@ -548,7 +547,7 @@ test('an unverified model executable found before the fakes ends the run, so the
     {label: 'Mac E2E run, claude outside the fixture directory', claudeBin: join(real, 'claude'), edit: '', env: e2e},
   ]
   for (const {label, claudeBin, edit, env: childEnvVars} of cases) {
-    const run = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', probe, claudeBin, join(fake.dir, 'codex'), edit, JSON.stringify(env(fake))],
+    const run = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', probe, claudeBin, join(fake.dir, 'codex'), edit, JSON.stringify(env(fake)), testDir('barkever-budget-')],
       {encoding: 'utf8', env: childEnvVars, timeout: 60_000})
     assert.ifError(run.error)
     assert.equal(run.status, 1, `${label}: ${run.stderr}`)
