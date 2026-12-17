@@ -301,6 +301,19 @@ test('a citation must name a note that was sent and quote it', () => {
   assert.deepEqual(checked({...ok, answer: 'From the title [1].', citations: [{id: 'fx-note-3', quote: 'Book the dentist'}]}, NOTES).citations, [{id: 'fx-note-3', quote: 'Book the dentist'}])
 })
 
+test('Ask returns each citation once, as only a note id and a quote, under an answer that says something', () => {
+  const sync = {id: 'fx-note-2', quote: 'Decision: drop the carousel.'}
+  const extra = {found: true, answer: 'Dropped [1].', citations: [{...sync, title: 'Made-up title', note: 'fx-note-9'}]}
+  assert.deepEqual(checked(extra, NOTES).citations, [sync])
+  for (const twin of [sync, {id: 'fx-note-2', quote: ' decision: DROP  the carousel. '}])
+    assert.throws(() => checked({found: true, answer: 'Dropped [1][2].', citations: [sync, twin]}, NOTES), /cites the same quote twice/)
+  const two = {found: true, answer: 'Dropped [1][2].', citations: [sync, {id: 'fx-note-2', quote: 'Harbor is on track.'}]}
+  assert.deepEqual(checked(two, NOTES), two)
+  for (const answer of ['[1]', ' [1]. ', '[1] [1]!'])
+    assert.throws(() => checked({found: true, answer, citations: [sync]}, NOTES), /says nothing/, answer)
+  assert.deepEqual(checked({found: true, answer: '3 [1].', citations: [sync]}, NOTES).answer, '3 [1].')
+})
+
 test('every [n] in the answer points at a citation, and a found answer cites at least one', () => {
   const c = [{id: 'fx-note-2', quote: 'Decision: drop the carousel.'}]
   assert.throws(() => checked({found: true, answer: 'Dropped [2].', citations: c}, NOTES), /points at a citation it does not have/)

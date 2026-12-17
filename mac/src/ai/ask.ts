@@ -64,8 +64,11 @@ export function citedIn(citations: Citation[], notes: AskNote[]) {
 
 export function checked(data: unknown, notes: AskNote[]): Answer {
   if (!isAnswer(data as Answer)) throw new Error('the answer has the wrong shape')
-  const {found, answer, citations} = data as Answer
+  const {found, answer} = data as Answer
+  const citations = (data as Answer).citations.map(({id, quote}) => ({id, quote}))
   citedIn(citations, notes)
+  if (new Set(citations.map((c) => `${c.id}\n${squash(c.quote)}`)).size !== citations.length) throw new Error('The answer cites the same quote twice.')
+  if (found && !/[\p{L}\p{N}]/u.test(answer.replace(new RegExp(MARK, 'g'), ''))) throw new Error('The answer says nothing.')
   const marks = new Set(Array.from(answer.matchAll(new RegExp(MARK, 'g')), ([, n]) => Number(n)))
   if ([...marks].some((n) => n < 1 || n > citations.length)) throw new Error('the answer points at a citation it does not have')
   if (found && !marks.size) throw new Error('the answer cites no note')
