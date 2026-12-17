@@ -290,6 +290,9 @@ test('own-tmp removes provider credentials and configuration before spawning its
     OPENAI_ORG_ID: 'synthetic-org',
     GEMINI_API_KEY: '',
     AWS_SESSION_TOKEN: 'synthetic-session',
+    MISTRAL_KEY: 'synthetic-key',
+    ACME_ACCESS_TOKEN: 'synthetic-token',
+    anthropicApiKey: 'synthetic-key',
     INNOCENT_NAME: token,
     ...Object.fromEntries(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY',
       'GLOBAL_AGENT_HTTP_PROXY', 'GLOBAL_AGENT_HTTPS_PROXY', 'GLOBAL_AGENT_ENVIRONMENT_VARIABLE_NAMESPACE', 'GLOBAL_AGENT_FUTURE_SETTING']

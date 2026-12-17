@@ -1,4 +1,8 @@
-const CREDENTIAL_NAME = /(?:^|[._-])(?:API[-_]?KEY|(?:API|AUTH|OAUTH|BEARER)[-_]?TOKEN)(?:[._-]|$)|^(?:HF_TOKEN|HUGGING_FACE_HUB_TOKEN)$/i
+const {readFileSync} = require('node:fs')
+const {basename} = require('node:path')
+
+const PROVIDERS = 'ANTHROPIC|OPEN[-_]?AI|CLAUDE|CODEX|GEMINI|GOOGLE|MISTRAL|GROQ|DEEPSEEK|OPENROUTER|XAI|COHERE|TOGETHER|FIREWORKS|PERPLEXITY'
+const CREDENTIAL_NAME = new RegExp(`(?:^|[._-])(?:API[-_]?KEY|(?:API|AUTH|OAUTH|BEARER|ACCESS|REFRESH)[-_]?TOKEN|(?:${PROVIDERS})[-_]?(?:KEY|TOKEN|SECRET))(?:[._-]|$)|^(?:HF_TOKEN|HUGGING_FACE_HUB_TOKEN)$`, 'i')
 const PROVIDER_ENV = /^(?:CLAUDECODE$|CLAUDE_CODE_|CLAUDE_(?!CONFIG_DIR$)|ANTHROPIC_|OPENAI_|CODEX_(?!HOME$)|AZURE_OPENAI_|GOOGLE_(?:APPLICATION_CREDENTIALS$|GENAI_)|VERTEX_|GEMINI_|AWS_(?:ACCESS_KEY_ID$|SECRET_ACCESS_KEY$|SESSION_TOKEN$|PROFILE$))/i
 const PROXY_ENV = /^(?:(?:HTTPS?_PROXY|ALL_PROXY|NO_PROXY|NODE_USE_ENV_PROXY)$|GLOBAL_AGENT_)/i
 const SDK_METADATA = new Set(['CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_AGENT_SDK_VERSION'])
@@ -8,7 +12,9 @@ const ASSIGNMENT = /(?:^|[={,])\s*["']?([\w.-]+)["']?\s*(?=[:=])/g
 const TOKEN = /(?<![\w-])(?:sk-(?:(?:ant|proj|svcacct|or)-[\w-]{20,}|[a-z0-9]{32,})|AIza[\w-]{35}|(?:hf_|gsk_|xai-)[\w-]{20,}|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}|Bearer\s+[\w.~+/-]{16,})(?![\w-])/i
 const AWS_ACCESS_KEY = /(?<![\w-])AKIA[0-9A-Z]{16}(?![\w-])/
 
-const providerName = (name) => CREDENTIAL_NAME.test(name) || PROVIDER_ENV.test(name)
+const splitWords = (name) => name.replace(/([a-z\d])(?=[A-Z])|([A-Z])(?=[A-Z][a-z])/g, '$1$2_')
+const credentialName = (name) => CREDENTIAL_NAME.test(name) || CREDENTIAL_NAME.test(splitWords(name))
+const providerName = (name) => credentialName(name) || PROVIDER_ENV.test(name)
 const isProxyEnv = (name) => PROXY_ENV.test(name)
 const hasToken = (value) => TOKEN.test(value) || AWS_ACCESS_KEY.test(value)
 const tokenEntry = ([name, value]) => hasToken(name) || hasToken(value ?? '')
@@ -24,10 +30,33 @@ function credentialRefusal(args, env = process.env) {
   if (keys.length || Object.entries(env).some(tokenEntry)) return 'the environment carries a provider credential'
   const hasCredential = args.some((arg) => {
     const [name] = arg.split(/[=:]/, 1)
-    return hasToken(arg) || (name.startsWith('--') && CREDENTIAL_NAME.test(name)) || CREDENTIAL_FLAG.test(name) || CREDENTIAL_HEADER.test(arg) ||
-      Array.from(arg.matchAll(ASSIGNMENT), ([, field]) => field).some((field) => CREDENTIAL_NAME.test(field))
+    return hasToken(arg) || (name.startsWith('--') && credentialName(name)) || CREDENTIAL_FLAG.test(name) || CREDENTIAL_HEADER.test(arg) ||
+      Array.from(arg.matchAll(ASSIGNMENT), ([, field]) => field).some(credentialName)
   })
   if (hasCredential) return 'the arguments carry an API key'
 }
 
-module.exports = {credentialRefusal, guardPreload, isProxyEnv, modelTestGuardOptions, scrubModelEnv}
+const MISSING = new Set(['ENOENT', 'ENOTDIR'])
+const filled = (value) => (typeof value === 'string' ? value !== '' : typeof value === 'number' ||
+  (Boolean(value) && typeof value === 'object' && Object.values(value).some(filled)))
+const storedKey = (value) => Boolean(value) && typeof value === 'object' &&
+  Object.entries(value).some(([name, inner]) => (credentialName(name) && filled(inner)) || storedKey(inner))
+
+function storedCredentialRefusal(files) {
+  for (const file of files) {
+    let text
+    try {
+      text = readFileSync(file, 'utf8')
+    } catch (error) {
+      if (MISSING.has(error?.code)) continue
+      return `${basename(file)} could not be read`
+    }
+    let data
+    try {
+      data = JSON.parse(text)
+    } catch {}
+    if (hasToken(text) || storedKey(data)) return `${basename(file)} holds a model credential`
+  }
+}
+
+module.exports = {credentialRefusal, guardPreload, isProxyEnv, modelTestGuardOptions, scrubModelEnv, storedCredentialRefusal}
