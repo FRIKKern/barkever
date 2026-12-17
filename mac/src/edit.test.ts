@@ -41,6 +41,23 @@ test('a proposal may only change selected blocks, each once, must cite a sent no
   assert.throws(() => checkedEdit({changes: [], citations: [{id: 'fx-note-00'}]}, REQ), /the edit has the wrong shape/)
 })
 
+test('a proposal comes back as exactly block and after, id and quote, so no model-made field reaches the review', () => {
+  const made = {changes: [{block: 'p1', after: 'Owner: Ola Testesen. Due end of quarter.', before: 'Made-up old text', status: 'accepted'}], citations: [{...cite[0], title: 'Made-up title'}], extra: true}
+  assert.deepEqual(checkedEdit(made, REQ), {changes: [{block: 'p1', after: 'Owner: Ola Testesen. Due end of quarter.'}], citations: cite})
+})
+
+test('a proposal that cites the same quote twice, also with other case or spacing, is refused', () => {
+  const twice = (quote: string) => ({changes: [{block: 'p1', after: 'Owner: Ola Testesen. Due end of quarter.'}], citations: [...cite, {id: 'fx-note-00', quote}]})
+  assert.throws(() => checkedEdit(twice('Harbor redesign: kickoff'), REQ), /^Error: the edit cites the same quote twice$/)
+  assert.throws(() => checkedEdit(twice(' harbor  REDESIGN: kickoff'), REQ), /^Error: the edit cites the same quote twice$/)
+  assert.equal(checkedEdit(twice('Owner: Ola Testesen'), REQ).citations.length, 2)
+})
+
+test('a rewrite loses the blank lines and spaces a model puts around it, so the note gets only the new words', () => {
+  const padded = {changes: [{block: 'p1', after: '\n  Owner: Ola Testesen. Due end of quarter.\n\n'}], citations: cite}
+  assert.deepEqual(checkedEdit(padded, REQ).changes, [{block: 'p1', after: 'Owner: Ola Testesen. Due end of quarter.'}])
+})
+
 test('an edit runs fake claude on the selection and reports what it used; when claude fails, codex answers', async () => {
   const fake = fakeBin()
   const a = await edit(REQ, {providers: installed(fake.dir), budget: roomy(), env: env(fake)})

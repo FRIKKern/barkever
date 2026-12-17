@@ -1,4 +1,4 @@
-import {MAX_REQUEST, NO_IDENTITY, TIMEOUT_MS, citedIn, type Ai, type AskNote, type Citation} from './ask.ts'
+import {MAX_REQUEST, NO_IDENTITY, TIMEOUT_MS, citedIn, squash, type Ai, type AskNote, type Citation} from './ask.ts'
 import {firstAnswer} from './first-answer.ts'
 
 export type EditBlock = {id: string; text: string}
@@ -47,13 +47,15 @@ const isProposal = (d: Proposal) =>
 
 export function checkedEdit(data: unknown, req: EditRequest): Proposal {
   if (!isProposal(data as Proposal)) throw new Error('the edit has the wrong shape')
-  const {changes, citations} = data as Proposal
+  const changes = (data as Proposal).changes.map(({block, after}) => ({block, after: after.trim()}))
+  const citations = (data as Proposal).citations.map(({id, quote}) => ({id, quote}))
   const before = new Map(req.blocks.map((b) => [b.id, b.text]))
   const stray = changes.find((c) => !before.has(c.block))
   if (stray) throw new Error(`changed block ${stray.block}, which was not selected`)
   if (new Set(changes.map((c) => c.block)).size < changes.length) throw new Error('changed one block twice')
   citedIn(citations, req.notes)
-  const real = changes.filter((c) => c.after.trim() !== before.get(c.block)!.trim())
+  if (new Set(citations.map((c) => `${c.id}\n${squash(c.quote)}`)).size !== citations.length) throw new Error('the edit cites the same quote twice')
+  const real = changes.filter((c) => c.after !== before.get(c.block)!.trim())
   if (real.length && !citations.length) throw new Error('the edit cites no note')
   const sent = emails(sentTexts(req))
   if ([...emails(real.map((c) => c.after))].some((e) => !sent.has(e))) throw new Error('the edit adds an email address that is not in the note or the request')
