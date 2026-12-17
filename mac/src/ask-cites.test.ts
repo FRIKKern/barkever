@@ -35,7 +35,10 @@ function citesTheNotesItUsed(a: Asked, notes: AskNote[]) {
   const sent = new Map(notes.map((n) => [n.id, n]))
   assert.equal(a.found, true)
   assert.ok(a.citations.length > 0, 'a found answer cites at least one note')
+  assert.equal(new Set(a.citations.map((c) => `${c.id}\n${squash(c.quote)}`)).size, a.citations.length, 'no quote is cited twice')
+  assert.match(a.answer.replace(/\[\d+\]/g, ''), /[\p{L}\p{N}]/u, 'the answer says something besides its markers')
   for (const c of a.citations) {
+    assert.deepEqual(Object.keys(c).sort(), ['id', 'quote'], 'a citation carries only the note id and the quote')
     const note = sent.get(c.id)
     assert.ok(note, `citation ${c.id} names a note that was sent`)
     assert.ok(squash(c.quote).length > 0, `citation ${c.id} quotes something`)
@@ -52,6 +55,7 @@ test('P5 #19: every answer Ask returns cites, sentence by sentence, the notes it
     ['claude answers', {}, 'claude', ['claude']],
     ['claude answers in two sentences', {claude: {reply: twoSentences}}, 'claude', ['claude']],
     ['claude fails, codex answers', {claude: 'fail'}, 'codex', ['claude', 'codex']],
+    ['claude adds a made-up title and note to a citation', {claude: {reply: {found: true, answer: 'Dropped [1].', citations: [{...SYNC, title: 'Made-up title', note: 'fx-note-9'}]}}}, 'claude', ['claude']],
     ['claude leaves a sentence uncited, codex answers', {claude: {reply: {...twoSentences, answer: 'We agreed to drop the carousel [1]. Round two removed it.', citations: [SYNC]}}, codex: {reply: twoSentences}}, 'codex', ['claude', 'codex']],
   ]
   for (const [name, behavior, provider, clis] of cases)
@@ -73,6 +77,9 @@ test('P5 #19: an answer that does not cite the notes it used never reaches the u
     ['a marker with no citation behind it', {found: true, answer: 'The carousel was dropped [2].', citations: [SYNC]}],
     ['a quote that is not in the note', {found: true, answer: 'The carousel was dropped [1].', citations: [{id: 'fx-note-2', quote: 'We dropped the carousel in May.'}]}],
     ['a note that was never sent', {found: true, answer: 'The carousel was dropped [1].', citations: [{id: 'fx-note-9', quote: 'Decision: drop the carousel.'}]}],
+    ['the same quote cited twice', {found: true, answer: 'We dropped the carousel [1]. It is gone [2].', citations: [SYNC, SYNC]}],
+    ['the same quote twice in other spacing and case', {found: true, answer: 'We dropped the carousel [1][2].', citations: [SYNC, {id: 'fx-note-2', quote: 'decision:  DROP the\ncarousel.'}]}],
+    ['markers and no words', {found: true, answer: '[1].', citations: [SYNC]}],
     ['a quote from another note', {found: true, answer: 'The carousel was dropped [1].', citations: [{id: 'fx-note-3', quote: 'Decision: drop the carousel.'}]}],
   ]
   for (const [name, reply] of uncited)
