@@ -1438,6 +1438,19 @@ const GUARDED_RUN = "node ../scripts/own-tmp.mjs --deadline=1200000 node --test 
 const afterGuardedRun = (rest) => macTest(() => GUARDED_RUN + rest);
 const NO_TIMEOUT = "mac/package.json: script \"test\" runs node --test without a --test-timeout=";
 const NO_DEADLINE = "mac/package.json: script \"test\" runs node --test outside own-tmp.mjs --deadline=";
+test("Barkpark endpoints stay in app/src/server", () => {
+  const paths = ["/v1/auth/device/start", "/v1/barkparks", "/v1/boards/board/tasks", "/v1/data/query",
+    "/v1/embed/canvas", "/v1/me", "/v1/prefs/notes", "/v1/schemas/fixtures", "/v1/tasks"];
+  const calls = paths.map((path) => `fetch('${path}')`).join("\n");
+  const found = checked((d) => {
+    d.write("app/src/routes/planted.ts", calls);
+    d.write("app/src/server/planted.ts", calls);
+    d.write("app/src/lib/planted.ts", "fetch('/v1/metadata')");
+  });
+  assert.deepEqual(found.filter((error) => error.startsWith("app/src/")), paths.map((path, i) =>
+    `app/src/routes/planted.ts:${i + 1}: Barkpark address "/v1/${path.split("/")[2]}" outside app/src/server/ (see docs/decisions/0003)`));
+});
+
 const plants = {
   "word cap": (d) => d.write("README.md", d.read("README.md") + " word".repeat(400)),
   "no picture in a top-level doc": (d) => d.write("docs/NOTES.md", "# Notes\n\nJust words.\n"),

@@ -949,7 +949,7 @@ export function problems(files, read, size, tracked = new Set(files)) {
     if (dup.length) fail("JOURNEYS.md", `duplicate ids ${dup.join(", ")}`);
   }
 
-  const bpAddress = [/https?:\/\/[^\s'"`]*barkpark[^\s'"`]*/i, /\/v1\/data\b/];
+  const bpAddress = [/https?:\/\/[^\s'"`]*barkpark[^\s'"`]*/i, /\/v1\/(?:auth|barkparks|boards|data|embed|me|prefs|schemas|tasks)\b/];
   for (const f of files.filter((f) => f.startsWith("app/src/") && !f.startsWith("app/src/server/"))) {
     const lines = read(f).split("\n");
     lines.forEach((line, i) => {
