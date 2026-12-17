@@ -1,7 +1,7 @@
 import {strict as assert} from 'node:assert'
 import {spawnSync} from 'node:child_process'
-import {existsSync, mkdirSync, symlinkSync, writeFileSync} from 'node:fs'
-import {join} from 'node:path'
+import {existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
+import {basename, join} from 'node:path'
 import {test} from 'node:test'
 import {MAX_REQUEST, NO_IDENTITY, ask, checked, type AskNote} from './ai/ask.ts'
 import {budget} from './ai/budget.ts'
@@ -10,7 +10,7 @@ import {GRACE_MS, codex} from './ai/codex.ts'
 import {fakeBin, ownerHome, testDir, until} from './ai/fakes.ts'
 import {CLAUDE_SIGN_IN, CODEX_SIGN_IN, NONE, SPENT, firstAnswer} from './ai/first-answer.ts'
 import {CLAUDE_INSTALL} from './ai/messages.mjs'
-import {credentialRefusal} from './ai/model-test-env.cjs'
+import {credentialRefusal, storedCredentialRefusal} from './ai/model-test-env.cjs'
 import {childEnv, findTool} from './ai/provider.ts'
 import {OTHER_ORIGIN, askHandler, installed, switchHandler} from './ai/serve.ts'
 import {AI_OFF, aiSwitch} from './ai/switch.ts'
@@ -61,6 +61,9 @@ test('the fake refuses a call that carries an API key', async () => {
 
 test('the fake credential check accepts plain mentions and lookalikes', () => {
   assert.equal(credentialRefusal(['api-key', `sk-learn-${'a'.repeat(35)}`], {}), undefined)
+  const lookalikes = ['--sort-key', 'name', '--primary-key=id', '--max-tokens=5', '--token-budget', '5', '--secretary', '--monkey=1',
+    JSON.stringify({keyboardLayout: 'nb', apiKeyboard: 1, tokenizer: 'x'})]
+  assert.equal(credentialRefusal(lookalikes, {SORT_KEY: 'name', BARKPARK_TOKEN: 'fixture', CODEX_HOME: '/h', CLAUDE_CONFIG_DIR: '/c'}), undefined)
 })
 
 const projectKey = ['sk', 'proj', 'a'.repeat(35)].join('-')
@@ -91,6 +94,7 @@ for (const cli of ['claude', 'codex'] as const) {
       'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS',
       'HF_TOKEN', 'HUGGING_FACE_HUB_TOKEN', 'GROQ_API_KEY', 'XAI_API_KEY', 'MISTRAL_API_KEY', 'DEEPSEEK_API_KEY',
       'TOGETHER_API_KEY', 'FIREWORKS_API_KEY', 'COHERE_API_KEY', 'PERPLEXITY_API_KEY', 'ACME_MODEL_API_KEY',
+      'MISTRAL_KEY', 'OPENROUTER_KEY', 'GOOGLE_SECRET', 'ACME_ACCESS_TOKEN', 'ACME_REFRESH_TOKEN', 'anthropicApiKey', 'openaiApiKey',
     ]
     const flags = [
       ['-c', `model_providers.custom.bearer="${projectKey}"`],
@@ -107,6 +111,14 @@ for (const cli of ['claude', 'codex'] as const) {
       [`${openaiKey}=${secret}`],
       [`--env=${openaiKey}=${secret}`],
       ['--settings', JSON.stringify({env: {GEMINI_API_KEY: secret}})],
+      ['--settings', JSON.stringify({env: {ANTHROPIC_KEY: secret}})],
+      ['--settings', JSON.stringify({apiKeyHelper: 'cat synthetic-helper'})],
+      ['--config', JSON.stringify({primaryApiKey: secret})],
+      ['--openai-key', secret],
+      [`--anthropicApiKey=${secret}`],
+      ['--XApiKey', secret],
+      ['--access-token', secret],
+      [`--accessToken=${secret}`],
     ]
     const refusals = [
       ...names.map((name) => ({label: name, args: [], extra: {[name]: secret}, reason: `the environment carries ${name}`})),
@@ -144,6 +156,52 @@ for (const cli of ['claude', 'codex'] as const) {
     const run = await provider.run({system: '', prompt: 'Question: x', schema: {}, cwd: testDir('barkever-ai-'), env: env(fake), timeoutMs: 30_000})
     assert.deepEqual(run.data, {found: false, answer: 'No note says this.', citations: []})
     assert.deepEqual(fake.calls().map((call) => call.cli), [cli])
+  })
+}
+
+test('the stored login check accepts the synthetic login, missing files and plain text', () => {
+  const dir = testDir('barkever-login-')
+  writeFileSync(join(dir, 'auth.json'), '{"auth_mode":"synthetic","tokens":null,"OPENAI_API_KEY":null}')
+  writeFileSync(join(dir, '.claude.json'), 'SYNTHETIC-MARKER .claude.json')
+  writeFileSync(join(dir, '.credentials.json'), JSON.stringify({apiKeyHelper: ''}))
+  assert.equal(storedCredentialRefusal(['auth.json', '.claude.json', '.credentials.json', 'missing.json'].map((file) => join(dir, file))), undefined)
+})
+
+const storedLogins = {
+  codex: [
+    {file: '.codex/auth.json', body: {OPENAI_API_KEY: 'synthetic-credential'}},
+    {file: '.codex/auth.json', body: {OPENAI_API_KEY: null, tokens: {access_token: 'synthetic-credential'}}},
+    {file: '.codex/auth.json', body: {tokens: {id_token: credentialPatterns.find(([label]) => label === 'JWT')![1]}}},
+    {file: '.codex/auth.json', body: `OPENAI_API_KEY ${projectKey}`},
+  ],
+  claude: [
+    {file: '.claude/.credentials.json', body: {claudeAiOauth: {accessToken: 'synthetic-credential'}}},
+    {file: '.claude/.claude.json', body: {primaryApiKey: 'synthetic-credential'}},
+    {file: '.claude.json', body: {customApiKeyResponses: {approved: ['synthetic-credential']}}},
+    {file: '.claude.json', body: `primary ${credentialPatterns[0][1]}`},
+  ],
+} as const
+
+for (const cli of ['claude', 'codex'] as const) {
+  test(`fake ${cli} refuses a stored login that holds a model credential before reading stdin or recording a call`, () => {
+    const fake = fakeBin({[cli]: 'hang'})
+    const cwd = testDir('barkever-ai-')
+    for (const {file, body} of storedLogins[cli]) {
+      const path = join(fake.home, file)
+      const original = existsSync(path) ? readFileSync(path, 'utf8') : undefined
+      writeFileSync(path, typeof body === 'string' ? body : JSON.stringify(body))
+      const run = spawnSync(join(fake.dir, cli), [], {cwd, env: env(fake), encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL'})
+      if (original === undefined) rmSync(path)
+      else writeFileSync(path, original)
+      const label = `${file} ${JSON.stringify(body).slice(0, 40)}`
+      assert.ifError(run.error)
+      assert.equal(run.status, 1, label)
+      assert.ok(run.stderr.includes(`fake ${cli}: refused, ${basename(file)} holds a model credential. Tests never pass a model API key.`), label)
+      assert.ok(!(run.stdout + run.stderr).includes('synthetic-credential'), label)
+      assert.ok(credentialPatterns.every(([, token]) => !(run.stdout + run.stderr).includes(token)), label)
+    }
+    assert.deepEqual(fake.calls(), [])
+    assert.deepEqual(fake.trapped(), {})
   })
 }
 
