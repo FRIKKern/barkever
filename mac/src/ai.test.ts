@@ -1,6 +1,6 @@
 import {strict as assert} from 'node:assert'
 import {spawnSync} from 'node:child_process'
-import {existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
+import {chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
 import {basename, join} from 'node:path'
 import {test} from 'node:test'
 import {MAX_REQUEST, NO_IDENTITY, ask, checked, type AskNote} from './ai/ask.ts'
@@ -117,6 +117,9 @@ for (const cli of ['claude', 'codex'] as const) {
       ['--openai-key', secret],
       [`--anthropicApiKey=${secret}`],
       ['--XApiKey', secret],
+      [`--openAIKey=${secret}`],
+      ['--config', JSON.stringify({openAIKey: secret})],
+      [`--OPEN_AI_KEY=${secret}`],
       ['--access-token', secret],
       [`--accessToken=${secret}`],
     ]
@@ -163,8 +166,26 @@ test('the stored login check accepts the synthetic login, missing files and plai
   const dir = testDir('barkever-login-')
   writeFileSync(join(dir, 'auth.json'), '{"auth_mode":"synthetic","tokens":null,"OPENAI_API_KEY":null}')
   writeFileSync(join(dir, '.claude.json'), 'SYNTHETIC-MARKER .claude.json')
-  writeFileSync(join(dir, '.credentials.json'), JSON.stringify({apiKeyHelper: ''}))
-  assert.equal(storedCredentialRefusal(['auth.json', '.claude.json', '.credentials.json', 'missing.json'].map((file) => join(dir, file))), undefined)
+  writeFileSync(join(dir, '.credentials.json'), JSON.stringify({apiKeyHelper: '', customApiKeyResponses: {approved: [], rejected: []}}))
+  writeFileSync(join(dir, 'plain'), '')
+  const files = ['auth.json', '.claude.json', '.credentials.json', 'missing.json', 'plain/under-a-file.json']
+  assert.equal(storedCredentialRefusal(files.map((file) => join(dir, file))), undefined)
+  writeFileSync(join(dir, '.claude.json'), JSON.stringify({customApiKeyResponses: {approved: ['synthetic-key-suffix'], rejected: []}}))
+  assert.equal(storedCredentialRefusal([join(dir, '.claude.json')]), '.claude.json holds a model credential')
+})
+
+test('the stored login check fails closed on a login file it cannot read', () => {
+  const dir = testDir('barkever-login-')
+  mkdirSync(join(dir, 'auth.json'))
+  assert.equal(storedCredentialRefusal([join(dir, 'auth.json')]), 'auth.json could not be read')
+  const locked = join(dir, '.credentials.json')
+  writeFileSync(locked, '{"auth_mode":"synthetic"}')
+  chmodSync(locked, 0o000)
+  try {
+    assert.equal(storedCredentialRefusal([locked]), '.credentials.json could not be read')
+  } finally {
+    chmodSync(locked, 0o600)
+  }
 })
 
 const storedLogins = {
@@ -179,6 +200,7 @@ const storedLogins = {
     {file: '.claude/.claude.json', body: {primaryApiKey: 'synthetic-credential'}},
     {file: '.claude.json', body: {customApiKeyResponses: {approved: ['synthetic-credential']}}},
     {file: '.claude.json', body: `primary ${credentialPatterns[0][1]}`},
+    {file: '.claude/.claude.json', body: {openAIKey: 'synthetic-credential'}},
   ],
 } as const
 
@@ -199,6 +221,19 @@ for (const cli of ['claude', 'codex'] as const) {
       assert.ok(run.stderr.includes(`fake ${cli}: refused, ${basename(file)} holds a model credential. Tests never pass a model API key.`), label)
       assert.ok(!(run.stdout + run.stderr).includes('synthetic-credential'), label)
       assert.ok(credentialPatterns.every(([, token]) => !(run.stdout + run.stderr).includes(token)), label)
+    }
+    const unreadable = join(fake.home, storedLogins[cli][0].file)
+    const original = existsSync(unreadable) ? readFileSync(unreadable, 'utf8') : undefined
+    rmSync(unreadable, {force: true})
+    mkdirSync(unreadable)
+    try {
+      const run = spawnSync(join(fake.dir, cli), [], {cwd, env: env(fake), encoding: 'utf8', timeout: 2000, killSignal: 'SIGKILL'})
+      assert.ifError(run.error)
+      assert.equal(run.status, 1)
+      assert.ok(run.stderr.includes(`fake ${cli}: refused, ${basename(unreadable)} could not be read. Tests never pass a model API key.`))
+    } finally {
+      rmSync(unreadable, {recursive: true})
+      if (original !== undefined) writeFileSync(unreadable, original)
     }
     assert.deepEqual(fake.calls(), [])
     assert.deepEqual(fake.trapped(), {})
