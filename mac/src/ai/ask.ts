@@ -42,7 +42,7 @@ const SCHEMA = {
 
 export const prompt = ({question, notes}: AskRequest) => `Question: ${question}\n\n<notes>\n${notes.map((n) => JSON.stringify(n)).join('\n')}\n</notes>`
 
-const squash = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase()
+export const squash = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase()
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
