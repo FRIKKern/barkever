@@ -93,8 +93,8 @@ const inlines = (c: Inline[], title: Title) => c.map((x) => one(x, title)).join(
 // A line break at the end of a block has nothing after it to break before, and Markdown reads a backslash that ends
 // a paragraph as a backslash, so trailing breaks and spaces are left off.
 function prose(c: Inline[], title: Title) {
-  const s = guardStart(inlines(c, title)).replace(/(?<=\\\n)[^\n]*/g, guardStart)
-  return s.slice(0, wordsTo(s))
+  const s = inlines(c, title)
+  return guardStart(s.slice(0, wordsTo(s))).replace(/(?<=\\\n)[^\n]*/g, guardStart)
 }
 
 function fence(b: Block) {
