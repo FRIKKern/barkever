@@ -337,3 +337,24 @@ test('nested paragraphs stay separate from each other and from their list item',
   assert.deepEqual(noIds(blocks), noIds(n.blocks))
   clean(blocks)
 })
+
+test('a paragraph line that starts with | after a hard break stays in its paragraph on round-trip', () => {
+  for (const value of ['Ports\n| 22 | 80 |', '| a\nb', '|']) {
+    const n = note('pipes', 'Pipes', [{id: 'p', type: 'paragraph', content: [text(value)]}])
+    const {blocks} = fromMarkdown(toMarkdown(n, {title}), read())
+    assert.deepEqual(noIds(blocks), noIds(n.blocks), value)
+    clean(blocks)
+  }
+})
+
+test('a numbered list keeps every item when its numbers would leave the nine digits Markdown allows', () => {
+  const items = [{content: [text('One')]}, {content: [text('Two')]}, {content: [text('Three')]}]
+  for (const [start, back] of [[999_999_998, 999_999_998], [999_999_999, 999_999_999], [5_000_000_000, 999_999_999], [-2, 0]]) {
+    const n = note('far', 'Far', [{id: 'l', type: 'list', ordered: true, start, items}])
+    const md = toMarkdown(n, {title})
+    assert.ok(md.split('\n').every((l) => !/^-?\d{10,}[.)]|^-\d/.test(l)), md)
+    const {blocks} = fromMarkdown(md, read())
+    assert.deepEqual(noIds(blocks), [{type: 'list', ordered: true, start: back, items}], String(start))
+    clean(blocks)
+  }
+})
