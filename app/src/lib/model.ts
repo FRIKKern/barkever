@@ -117,7 +117,8 @@ export function hitLine(n: Note, words: string[], title: Title): string | undefi
 
 const EMPTYABLE = new Set(['paragraph', 'heading', 'blockquote', 'text', 'strong', 'em', 'underline', 'strikethrough', 'code', ...LISTS])
 const NAMES = new Set(['id', 'type', '_key', '_type'])
-const FLAGS = new Set(['level', 'task', 'ordered', 'checked'])
+// A list's start number is a flag like ordered: an empty numbered list holds no words whatever number it starts at.
+const FLAGS = new Set(['level', 'task', 'ordered', 'checked', 'start'])
 
 const quiet = ([k, v]: [string, unknown]) => NAMES.has(k) || (FLAGS.has(k) && (typeof v === 'number' || typeof v === 'boolean')) || holdsNothing(v)
 

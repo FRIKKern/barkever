@@ -21,5 +21,6 @@ export const BLANK: [string, Block[]][] = [
   ['bold spaces', [{id: 'p', type: 'paragraph', content: [{type: 'strong', children: [text(' ')]}]}]],
   ['an empty heading', [{id: 'h', type: 'heading', level: 2, text: '', content: []}]],
   ['a list of empty items', [{id: 'l', type: 'list', ordered: true, items: [[], {content: [], checked: false}]}]],
+  ['an empty numbered list that starts at 3', [{id: 'l', type: 'list', ordered: true, start: 3, items: [{content: []}]}]],
   ['a paragraph whose fields are null', [{id: 'p', type: 'paragraph', content: null, caption: undefined} as never]],
 ]
