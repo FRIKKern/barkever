@@ -101,11 +101,13 @@ function emphasis(first: Delim | null) {
   }
 }
 
+const TRAILING_MARK = /[.,;:!?"'\u201d\u2019]/
+
 function trimUrl(url: string) {
   for (;;) {
     const last = url[url.length - 1]
     const unbalanced = last === ')' && url.split('(').length < url.split(')').length
-    if (!/[.,;:!?]/.test(last) && !unbalanced) return url
+    if (!TRAILING_MARK.test(last) && !unbalanced) return url
     url = url.slice(0, -1)
   }
 }
