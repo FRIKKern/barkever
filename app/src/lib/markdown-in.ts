@@ -63,12 +63,16 @@ function itemOf(line: string): Mark | null {
 
 const opensBlock = (l: string) => FENCE.test(l) || !!headingOf(l) || RULE.test(l) || QUOTE.test(l)
 
+// A line that ends in an odd run of backslashes ends in a hard break: the pairs before the last one are
+// escaped backslashes, so text ending in \ and then a break exports as \\\ and reads back as both.
+const breaksWithBackslash = (t: string) => (t.length - t.replace(/\\+$/, '').length) % 2 === 1
+
 function joinLines(lines: string[]) {
   return lines
     .map((l, i) => {
       const t = l.trim()
       if (i === lines.length - 1) return t
-      if (t.endsWith('\\') && !t.endsWith('\\\\')) return `${t.slice(0, -1)}\n`
+      if (breaksWithBackslash(t)) return `${t.slice(0, -1)}\n`
       return /\S {2,}$/.test(l) ? `${t}\n` : `${t} `
     })
     .join('')
