@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs'
 import {bulkNotes} from '../../e2e/bulk.ts'
 import {toNote, type BpNote} from './note-docs.ts'
 import {find, prepare, terms, within} from './search.ts'
-import type {Block, Note} from './model.ts'
+import {hitLine, type Block, type Note} from './model.ts'
 
 const fixtures = readFileSync(new URL('../../../fixtures/notes.ndjson', import.meta.url), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((d) => d._type === 'note').map((d) => toNote(d as BpNote))
 const ids = (notes: Note[]) => notes.map((n) => n.id)
@@ -92,6 +92,21 @@ test('accents typed composed find, rank and mark notes stored decomposed, and th
   assert.deepEqual(ids(find(notes, 'CAFE\u0301').notes), ['decomposed', 'composed'])
   assert.deepEqual(ids(find(notes, 'r\u00e9sum\u00e9').notes), ['decomposed'])
   assert.deepEqual(find(notes, 'r\u00e9sum\u00e8').marks, ['r\u00e9sum\u00e8', 're\u0301sume\u0300', 're\u0301sume\u0301'])
+})
+
+test('a straight apostrophe finds, ranks and marks a note typeset with a curly one, and the other way round', () => {
+  const said = (value: string): Block[] => [{id: 'p', type: 'paragraph', content: [{type: 'text', value}]}]
+  const curly = {...fixtures[0], id: 'curly', title: 'Mum\u2019s birthday', blocks: said('Bring Dad\u2019s cake'), tags: [], updatedAt: '2026-10-02'}
+  const plain = {...fixtures[0], id: 'plain', title: "Gran's garden", blocks: said('Mum and Gran'), tags: [], updatedAt: '2026-10-01'}
+  const notes = [curly, plain]
+  assert.deepEqual(ids(find(notes, "mum's birthday").notes), ['curly'])
+  assert.deepEqual(ids(find(notes, "dad's cake").notes), ['curly'])
+  assert.deepEqual(ids(find(notes, 'gran\u2019s').notes), ['plain'])
+  assert.deepEqual(ids(find(notes, 'gran\u02bcs garden').notes), ['plain'])
+  assert.deepEqual(terms('Mum\u2018s \u2019twas'), ["mum's", "'twas"])
+  const {marks} = find(notes, "dad's")
+  assert.ok(marks.includes("dad's") && marks.includes('dad\u2019s'), marks.join())
+  assert.equal(hitLine(curly, marks, () => undefined), 'Bring Dad\u2019s cake')
 })
 
 test('an unfinished background index keeps its fuzzy marks out of a different search snapshot', (t) => {

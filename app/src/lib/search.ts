@@ -16,12 +16,15 @@ const entries = new WeakMap<Note, Entry>()
 
 const composed = (s: string) => s.normalize('NFC')
 
+// A term holds only straight apostrophes, so the words it marks are spelled with each kind the text may hold.
+const curled = (term: string) => (term.includes("'") ? ['\u2018', '\u2019', '\u02bc'].map((c) => term.replaceAll("'", c)) : [])
+
 function entry(n: Note): Entry {
   let e = entries.get(n)
   if (!e) {
     const title = n.title.toLowerCase()
     const text = `${title} ${n.blocks.map(blockText).join(' ')} ${n.tags.join(' ')}`.toLowerCase()
-    e = {title: composed(title), titleWords: new Set(title.match(WORD)), text: composed(text), words: [...new Set(text.match(WORD))]}
+    e = {title: straight(composed(title)), titleWords: new Set(title.match(WORD)), text: straight(composed(text)), words: [...new Set(text.match(WORD))]}
     entries.set(n, e)
   }
   return e
@@ -85,9 +88,10 @@ const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 export const newest = (a: Note, b: Note) => order(b.updatedAt, a.updatedAt) || order(a.id, b.id)
 
 // Titles and labels are often typeset with a curly apostrophe (Today’s note) and keyboards type a straight one, so both read as one.
+// Search reads the note and the query that way too, so Mum’s birthday is found by mum's and Gran's garden by gran’s.
 export const straight = (s: string) => s.replace(/[\u2018\u2019\u02bc]/g, "'")
 
-export const terms = (q = '') => composed(q.toLowerCase()).split(/\s+/).map((t) => t.replace(/^#/, '')).filter(Boolean)
+export const terms = (q = '') => straight(composed(q.toLowerCase())).split(/\s+/).map((t) => t.replace(/^#/, '')).filter(Boolean)
 
 const typos = (term: string) => (term.length >= TWO_TYPOS_FROM ? 2 : term.length >= ONE_TYPO_FROM ? 1 : 0)
 
@@ -129,7 +133,7 @@ function matcher(term: string) {
     return near.some((w) => e.titleWords.has(w)) ? TYPO_TITLE : TYPO
   }
   const decomposed = term.normalize('NFD')
-  return {score, marks: [term, ...(decomposed === term ? [] : [decomposed]), ...near]}
+  return {score, marks: [term, ...(decomposed === term ? [] : [decomposed]), ...curled(term), ...near]}
 }
 
 export function find(notes: Note[], q: string): Found {
