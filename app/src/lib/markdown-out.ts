@@ -77,7 +77,7 @@ function wikilink(x: Inline, title: Title) {
 
 function one(x: Inline, title: Title): string {
   if (x.type === 'wikilink') return wikilink(x, title)
-  if (x.type === 'code') return codeSpan(leafText(x) ?? inlineText(childrenOf(x)))
+  if (x.type === 'code') return codeSpan(codeText(x))
   const own = leafText(x)
   const words = own ? escape(own) : inlines(childrenOf(x), title)
   if (x.type === 'link') {
@@ -88,7 +88,27 @@ function one(x: Inline, title: Title): string {
   return mark ? wrap(words, mark) : words
 }
 
-const inlines = (c: Inline[], title: Title) => c.map((x) => one(x, title)).join('')
+// A run of * or ` is read whole, so two spans of one mark side by side would meet in one run, which import reads as
+// words: *a**b* is one em round a**b, and `a``b` one code span holding the ticks. Side by side they read as one span,
+// so they go out as one.
+const ownWords = (x: Inline): Inline[] => {
+  const own = leafText(x)
+  return own ? [{type: 'text', value: own}] : childrenOf(x)
+}
+
+const codeText = (x: Inline) => leafText(x) ?? inlineText(childrenOf(x))
+
+function joined(c: Inline[]): Inline[] {
+  const out: Inline[] = []
+  for (const x of c) {
+    const last = out.at(-1)
+    if (last?.type !== x.type || !(x.type === 'code' || Object.hasOwn(MARKS, x.type))) out.push(x)
+    else out[out.length - 1] = x.type === 'code' ? {type: 'code', value: codeText(last) + codeText(x)} : {type: x.type, children: [...ownWords(last), ...ownWords(x)]}
+  }
+  return out
+}
+
+const inlines = (c: Inline[], title: Title) => joined(c).map((x) => one(x, title)).join('')
 
 // A line break at the end of a block has nothing after it to break before, and Markdown reads a backslash that ends
 // a paragraph as a backslash, so trailing breaks and spaces are left off.
