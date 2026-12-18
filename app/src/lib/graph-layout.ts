@@ -39,8 +39,9 @@ export function layoutGraph(id: string, links: Links): Graph {
   }
   column(left, colX, 'l')
   column(right, W - colX, 'r')
+  // sharesTag already leaves out direct links, so only notes drawn two links away are skipped here: ask past them.
   links
-    .sharesTag(id, 4)
+    .sharesTag(id, shown.size + 2)
     .filter((r) => !shown.has(r))
     .slice(0, 2)
     .forEach((rid, i) => {
