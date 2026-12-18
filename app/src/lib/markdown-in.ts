@@ -91,8 +91,13 @@ function fenced(lines: string[], i: number, ctx: Ctx) {
   return {block: {id: ctx.id(), type: 'code', ...(lang && {lang}), value: body.join('\n')} as Block, next: j + 1}
 }
 
+const imageLine = (l: string) => {
+  const m = IMAGE.exec(l)
+  return !!m && !unsafeHref(m[2])
+}
+
 // An unmarked line carries on the quote's open paragraph, as in CommonMark, unless it starts a block of its own.
-const lazy = (l: string, last = '') => !blank(last) && !blank(l) && !opensBlock(l) && !itemOf(l) && !l.trimStart().startsWith('|')
+const lazy = (l: string, last = '') => !blank(last) && !blank(l) && !opensBlock(l) && !itemOf(l) && !imageLine(l) && !l.trimStart().startsWith('|')
 
 function quoted(lines: string[], i: number, ctx: Ctx) {
   const inside: string[] = []

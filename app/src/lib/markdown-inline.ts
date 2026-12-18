@@ -19,7 +19,7 @@ const isSpace = (c?: string) => !c || /\s/.test(c)
 const isPunct = (c?: string) => !!c && /[\p{P}\p{S}]/u.test(c)
 
 type Cell = {node: Inline | null; raw: string; prev: Cell | null; next: Cell | null; delim?: Delim}
-type Delim = {ch: string; n: number; run: number; open: boolean; close: boolean; cell: Cell; below: Delim | null; above: Delim | null}
+type Delim = {ch: string; n: number; run: number; at: number; open: boolean; close: boolean; cell: Cell; below: Delim | null; above: Delim | null}
 
 const runAt = (s: string, i: number, c: string) => {
   let j = i
@@ -59,7 +59,9 @@ function canMatch(o: Delim, c: Delim) {
 }
 
 function emphasis(first: Delim | null) {
-  const bottom = new Map<string, Delim | null>()
+  // Each closer kind's search floor is a stack position, not a delimiter: a delimiter can be paired away
+  // after it becomes a floor, and a later search must still stop there instead of walking the whole stack.
+  const bottom = new Map<string, number>()
   let closer = first
   while (closer) {
     if (!closer.close) {
@@ -67,11 +69,11 @@ function emphasis(first: Delim | null) {
       continue
     }
     const key = `${closer.ch}${closer.open ? 1 : 0}${closer.run % 3}`
-    const stop = bottom.has(key) ? bottom.get(key) : undefined
+    const stop = bottom.get(key) ?? -1
     let o = closer.below
-    while (o && o !== stop && !canMatch(o, closer)) o = o.below
-    if (!o || o === stop) {
-      bottom.set(key, closer.below)
+    while (o && o.at > stop && !canMatch(o, closer)) o = o.below
+    if (!o || o.at <= stop) {
+      bottom.set(key, closer.below?.at ?? -1)
       const next: Delim | null = closer.above
       if (!closer.open) unstack(closer)
       closer = next
@@ -282,7 +284,7 @@ export function parseInline(s: string, resolve: Resolve, depth = 0): Inline[] {
     flush()
     const cell: Cell = {node: null, raw: c.repeat(n), prev: null, next: null}
     append(cell)
-    const d: Delim = {ch: c, n, run: n, cell, below: top, above: null, open: c === '_' ? left && (!right || isPunct(before)) : left, close: c === '_' ? right && (!left || isPunct(after)) : right}
+    const d: Delim = {ch: c, n, run: n, at: i, cell, below: top, above: null, open: c === '_' ? left && (!right || isPunct(before)) : left, close: c === '_' ? right && (!left || isPunct(after)) : right}
     cell.delim = d
     if (top) top.above = d
     top = d

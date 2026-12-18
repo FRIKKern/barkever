@@ -143,3 +143,27 @@ test('a quote line runs on into the unmarked lines that follow it, until a blank
     ['heading', [text('Head')]],
   ])
 })
+
+test('marks whose search floor was paired away still parse in linear time', () => {
+  const ms = (n: number) => {
+    const src = '_a '.repeat(n) + '**a*b** '.repeat(n)
+    return Math.min(
+      ...[1, 2, 3].map(() => {
+        const t = performance.now()
+        fromMarkdown(src, read())
+        return performance.now() - t
+      }),
+    )
+  }
+  const n = Math.floor(KB256 / 11)
+  const took = ms(n)
+  assert.ok(took < 500, `${n} pairs took ${took.toFixed(0)} ms`)
+  assert.deepEqual(fromMarkdown('_a **a*b**', read()).blocks[0].content, [text('_a '), {type: 'strong', children: [text('a*b')]}])
+})
+
+test('an image on its own line after a quote stays an image', () => {
+  assert.deepEqual(
+    fromMarkdown('> Quote\n![pic](photo.png)', read()).blocks.map((b) => b.type),
+    ['pullquote', 'image'],
+  )
+})
