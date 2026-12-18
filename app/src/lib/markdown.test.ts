@@ -374,3 +374,13 @@ test('a numbered list keeps every item when its numbers would leave the nine dig
     clean(blocks)
   }
 })
+
+test('a heading that ends in # and then spaces or a line break keeps its # through export and import', () => {
+  for (const tail of [' ', '\t', '  ', '\n']) {
+    for (const words of ['Learn C#', 'Step #', 'Tags ##']) {
+      const n = note('h', 'Hash', [{id: 'h', type: 'heading', level: 2, content: [text(words + tail)]}])
+      const back = fromMarkdown(toMarkdown(n, {title}), read())
+      assert.deepEqual(noIds(back.blocks), [{type: 'heading', level: 2, content: [text(words)]}], JSON.stringify(words + tail))
+    }
+  }
+})

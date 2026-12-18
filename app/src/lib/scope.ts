@@ -60,7 +60,7 @@ type Landing = {notebook: string; tags: string[]; search: Search}
 
 export function landing(s: Search, shelf: Shelf): Landing | null {
   const here = s.nb && shelf.byId.has(s.nb) ? s.nb : undefined
-  const notebook = here ?? [...shelf.byId.values()].find((nb) => nb.name.toLowerCase() === 'inbox')?.id ?? shelf.roots[0]?.id
+  const notebook = here ?? [...shelf.byId.values()].find((nb) => nb.name.trim().toLowerCase() === 'inbox')?.id ?? shelf.roots[0]?.id
   if (!notebook) return null
   return {notebook, tags: s.tag ? [s.tag] : [], search: {nb: s.nb && notebook, tag: s.tag}}
 }
