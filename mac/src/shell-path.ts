@@ -7,6 +7,11 @@ const FRAME = `\0${MARK}\0`
 const KNOWN = ['/opt/homebrew/bin', '/usr/local/bin']
 const MAX_OUTPUT = 1024 * 1024
 
+function framed(out: string): boolean {
+  const frame = out.lastIndexOf(FRAME)
+  return frame !== -1 && out.indexOf('\0', frame + FRAME.length) !== -1
+}
+
 export function pathFromShell(out: string): string | undefined {
   const frame = out.lastIndexOf(FRAME)
   if (frame !== -1) {
@@ -58,8 +63,8 @@ export function loginShellPath(shell = process.env.SHELL || '/bin/zsh', timeout 
     const settle = () => {
       if (exited !== 0) return
       const out = Buffer.concat(chunks).toString('utf8')
-      const path = out.includes(FRAME) ? pathFromShell(out) : undefined
-      if (path) finish(path)
+      // A complete frame settles even when it holds an empty PATH.
+      if (framed(out)) finish(pathFromShell(out))
     }
     child.stdout.on('data', (chunk: Buffer) => {
       if (settled) return
