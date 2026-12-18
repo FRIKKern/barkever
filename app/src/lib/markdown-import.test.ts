@@ -245,6 +245,31 @@ test('a sibling item ends the item before, and a fence opened on its continuatio
   assert.ok(performance.now() - t < 500, 'deep nesting')
 })
 
+test('a fence, heading or rule at the content column of an item four or more columns in still ends a quote before a lazy line', () => {
+  const run = (md: string) => fromMarkdown(md, read()).blocks.map((b) => [b.type, b.content])
+  assert.deepEqual(run('> 10. words\n>     ~~~\nOutside'), [
+    ['pullquote', [text('10. words ~~~')]],
+    ['paragraph', [text('Outside')]],
+  ])
+  for (const md of ['> 10. words\n>     # Heading\nOutside', '> 10. words\n>     ---\nOutside', '> 100. words\n>      ```\nOutside']) {
+    assert.deepEqual(run(md).at(-1), ['paragraph', [text('Outside')]], JSON.stringify(md))
+  }
+  assert.deepEqual(run('> 10. words\n>         more\nrun on'), [['pullquote', [text('10. words more run on')]]])
+})
+
+test('lazy lines under thousands of open items cost no more than their own length', () => {
+  for (const src of [`${'> - '.repeat(20000)}a\n${'b\n'.repeat(20000)}`, `${'> - '.repeat(20000)}a\n${'> b\n'.repeat(20000)}`]) {
+    const ms = Math.min(
+      ...[1, 2, 3].map(() => {
+        const t = performance.now()
+        fromMarkdown(src, read())
+        return performance.now() - t
+      }),
+    )
+    assert.ok(ms < 200, `${JSON.stringify(src.slice(0, 8))} took ${ms.toFixed(0)} ms`)
+  }
+})
+
 test('marks whose search floor was paired away still parse in linear time', () => {
   const ms = (n: number) => {
     const src = '_a '.repeat(n) + '**a*b** '.repeat(n)
