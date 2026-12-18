@@ -7,6 +7,7 @@ import {indexLinks} from './links.ts'
 import {GRAPH, layoutGraph, wrapLabel} from './graph-layout.ts'
 import {layoutMap} from './mini-map.ts'
 import {shelve} from './notebooks.ts'
+import {today} from './today.ts'
 import {landing, leaveNote, parseSearch, scopeName, visibleNotes, type Search} from './scope.ts'
 import {isBlank, type Library, type Note} from './model.ts'
 
@@ -156,4 +157,16 @@ test('a notebook three deep shows, counts, and moves inside its top stack', () =
   assert.deepEqual(shelf.path('d'), ['A', 'D'])
   const deep = note('deep', [], {notebook: 'd'})
   assert.deepEqual(visibleNotes([deep], {nb: 'a'}, shelf).notes, [deep])
+})
+
+test('a new note finds an Inbox whose stored name has spaces around it, as Today and a restored note do', () => {
+  for (const [archive, inbox] of [['Archive', 'Inbox '], ['  Archive', ' INBOX']]) {
+    const shelf = shelve([
+      {id: 'nb-archive', name: archive, parent: null},
+      {id: 'nb-inbox', name: inbox, parent: null},
+    ])
+    assert.equal(shelf.roots[0].id, 'nb-archive')
+    assert.equal(today(new Date('2026-12-01T12:00:00Z'), shelf)?.notebook, 'nb-inbox')
+    for (const s of [{}, {tag: 'harbor'}, {nb: 'nb-gone'}]) assert.equal(landing(s, shelf)?.notebook, 'nb-inbox', JSON.stringify([inbox, s]))
+  }
 })

@@ -81,7 +81,9 @@ function list(b: Block, title: Title): string[] {
 
 const asLines = (s: string) => (s.trim() ? s.split('\n') : [])
 
-const headingWords = (s: string) => s.replace(/\\?\n/g, ' ').replace(/([^\\])#$/, '$1\\#')
+// Import trims a heading line before it looks for a closing # run, so a heading that ends in # and then spaces
+// or a line break needs that # escaped as well.
+const headingWords = (s: string) => s.replace(/\\?\n/g, ' ').replace(/([^\\])#([ \t]*)$/, '$1\\#$2')
 
 function lines(b: Block, title: Title): string[] {
   if (b.type === 'heading') {
