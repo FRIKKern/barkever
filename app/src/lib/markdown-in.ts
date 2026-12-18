@@ -106,9 +106,11 @@ const lazy = (l: string, run: Run) => run.open && !blank(l) && !opensBlock(l) &&
 // Whether the lines seen so far in a quote or list item end in an open paragraph. A heading, rule, setext underline,
 // fence (and everything inside it), indented code, empty item or blank line leaves none, so a lazy line after it starts
 // a block outside. `depth` counts the quote markers around an open fence: inside it only those are stripped, so a `>`
-// in the code body never reads as a closing fence.
-type Run = {open: boolean; fence: string; depth: number}
-const fresh = (): Run => ({open: false, fence: '', depth: 0})
+// in the code body never reads as a closing fence. When the fence sits in a list item, `outer` counts the quote markers
+// before that item's marker and `col` is where its content starts after them (-1 outside a list): a line indented less
+// there ends the item, and the fence with it, as when a sibling item starts.
+type Run = {open: boolean; fence: string; depth: number; outer: number; col: number}
+const fresh = (): Run => ({open: false, fence: '', depth: 0, outer: 0, col: -1})
 
 // Sticky twins of QUOTE and ITEM's marker, matched at an index so stripping a long run of markers stays linear.
 const QUOTE_AT = / {0,3}> ?/y
@@ -119,20 +121,33 @@ function at(re: RegExp, line: string, from: number) {
   return re.exec(line)
 }
 
-// Strips exactly `n` quote markers, or returns null when the line has fewer (its quote has ended).
-function unquoted(line: string, n: number) {
-  let i = 0
+// Strips `n` quote markers from `i` on and returns where the rest starts, or -1 when the line has fewer (its quote has ended).
+function unquoted(line: string, n: number, i = 0) {
   for (let k = 0; k < n; k++) {
     const q = at(QUOTE_AT, line, i)
-    if (!q) return null
+    if (!q) return -1
     i += q[0].length
   }
-  return line.slice(i)
+  return i
 }
+
+// The rest of a line inside an open fence once its containers are stripped, or null when one of them has ended.
+function inFence(run: Run, line: string) {
+  let i = unquoted(line, run.col < 0 ? run.depth : run.outer)
+  if (i < 0 || run.col < 0) return i < 0 ? null : line.slice(i)
+  const rest = line.slice(i)
+  if (blank(rest)) return ''
+  if (indentOf(rest) < run.col) return null
+  i = unquoted(line, run.depth - run.outer, i + run.col)
+  return i < 0 ? null : line.slice(i)
+}
+
+// A list marker breaks into an open paragraph only when it is a bullet or `1.`/`1)` with words after it.
+const interrupts = (marker: string, rest: string) => !blank(rest) && (!/\d/.test(marker) || parseInt(marker.trim(), 10) === 1)
 
 function see(run: Run, line: string) {
   if (run.fence) {
-    const l = unquoted(line, run.depth)
+    const l = inFence(run, line)
     if (l !== null) {
       if (closes(l, run.fence)) run.fence = ''
       return
@@ -141,22 +156,31 @@ function see(run: Run, line: string) {
   }
   // Quote and list markers nest in any order (`> - > ## x`), so strip them in turn until neither leads. A marker
   // followed by five or more spaces keeps all but one, as its content then starts with indented code.
+  // A new item starts with no open paragraph, so indented code right after its marker is code; a marker that cannot
+  // break into the open paragraph is just more of its words.
   let i = 0
   let depth = 0
+  let base = 0
+  let outer = 0
+  let col = -1
   for (;;) {
     const q = at(QUOTE_AT, line, i)
     if (q) {
       i += q[0].length
       depth++
+      base = i
       continue
     }
     const m = at(MARKER_AT, line, i)
-    if (!m) break
+    if (!m || (run.open && !interrupts(m[1], line.slice(i + m[0].length)))) break
+    run.open = false
     i += m[1].length + (m[2].length > 4 ? 1 : m[2].length)
+    outer = depth
+    col = i - base
   }
   const inner = line.slice(i)
   const fence = FENCE.exec(inner)
-  if (fence) Object.assign(run, {fence: fence[1], depth})
+  if (fence) Object.assign(run, {fence: fence[1], depth, outer, col})
   const code = !run.open && indentOf(inner) >= 4
   run.open = !fence && !code && !blank(inner) && !headingOf(inner) && !RULE.test(inner) && !(run.open && SETEXT.test(inner))
 }
@@ -183,7 +207,7 @@ function belongs(l: string, m: Mark) {
 function item(lines: string[], i: number, m: Mark, ctx: Ctx) {
   const body = [m.rest]
   const run = fresh()
-  see(run, lines[i].slice(m.indent))
+  see(run, lines[i].slice(m.col))
   let j = i + 1
   while (j < lines.length) {
     const l = lines[j]

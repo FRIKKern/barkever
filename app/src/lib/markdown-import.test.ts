@@ -205,6 +205,23 @@ test('nested quote and list markers, a quote marker inside a fence and indented 
   }
 })
 
+test('a new list item in a quote starts fresh: its indented code ends the quote and it closes a fence from the item before', () => {
+  const run = (md: string) => fromMarkdown(md, read()).blocks.map((b) => [b.type, b.content])
+  assert.deepEqual(run('> - words\n> -     code\nOutside'), [
+    ['pullquote', [text('- words -     code')]],
+    ['paragraph', [text('Outside')]],
+  ])
+  assert.deepEqual(run('> - ~~~\n> - words\nrun on'), [['pullquote', [text('- ~~~ - words run on')]]])
+  assert.deepEqual(run('> - ~~~\n>   code\n>   ~~~\n>   words\nrun on'), [['pullquote', [text('- ~~~ code ~~~ words run on')]]])
+  assert.deepEqual(run('> words\n> 2.     more\nrun on'), [['pullquote', [text('words 2.     more run on')]]])
+  for (const unit of ['> - ~~~\n', '> -     a\n']) {
+    const src = fill(unit)
+    const t = performance.now()
+    fromMarkdown(src, read())
+    assert.ok(performance.now() - t < 500, JSON.stringify(unit))
+  }
+})
+
 test('marks whose search floor was paired away still parse in linear time', () => {
   const ms = (n: number) => {
     const src = '_a '.repeat(n) + '**a*b** '.repeat(n)
