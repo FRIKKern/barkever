@@ -397,8 +397,10 @@ export function fromMarkdown(source: string, ctx: Read): Parsed {
   const lines = text.split('\n').map((l) => l.replace(/^[ \t]+/, (w) => w.replace(/\t/g, '    ')))
   let i = 0
   while (i < lines.length && blank(lines[i])) i++
-  const titled = /^#(?:[ \t]+(.*))?$/.exec(lines[i] ?? '')
-  const title = (titled && headingOf(lines[i])?.words.replace(/\\([!-/:-@[-`{-~])/g, '$1')) || ctx.fallback
+  // The first line is the title when it is a level-1 heading by the same rule the body uses, so up to three spaces may lead it.
+  const first = headingOf(lines[i] ?? '')
+  const titled = first?.level === 1
+  const title = (titled && first.words.replace(/\\([!-/:-@[-`{-~])/g, '$1')) || ctx.fallback
   return {title, tags, blocks: blocks(lines.slice(titled ? i + 1 : i), ctx)}
 }
 
