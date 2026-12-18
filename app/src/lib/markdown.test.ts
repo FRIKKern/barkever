@@ -409,3 +409,10 @@ test('a backslash inside [[…]] before anything but | [ ] or a backslash stays 
   const [p] = fromMarkdown('[[C:\\temp]] [[a\\*b|c]]', {fallback: '', id: counter(), resolve: () => undefined}).blocks
   assert.deepEqual(p.content!.filter((x) => x.type === 'wikilink').map((x) => [x.target, x.alias]), [['C:\\temp', undefined], ['a\\*b', 'c']])
 })
+
+test('a title cut to the length limit never leaves a name Windows keeps for a device', () => {
+  const spaced = (device: string, n: number) => `${device}${' '.repeat(n)}tail`
+  assert.deepEqual(fileNames([spaced('AUX', 97), spaced('nul', 120), spaced('Com1', 96)]), ['_AUX.md', '_nul.md', '_Com1.md'])
+  assert.deepEqual(fileNames([`LPT1${'\u3000'.repeat(90)}${'語'.repeat(5)}`]), ['_LPT1.md'])
+  assert.deepEqual(fileNames([spaced('AUX', 95), `CON.${'🚤'.repeat(100)}`]), [`AUX${' '.repeat(95)}ta.md`, `_CON.${'🚤'.repeat(61)}.md`])
+})

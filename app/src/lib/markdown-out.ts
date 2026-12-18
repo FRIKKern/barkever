@@ -134,10 +134,13 @@ function safe(t: string, bytes: Uint8Array) {
     .replace(/\s*[/\\:*?"<>|\x00-\x1f\x7f]+\s*/g, ' - ')
     .replace(/[\uD800-\uDFFF]/gu, '\uFFFD')
     .replace(/^[\s.-]+|[\s-]+$/g, '')
-  const cleaned = DEVICE.test(tidy) ? `_${tidy}` : tidy
-  const stem = Array.from(cleaned).slice(0, 100).join('')
-  const {read} = utf8.encodeInto(stem, bytes)
-  return stem.slice(0, read).trim() || 'Untitled'
+  const fit = (s: string) => {
+    const stem = Array.from(s).slice(0, 100).join('')
+    const {read} = utf8.encodeInto(stem, bytes)
+    return stem.slice(0, read).trim()
+  }
+  const stem = fit(tidy)
+  return (DEVICE.test(stem) ? fit(`_${tidy}`) : stem) || 'Untitled'
 }
 
 const nameKey = (name: string) => name.toLowerCase().normalize('NFC')

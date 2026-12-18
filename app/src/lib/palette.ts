@@ -34,18 +34,18 @@ const straight = (s: string) => s.replace(/[\u2018\u2019\u02bc]/g, "'")
 
 const normalized = (title: string) => straight(title.trim().toLowerCase().normalize('NFC').replace(/\s+/g, ' '))
 
-function fit(label: string, words: string, q: string, ts: string[]): number {
+function fit(label: string, words: string, qs: string[], ts: string[]): number {
   const l = normalized(label)
-  if (l === q) return EXACT
-  if (l.startsWith(q)) return PREFIX
+  if (qs.includes(l)) return EXACT
+  if (qs.some((q) => l.startsWith(q))) return PREFIX
   const ws = `${l} ${words}`.match(WORD) ?? []
   return ts.every((t) => ws.some((w) => w.startsWith(t))) ? WORDS : 0
 }
 
-function tier(n: Note, q: string, ts: string[]): number {
+function tier(n: Note, qs: string[], ts: string[]): number {
   const t = normalized(n.title)
-  if (t === q) return EXACT
-  if (t.startsWith(q)) return PREFIX
+  if (qs.includes(t)) return EXACT
+  if (qs.some((q) => t.startsWith(q))) return PREFIX
   return ts.every((x) => t.includes(x)) ? WORDS : BODY
 }
 
@@ -67,17 +67,17 @@ function opening(a: Ask): Pick[] {
   return [...recent.map((n) => notePick(n, a.here, 0)), ...commands(a).map((c) => commandPick(c, 0))]
 }
 
-function notebooks(a: Ask, q: string, ts: string[]): Pick[] {
+function notebooks(a: Ask, qs: string[], ts: string[]): Pick[] {
   return [...a.shelf.byId.values()].flatMap((nb) => {
-    const score = fit(nb.name, '', q, ts)
+    const score = fit(nb.name, '', qs, ts)
     const parents = a.shelf.path(nb.id).slice(0, -1)
     return score ? [{key: `notebook:${nb.id}`, kind: 'notebook' as const, label: nb.name, score, to: {nb: nb.id}, ...(parents.length ? {detail: parents.join(' / ')} : {})}] : []
   })
 }
 
-function tags(a: Ask, q: string, ts: string[]): Pick[] {
+function tags(a: Ask, qs: string[], ts: string[]): Pick[] {
   return a.tags.flatMap(([t]) => {
-    const score = fit(t, '', q, ts)
+    const score = fit(t, '', qs, ts)
     return score ? [{key: `tag:${t}`, kind: 'tag' as const, label: `#${t}`, score, to: {tag: t}}] : []
   })
 }
@@ -87,14 +87,14 @@ const best = (picks: Pick[], count: number) => picks.sort((x, y) => y.score - x.
 export function rank(a: Ask): {picks: Pick[]; marks: string[]} {
   const ts = terms(straight(a.q))
   if (!ts.length) return {picks: opening(a), marks: []}
-  const q = ts.join(' ')
+  const qs = [ts.join(' '), normalized(a.q)]
   const found = find(a.notes, a.q)
-  const notes = best(found.notes.map((n) => notePick(n, a.here, tier(n, q, ts))), NOTES_SHOWN)
+  const notes = best(found.notes.map((n) => notePick(n, a.here, tier(n, qs, ts))), NOTES_SHOWN)
   const cmds = commands(a).flatMap((c) => {
-    const score = fit(c.label, c.words, q, ts)
+    const score = fit(c.label, c.words, qs, ts)
     return score ? [commandPick(c, score)] : []
   })
-  const picks = [...cmds, ...best(notebooks(a, q, ts), PLACES_SHOWN), ...best(tags(a, q, ts), PLACES_SHOWN), ...notes]
+  const picks = [...cmds, ...best(notebooks(a, qs, ts), PLACES_SHOWN), ...best(tags(a, qs, ts), PLACES_SHOWN), ...notes]
   picks.sort((x, y) => y.score - x.score || KIND_ORDER[x.kind] - KIND_ORDER[y.kind])
   const typed = a.q.trim()
   const hits = found.notes.length

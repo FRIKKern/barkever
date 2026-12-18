@@ -112,3 +112,13 @@ test('a straight apostrophe finds a label typeset with a curly one, and the othe
   const mums = shelve([{id: 'nb-m', name: 'Mum’s recipes', parent: null}])
   assert.equal(keys(ask("mum's", {shelf: mums}))[0], 'notebook:nb-m')
 })
+
+test('a title that starts with # ranks first when typed in full, ahead of a title that starts with the words after it', () => {
+  const hashed = note('hashed', '#1 priority', '', '2026-10-01')
+  const longer = note('longer', '1 priority list', '', '2026-10-06')
+  const hashtag = shelve([{id: 'nb-h', name: '#inbox', parent: null}, {id: 'nb-i', name: 'Inbox zero', parent: null}])
+  assert.deepEqual(keys(ask('#1 priority', {notes: [longer, hashed], shelf: shelve([]), tags: []})), ['note:hashed', 'note:longer', 'search'])
+  assert.equal(pick(ask('#1 priority', {notes: [hashed], shelf: shelve([]), tags: []}), 'note:hashed')?.score, 12)
+  assert.deepEqual(keys(ask('#inbox', {notes: [], shelf: hashtag, tags: []})), ['notebook:nb-h', 'notebook:nb-i'])
+  assert.deepEqual(keys(ask('#garden', {notes: []})), ['tag:garden', 'notebook:nb-g'])
+})
