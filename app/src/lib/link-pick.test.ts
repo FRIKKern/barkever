@@ -76,3 +76,20 @@ test('canonically equivalent accented titles match and an exact title wins despi
   assert.deepEqual(found.map((n) => n.id), ['exact', 'more'])
   assert.equal(found[0].title, matching[0].title)
 })
+
+test('a title that starts with what was typed, # and all, ranks as a prefix match', () => {
+  const hashed = note('hash', '#1 priorities', '2026-09-01')
+  const newer = Array.from({length: PICKS}, (_, i) => note(`p${i}`, `Top 1 priority ${i}`, `2026-10-${String(i + 10).padStart(2, '0')}`))
+  const got = linkCandidates([hashed, ...newer], 'x', '#1 pri', () => '')
+  assert.equal(got[0].id, 'hash')
+  assert.equal(got.length, PICKS)
+})
+
+test('a straight apostrophe finds a title with a curly one, and the other way round', () => {
+  const curly = [note('mum', 'Mum’s birthday', '2026-09-01'), note('other', 'Birthday list', '2026-10-01')]
+  assert.deepEqual(linkCandidates(curly, 'x', "mum's", () => '').map((c) => c.id), ['mum'])
+  assert.deepEqual(linkCandidates(curly, 'x', "Mum's birthday", () => '').map((c) => c.id), ['mum'])
+  assert.equal(linkCandidates(curly, 'x', "Mum's birthday", () => '')[0].title, 'Mum’s birthday')
+  const plain = [note('dad', "Dad's tools", '2026-09-01'), ...Array.from({length: PICKS}, (_, i) => note(`d${i}`, `Dad’s tools ${i}`, `2026-10-${String(i + 10).padStart(2, '0')}`))]
+  assert.equal(linkCandidates(plain, 'x', 'dad’s tools', () => '')[0].id, 'dad')
+})

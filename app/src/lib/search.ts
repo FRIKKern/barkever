@@ -84,6 +84,9 @@ const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
 export const newest = (a: Note, b: Note) => order(b.updatedAt, a.updatedAt) || order(a.id, b.id)
 
+// Titles and labels are often typeset with a curly apostrophe (Today’s note) and keyboards type a straight one, so both read as one.
+export const straight = (s: string) => s.replace(/[\u2018\u2019\u02bc]/g, "'")
+
 export const terms = (q = '') => composed(q.toLowerCase()).split(/\s+/).map((t) => t.replace(/^#/, '')).filter(Boolean)
 
 const typos = (term: string) => (term.length >= TWO_TYPOS_FROM ? 2 : term.length >= ONE_TYPO_FROM ? 1 : 0)

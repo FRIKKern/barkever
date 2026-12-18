@@ -1,7 +1,7 @@
 import type {Note} from './model.ts'
 import type {Shelf} from './notebooks.ts'
 import type {Search} from './scope.ts'
-import {find, terms} from './search.ts'
+import {find, straight, terms} from './search.ts'
 
 export type Kind = 'command' | 'notebook' | 'tag' | 'note'
 export type Act = 'new' | 'today' | 'rail'
@@ -28,9 +28,6 @@ const COMMANDS: Command[] = [
   {key: 'all', label: 'Go to all notes', words: 'home everything library', to: {}},
   {key: 'rail', label: 'Toggle rail', words: 'links backlinks graph side panel', act: 'rail'},
 ]
-
-// Labels are typeset with a curly apostrophe (Today’s note) and keyboards type a straight one, so both read as one.
-const straight = (s: string) => s.replace(/[\u2018\u2019\u02bc]/g, "'")
 
 const normalized = (title: string) => straight(title.trim().toLowerCase().normalize('NFC').replace(/\s+/g, ' '))
 

@@ -1,5 +1,5 @@
 import {snippet, titleIn, UNTITLED, type Note, type Title} from './model.ts'
-import {newest, terms} from './search.ts'
+import {newest, straight, terms} from './search.ts'
 
 export type Candidate = {title: string; id: string; type: string}
 export type Preview = {title: string; excerpt: string; subtitle: string; missing?: true}
@@ -9,7 +9,7 @@ type Named = (id: string | null) => string
 
 export const PICKS = 8
 
-const titleMatch = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase().normalize()
+const titleMatch = (text: string) => straight(text.trim().replace(/\s+/g, ' ').toLowerCase().normalize())
 
 export function linkCandidates(notes: Note[], from: string, query: string, notebook: Named): Candidate[] {
   const exact = titleMatch(query)
@@ -20,7 +20,8 @@ export function linkCandidates(notes: Note[], from: string, query: string, noteb
       if (n.id === from) return []
       const title = titleMatch(n.title)
       if (!title || !ts.every((t) => title.includes(t))) return []
-      return [{n, rank: title === exact ? 0 : title.startsWith(q) ? 1 : 2}]
+      // q drops a leading #, so a title that starts with what was typed, # and all, is a prefix match too.
+      return [{n, rank: title === exact ? 0 : title.startsWith(q) || title.startsWith(exact) ? 1 : 2}]
     })
     .sort((a, b) => a.rank - b.rank || newest(a.n, b.n))
     .slice(0, PICKS)
