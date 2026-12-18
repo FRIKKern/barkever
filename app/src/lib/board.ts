@@ -36,7 +36,7 @@ function names(blocks: Block[]): Map<Block, string> {
   const named = new Map<Block, string>()
   const taken = new Set<string>()
   const visit = (list: Block) => {
-    let name = list.id
+    let name = String(list.id)
     for (let k = 1; taken.has(name); k++) name = `${list.id}~${k}`
     taken.add(name)
     named.set(list, name)

@@ -288,3 +288,15 @@ test('checklists that share a block id each keep their own key: a box ticks only
   assert.deepEqual(findLine(blocks, tasks[3].line), {block: 'c', item: 0, nth: 1})
   assert.deepEqual(findLine(blocks, tasks[4].line), {block: 'c~1', item: 0})
 })
+
+test('a nested checklist with no block id, which the sync contract allows, still ticks its own line from its box', () => {
+  const bare = (...words: string[]) => ({type: 'list', task: true, items: words.map((text) => ({text}))}) as unknown as Block
+  const blocks: Block[] = [checklist('c', [{text: 'Pack', children: [bare('Tent', 'Rope')]}, {text: 'Fuel', children: [bare('Tent')]}])]
+  const tasks = tasksOf(blocks)
+  assert.deepEqual(tasks.map((t) => [t.text, t.depth]), [['Pack', 0], ['Tent', 1], ['Rope', 1], ['Fuel', 0], ['Tent', 1]])
+  assert.equal(new Set(tasks.map((t) => t.box)).size, tasks.length)
+  for (const t of tasks) {
+    const after = tasksOf(ticked(blocks, t.box))
+    assert.deepEqual(after.map((x) => x.done), tasks.map((x) => x === t), t.box)
+  }
+})
