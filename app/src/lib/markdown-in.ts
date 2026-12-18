@@ -1,4 +1,4 @@
-import {childrenOf, type Block, type Inline, type Item} from './model.ts'
+import {childrenOf, inlineText, type Block, type Inline, type Item} from './model.ts'
 import {parseInline, unsafeHref, type Resolve} from './markdown-inline.ts'
 
 export type Read = {fallback: string; id: () => string; resolve: Resolve}
@@ -426,9 +426,11 @@ export function fromMarkdown(source: string, ctx: Read): Parsed {
   let i = 0
   while (i < lines.length && blank(lines[i])) i++
   // The first line is the title when it is a level-1 heading by the same rule the body uses, so up to three spaces may lead it.
+  // A title is plain words, so the heading is read as Markdown and keeps only its words: # My *own* [[Boat plan]] is
+  // My own Boat plan, not the marks around them, and an escaped mark such as \* is the mark itself.
   const first = headingOf(lines[i] ?? '')
   const titled = first?.level === 1
-  const title = (titled && first.words.replace(/\\([!-/:-@[-`{-~])/g, '$1')) || ctx.fallback
+  const title = (titled && inlineText(parseInline(first.words, () => undefined)).trim()) || ctx.fallback
   return {title, tags, blocks: blocks(lines.slice(titled ? i + 1 : i), ctx)}
 }
 
