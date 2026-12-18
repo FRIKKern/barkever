@@ -78,14 +78,18 @@ type Ctx = Read
 
 const prose = (type: string, lines: string[], ctx: Ctx, extra: Partial<Block> = {}): Block => ({id: ctx.id(), type, ...extra, content: parseInline(joinLines(lines), ctx.resolve)})
 
+function closes(line: string, mark: string) {
+  const close = FENCE.exec(line)
+  return !!close && close[1][0] === mark[0] && close[1].length >= mark.length && !line.trim().slice(close[1].length).trim()
+}
+
 function fenced(lines: string[], i: number, ctx: Ctx) {
   const [, mark, lang] = FENCE.exec(lines[i])!
   const pad = indentOf(lines[i])
   const body: string[] = []
   let j = i + 1
   for (; j < lines.length; j++) {
-    const close = FENCE.exec(lines[j])
-    if (close && close[1][0] === mark[0] && close[1].length >= mark.length && !lines[j].trim().slice(close[1].length).trim()) break
+    if (closes(lines[j], mark)) break
     body.push(lines[j].slice(Math.min(pad, indentOf(lines[j]))))
   }
   return {block: {id: ctx.id(), type: 'code', ...(lang && {lang}), value: body.join('\n')} as Block, next: j + 1}
@@ -96,17 +100,39 @@ const imageLine = (l: string) => {
   return !!m && !unsafeHref(m[2])
 }
 
-// An unmarked line carries on the quote's open paragraph, as in CommonMark, unless it starts a block of its own.
-const lazy = (l: string, last = '') => !blank(last) && !blank(l) && !opensBlock(l) && !itemOf(l) && !imageLine(l) && !l.trimStart().startsWith('|')
+// An unmarked line carries on an open paragraph, as in CommonMark, unless it starts a block of its own.
+const lazy = (l: string, run: Run) => run.open && !blank(l) && !opensBlock(l) && !itemOf(l) && !imageLine(l) && !l.trimStart().startsWith('|')
+
+// Whether the lines seen so far in a quote or list item end in an open paragraph. A heading, rule, setext underline,
+// fence (and everything inside it), empty item or blank line leaves none, so a lazy line after it starts a block outside.
+type Run = {open: boolean; fence: string}
+const fresh = (): Run => ({open: false, fence: ''})
+
+const QUOTES = /^(?: {0,3}> ?)*/
+const MARKERS = /^(?: *(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$))*/
+
+function see(run: Run, line: string) {
+  const l = line.replace(QUOTES, '')
+  if (run.fence) {
+    if (closes(l, run.fence)) run.fence = ''
+    return
+  }
+  const inner = l.replace(MARKERS, '')
+  const fence = FENCE.exec(inner)
+  if (fence) run.fence = fence[1]
+  run.open = !fence && !blank(inner) && !headingOf(inner) && !RULE.test(inner) && !(run.open && SETEXT.test(inner))
+}
 
 function quoted(lines: string[], i: number, ctx: Ctx) {
   const inside: string[] = []
+  const run = fresh()
   let j = i
   for (; j < lines.length; j++) {
     const l = lines[j]
     if (QUOTE.test(l)) inside.push(l.replace(QUOTE, ''))
-    else if (lazy(l, inside.at(-1))) inside.push(l)
+    else if (lazy(l, run)) inside.push(l)
     else break
+    see(run, inside[inside.length - 1])
   }
   const paras = inside.join('\n').split(/\n[ \t]*\n/).map((p) => p.split('\n')).filter((p) => p.some((l) => !blank(l)))
   return {blocks: paras.map((p) => prose('pullquote', p, ctx)), next: j}
@@ -118,6 +144,8 @@ function belongs(l: string, m: Mark) {
 
 function item(lines: string[], i: number, m: Mark, ctx: Ctx) {
   const body = [m.rest]
+  const run = fresh()
+  see(run, lines[i])
   let j = i + 1
   while (j < lines.length) {
     const l = lines[j]
@@ -126,14 +154,16 @@ function item(lines: string[], i: number, m: Mark, ctx: Ctx) {
       while (k < lines.length && blank(lines[k])) k++
       if (k < lines.length && indentOf(lines[k]) >= m.col) {
         body.push(...lines.slice(j, k).map(() => ''))
+        see(run, '')
         j = k
         continue
       }
       break
     }
     if (belongs(l, m)) body.push(l.slice(Math.min(indentOf(l), m.col)))
-    else if (itemOf(l) || opensBlock(l)) break
-    else body.push(l.trim())
+    else if (run.open && !itemOf(l) && !opensBlock(l)) body.push(l.trim())
+    else break
+    see(run, body[body.length - 1])
     j++
   }
   let head = 0

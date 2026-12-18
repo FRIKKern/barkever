@@ -144,6 +144,42 @@ test('a quote line runs on into the unmarked lines that follow it, until a blank
   ])
 })
 
+test('an unmarked line after a quoted heading, rule, fence or empty item starts its own block, not part of the quote', () => {
+  const blocks = (s: string) => fromMarkdown(s, read()).blocks.map((b) => [b.type, b.content])
+  assert.deepEqual(blocks('> ## Heading\nOutside'), [
+    ['pullquote', [text('## Heading')]],
+    ['paragraph', [text('Outside')]],
+  ])
+  for (const quote of ['> ---', '> ***', '> Title\n> ===', '> ```', '> ```\n> code', '> -', '> > # Deep']) {
+    const out = blocks(`${quote}\nOutside`)
+    assert.deepEqual(out.at(-1), ['paragraph', [text('Outside')]], JSON.stringify(quote))
+    assert.deepEqual(out.map(([type]) => type), ['pullquote', 'paragraph'], JSON.stringify(quote))
+  }
+  assert.deepEqual(blocks('> # Heading\n> words\nrun on'), [['pullquote', [text('# Heading words run on')]]])
+  assert.deepEqual(blocks('> ~~~\n> code\n> ~~~\n> words\nrun on'), [['pullquote', [text('~~~ code ~~~ words run on')]]])
+  assert.deepEqual(blocks('> - item\nrun on'), [['pullquote', [text('- item run on')]]])
+})
+
+test('an unmarked line after a list item that ends in a heading, rule or fence starts its own block after the list', () => {
+  const shape = (s: string) => JSON.parse(JSON.stringify(fromMarkdown(s, read()).blocks, (k, v) => (k === 'id' ? undefined : v)))
+  const after = {type: 'paragraph', content: [text('Outside')]}
+  assert.deepEqual(shape('- a\n  ```\n  code\nOutside'), [
+    {type: 'list', ordered: false, items: [{content: [text('a')], children: [{type: 'code', value: 'code'}]}]},
+    after,
+  ])
+  assert.deepEqual(shape('- a\n  ## Heading\nOutside'), [
+    {type: 'list', ordered: false, items: [{content: [text('a')], children: [{type: 'heading', level: 2, content: [text('Heading')]}]}]},
+    after,
+  ])
+  for (const md of ['- # Heading\nOutside', '- a\n  ---\nOutside', '- a\n  > ## Quoted\nOutside', '-\nOutside']) {
+    const out = shape(md)
+    assert.deepEqual(out.map((b: Block) => b.type), ['list', 'paragraph'], JSON.stringify(md))
+    assert.deepEqual(out[1], after, JSON.stringify(md))
+  }
+  assert.deepEqual(shape('- a\nrun on\n- [ ] b'), [{type: 'list', ordered: false, items: [{content: [text('a run on')]}]}, {type: 'list', ordered: false, task: true, items: [{content: [text('b')], checked: false}]}])
+  assert.deepEqual(shape('- [ ] # todo\nrun on'), [{type: 'list', ordered: false, task: true, items: [{content: [text('# todo run on')], checked: false}]}])
+})
+
 test('marks whose search floor was paired away still parse in linear time', () => {
   const ms = (n: number) => {
     const src = '_a '.repeat(n) + '**a*b** '.repeat(n)
