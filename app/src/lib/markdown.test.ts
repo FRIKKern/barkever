@@ -448,3 +448,34 @@ test('a divider after front matter or a title still goes out as ---', () => {
     assert.deepEqual(noIds(back.blocks), noIds(blocks))
   }
 })
+
+test('a mark whose words start or end with a line break keeps its mark, and a block never ends in a backslash', () => {
+  const para = (...content: Inline[]): Block => ({id: 'p', type: 'paragraph', content})
+  const cases: [Block, Inline[]][] = [
+    [para(wrap('strong', text('rope\n')), text('chain')), [wrap('strong', text('rope')), text('\nchain')]],
+    [para(text('Buy '), wrap('em', text('rope\n'))), [text('Buy '), wrap('em', text('rope'))]],
+    [para(text('Buy'), wrap('strikethrough', text('\nrope'))), [text('Buy\n'), wrap('strikethrough', text('rope'))]],
+    [para(text('Buy '), wrap('underline', text('rope \n')), text('now')), [text('Buy '), wrap('underline', text('rope')), text(' \nnow')]],
+    [para(text('Rope\n')), [text('Rope')]],
+    [para(text('Rope\\\n\n')), [text('Rope\\')]],
+  ]
+  for (const [block, content] of cases) {
+    const md = toMarkdown(note('breaks', 'Breaks', [block]), {title})
+    const {blocks} = fromMarkdown(md, read())
+    assert.deepEqual(noIds(blocks), [{type: 'paragraph', content}], md)
+    clean(blocks)
+  }
+  const items = {id: 'l', type: 'list', ordered: false, items: [{content: [text('Rope\n')]}, {content: [wrap('strong', text('Chain\n'))]}]} as Block
+  const {blocks} = fromMarkdown(toMarkdown(note('breaks', 'Breaks', [items]), {title}), read())
+  assert.deepEqual(noIds(blocks), [{type: 'list', ordered: false, items: [{content: [text('Rope')]}, {content: [wrap('strong', text('Chain'))]}]}])
+})
+
+test('inline code with a line break stays in its paragraph, the break read back as the space Markdown makes of it', () => {
+  for (const [value, back] of [['x\n# y', 'x # y'], ['x\n- y', 'x - y'], ['x\n```', 'x ```'], ['x\n\ny', 'x  y'], ['x\r\n1. y', 'x 1. y'], ['\nx\n', ' x ']]) {
+    const n = note('code', 'Code', [{id: 'p', type: 'paragraph', content: [text('Run '), {type: 'code', value}, text(' now')]}])
+    const md = toMarkdown(n, {title})
+    const {blocks} = fromMarkdown(md, read())
+    assert.deepEqual(noIds(blocks), [{type: 'paragraph', content: [text('Run '), {type: 'code', value: back}, text(' now')]}], md)
+    clean(blocks)
+  }
+})

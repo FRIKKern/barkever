@@ -13,15 +13,44 @@ const guardStart = (s: string) => {
   return indent + (LINE_START.test(rest) ? `\\${rest}` : rest.replace(/^(\d+)([.)])(?=\s|$)/, '$1\\$2'))
 }
 
-function wrap(inner: string, [open, close]: [string, string]) {
-  const core = inner.trim()
-  if (!core) return inner
-  const lead = inner.slice(0, inner.length - inner.trimStart().length)
-  const trail = inner.slice(inner.trimEnd().length)
-  return `${lead}${open}${core}${close}${trail}`
+const space = (c: string | undefined) => !!c && /\s/.test(c)
+
+// escape writes a line break as a backslash and a newline. A backslash right before a newline is always the last of an
+// odd run, the ones before it being escaped backslashes in pairs, so the two together are one break.
+const breakAt = (s: string, i: number) => s[i] === '\\' && s[i + 1] === '\n'
+
+// Where the words in escaped text start and end, past spaces and line breaks.
+function wordsFrom(s: string) {
+  let i = 0
+  for (;;) {
+    if (breakAt(s, i)) i += 2
+    else if (space(s[i])) i++
+    else return i
+  }
 }
 
-function codeSpan(s: string) {
+function wordsTo(s: string, from = 0) {
+  let i = s.length
+  for (;;) {
+    if (i - 2 >= from && breakAt(s, i - 2)) i -= 2
+    else if (i > from && space(s[i - 1])) i--
+    else return i
+  }
+}
+
+// A mark goes round the words only, with spaces and line breaks at either end left outside, as a run of * or ~ next
+// to a space does not open or close, and a break's backslash would escape the closing run or keep the opening one shut.
+function wrap(inner: string, [open, close]: [string, string]) {
+  const from = wordsFrom(inner)
+  const to = wordsTo(inner, from)
+  if (from === to) return inner
+  return `${inner.slice(0, from)}${open}${inner.slice(from, to)}${close}${inner.slice(to)}`
+}
+
+// Import reads a line break in a code span as a space, and a newline here would end the line, so a code span that went
+// on with #, - or ``` on its next line would open a heading, list or fence there. The break goes out as that space.
+function codeSpan(code: string) {
+  const s = code.replace(/\r\n?|\n/g, ' ')
   const longest = Math.max(0, ...(s.match(/`+/g) ?? []).map((r) => r.length))
   const ticks = '`'.repeat(longest + 1)
   const pad = s.startsWith('`') || s.endsWith('`') || (s.startsWith(' ') && s.endsWith(' ') && s.trim()) ? ' ' : ''
@@ -55,7 +84,12 @@ function one(x: Inline, title: Title): string {
 
 const inlines = (c: Inline[], title: Title) => c.map((x) => one(x, title)).join('')
 
-const prose = (c: Inline[], title: Title) => guardStart(inlines(c, title)).replace(/(?<=\\\n)[^\n]*/g, guardStart)
+// A line break at the end of a block has nothing after it to break before, and Markdown reads a backslash that ends
+// a paragraph as a backslash, so trailing breaks and spaces are left off.
+function prose(c: Inline[], title: Title) {
+  const s = guardStart(inlines(c, title)).replace(/(?<=\\\n)[^\n]*/g, guardStart)
+  return s.slice(0, wordsTo(s))
+}
 
 function fence(b: Block) {
   const body = codeOf(b)
