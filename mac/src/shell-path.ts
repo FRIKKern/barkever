@@ -33,12 +33,15 @@ export function loginShellPath(shell = process.env.SHELL || '/bin/zsh', timeout 
     // Stdin is /dev/null, so a prompt in a startup file reads end of input instead of waiting forever.
     // The shell leads its own process group, so a stop reaches whatever its startup files started.
     const child = spawn(shell, ['-ilc', `printf '\\000%s\\000%s\\000' '${MARK}' "$PATH"`], {detached: true, stdio: ['ignore', 'pipe', 'ignore']})
-    let out = ''
+    const chunks: Buffer[] = []
+    let bytes = 0
     let settled = false
     const finish = (path?: string) => {
       if (settled) return
       settled = true
       clearTimeout(timer)
+      // A writer that escaped the process group must not keep this pipe open.
+      child.stdout.destroy()
       done(path)
     }
     // Interactive shells ignore SIGTERM, so only SIGKILL enforces the timeout.
@@ -49,11 +52,14 @@ export function loginShellPath(shell = process.env.SHELL || '/bin/zsh', timeout 
       finish(undefined)
     }
     const timer = setTimeout(stop, timeout)
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-      out += chunk
-      if (out.length > MAX_OUTPUT) stop()
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (settled) return
+      bytes += chunk.length
+      if (bytes > MAX_OUTPUT) return stop()
+      chunks.push(chunk)
     })
+    child.stdout.on('error', stop)
     child.once('error', () => finish(undefined))
-    child.once('close', (code) => finish(code === 0 ? pathFromShell(out) : undefined))
+    child.once('close', (code) => finish(code === 0 ? pathFromShell(Buffer.concat(chunks).toString('utf8')) : undefined))
   })
 }

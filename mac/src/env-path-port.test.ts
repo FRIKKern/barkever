@@ -177,6 +177,31 @@ test('the login shell timeout stops an interactive shell that ignores SIGTERM, a
   }
 })
 
+test('login shell output is capped at 1 MiB in bytes, not characters', async () => {
+  const shell = join(testDir('barkever-shell-'), 'chatty shell')
+  // 600,000 two-byte characters: under the cap as a string length, over it in bytes.
+  writeFileSync(shell, `#!/bin/sh\n/usr/bin/perl -e 'binmode STDOUT; print "\\xc3\\xa5" x 600000'\n/bin/sh -c "$2"\n`, {mode: 0o700})
+  assert.equal(await loginShellPath(shell, 10_000), undefined)
+})
+
+test('after the timeout the probe lets go of its output, so a writer outside the process group stops', async () => {
+  const shell = join(testDir('barkever-shell-'), 'escaping shell')
+  const pidFile = `${shell}.pid`
+  const writer = `open my $f, q(>), $ARGV[0] or die; print $f $$; close $f; POSIX::setsid(); $| = 1; while (1) { print q(x) x 1024; select(undef, undef, undef, 0.01) }`
+  writeFileSync(shell, `#!/bin/sh\ntrap '' TERM\n/usr/bin/perl -MPOSIX -e '${writer}' "$0.pid" &\nwait\n`, {mode: 0o700})
+  let pid: number | undefined
+  try {
+    assert.equal(await loginShellPath(shell, 2000), undefined)
+    pid = Number(readFileSync(pidFile, 'utf8'))
+    assert.ok(pid > 0)
+    for (let wait = 0; alive(pid) && wait < 3000; wait += 50) await new Promise((r) => setTimeout(r, 50))
+    assert.equal(alive(pid), false, 'the escaped writer still holds the output open')
+  } finally {
+    pid ??= Number(readFileSync(pidFile, {encoding: 'utf8', flag: 'a+'})) || undefined
+    if (pid && alive(pid)) process.kill(pid, 'SIGKILL')
+  }
+})
+
 test('the server normalizes config values while preserving paths and the environment allowlist', () => {
   const env = serverEnv({
     BARKPARK_URL: '  https://example.test  ',
