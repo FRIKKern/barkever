@@ -1,3 +1,4 @@
+import {cut} from './labels.ts'
 import type {Links} from './links.ts'
 
 export const GRAPH = {W: 340, H: 300, cx: 170, cy: 158, colX: 62, rimX: 14} as const
@@ -71,7 +72,7 @@ export function wrapLabel(t: string, max: number, lines = 2): string[] {
     else (out.push(cur), (cur = w))
   }
   if (cur) out.push(cur)
-  const res = out.slice(0, lines).map((l) => (l.length > max ? `${l.slice(0, max - 1)}…` : l))
-  if (out.length > lines) res[lines - 1] = `${res[lines - 1].slice(0, max - 1)}…`
+  const res = out.slice(0, lines).map((l) => (l.length > max ? `${cut(l, max - 1)}…` : l))
+  if (out.length > lines) res[lines - 1] = `${cut(res[lines - 1], max - 1)}…`
   return res
 }

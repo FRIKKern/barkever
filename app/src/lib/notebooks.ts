@@ -31,6 +31,13 @@ export function shelve(notebooks: Notebook[]): Shelf {
     }
     for (const seen of trail) checked.add(seen)
   }
+  // The list shows a stack and the notebooks in it, so one nested deeper hangs in its top stack.
+  const top = (id: string) => {
+    let at = id
+    while (parents.has(at)) at = parents.get(at)!
+    return at
+  }
+  for (const [id, root] of [...parents.keys()].map((id) => [id, top(id)] as const)) parents.set(id, root)
   const children = (id: string) => sorted.filter((nb) => parents.get(nb.id) === id)
   return {
     byId,

@@ -3,7 +3,10 @@ export type LabelBox = Rect & {id: string; text: string; area?: boolean}
 
 export const LABEL = {px: 11.5, h: 15, chars: 22, gap: 2}
 
-export const clip = (t: string, max: number) => (t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t)
+// The first n UTF-16 units of t, one fewer when the nth is the first half of an emoji or other astral character.
+export const cut = (t: string, n: number) => t.slice(0, /[\uD800-\uDBFF]/.test(t.charAt(n - 1)) ? n - 1 : n)
+
+export const clip = (t: string, max: number) => (t.length > max ? `${cut(t, max - 1).trimEnd()}…` : t)
 
 export const textWidth = (t: string, px = LABEL.px) => t.length * px * 0.56
 
