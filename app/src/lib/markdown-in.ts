@@ -49,6 +49,23 @@ function headingOf(line: string) {
 }
 
 const indentOf = (l: string) => l.length - l.trimStart().length
+
+// Each tab that leads a line reads as four spaces for the shape of the blocks, but a code block keeps its tabs: a
+// Makefile recipe or Go code exports with them. So each line is kept as written too, and a fenced line drops only the
+// columns its containers take, a tab cut through by them leaving the spaces it has past them.
+const expand = (l: string) => l.replace(/^[ \t]+/, (w) => w.replace(/\t/g, '    '))
+
+function dropColumns(raw: string, n: number) {
+  let col = 0
+  let i = 0
+  while (col < n && (raw[i] === ' ' || raw[i] === '\t')) {
+    const w = raw[i++] === '\t' ? 4 : 1
+    if (col + w > n) return ' '.repeat(col + w - n) + raw.slice(i)
+    col += w
+  }
+  return raw.slice(i)
+}
+
 const blank = (l: string) => !l.trim()
 
 type Mark = {indent: number; col: number; ordered: boolean; start: number; task: boolean; checked: boolean; rest: string}
@@ -89,14 +106,14 @@ function closes(line: string, mark: string) {
   return !!close && close[1][0] === mark[0] && close[1].length >= mark.length && !line.trim().slice(close[1].length).trim()
 }
 
-function fenced(lines: string[], i: number, ctx: Ctx) {
+function fenced(lines: string[], raw: string[], i: number, ctx: Ctx) {
   const [, mark, lang] = FENCE.exec(lines[i])!
   const pad = indentOf(lines[i])
   const body: string[] = []
   let j = i + 1
   for (; j < lines.length; j++) {
     if (closes(lines[j], mark)) break
-    body.push(lines[j].slice(Math.min(pad, indentOf(lines[j]))))
+    body.push(dropColumns(raw[j], Math.min(pad, indentOf(lines[j]))))
   }
   return {block: {id: ctx.id(), type: 'code', ...(lang && {lang}), value: body.join('\n')} as Block, next: j + 1}
 }
@@ -262,8 +279,9 @@ function belongs(l: string, m: Mark) {
   return indentOf(l) >= m.col || (indentOf(l) > m.indent && !!itemOf(l))
 }
 
-function item(lines: string[], i: number, m: Mark, ctx: Ctx) {
+function item(lines: string[], raw: string[], i: number, m: Mark, ctx: Ctx) {
   const body = [m.rest]
+  const asWritten = [m.rest]
   const run = fresh()
   see(run, lines[i].slice(m.col))
   let j = i + 1
@@ -274,32 +292,38 @@ function item(lines: string[], i: number, m: Mark, ctx: Ctx) {
       while (k < lines.length && blank(lines[k])) k++
       if (k < lines.length && indentOf(lines[k]) >= m.col) {
         body.push(...lines.slice(j, k).map(() => ''))
+        asWritten.push(...lines.slice(j, k).map(() => ''))
         see(run, '')
         j = k
         continue
       }
       break
     }
-    if (belongs(l, m)) body.push(l.slice(Math.min(indentOf(l), m.col)))
-    else if (run.open && !itemOf(l) && !opensBlock(l)) body.push(l.trim())
-    else break
+    if (belongs(l, m)) {
+      const cut = Math.min(indentOf(l), m.col)
+      body.push(l.slice(cut))
+      asWritten.push(dropColumns(raw[j], cut))
+    } else if (run.open && !itemOf(l) && !opensBlock(l)) {
+      body.push(l.trim())
+      asWritten.push(raw[j].trim())
+    } else break
     see(run, body[body.length - 1])
     j++
   }
   let head = 0
   while (head < body.length && !blank(body[head]) && (head === 0 || (!itemOf(body[head]) && !opensBlock(body[head])))) head++
-  const children = blocks(body.slice(head), ctx)
+  const children = blocks(body.slice(head), ctx, asWritten.slice(head))
   const it: Item = {content: parseInline(joinLines(body.slice(0, head)), ctx.resolve), ...(m.task && {checked: m.checked}), ...(children.length && {children})}
   return {it, next: j}
 }
 
-function list(lines: string[], i: number, first: Mark, ctx: Ctx) {
+function list(lines: string[], raw: string[], i: number, first: Mark, ctx: Ctx) {
   const items: Item[] = []
   let j = i
   while (j < lines.length) {
     const m = itemOf(lines[j])
     if (!m || m.ordered !== first.ordered || m.task !== first.task || m.indent >= first.col) break
-    const {it, next} = item(lines, j, m, ctx)
+    const {it, next} = item(lines, raw, j, m, ctx)
     items.push(it)
     j = next
     let k = j
@@ -326,7 +350,7 @@ function paragraph(lines: string[], i: number, ctx: Ctx) {
   return {blocks: [prose('paragraph', run, ctx)], next: j}
 }
 
-function blocks(lines: string[], ctx: Ctx): Block[] {
+function blocks(lines: string[], ctx: Ctx, raw: string[]): Block[] {
   const out: Block[] = []
   let i = 0
   while (i < lines.length) {
@@ -339,11 +363,11 @@ function blocks(lines: string[], ctx: Ctx): Block[] {
     const image = IMAGE.exec(l)
     const m = itemOf(l)
     let step: {blocks: Block[]; next: number}
-    if (FENCE.test(l)) step = one(fenced(lines, i, ctx))
+    if (FENCE.test(l)) step = one(fenced(lines, raw, i, ctx))
     else if (heading) step = {blocks: [prose('heading', [heading.words], ctx, {level: Math.min(3, heading.level)})], next: i + 1}
     else if (RULE.test(l)) step = {blocks: [{id: ctx.id(), type: 'divider'}], next: i + 1}
     else if (QUOTE.test(l)) step = quoted(lines, i, ctx)
-    else if (m) step = one(list(lines, i, m, ctx))
+    else if (m) step = one(list(lines, raw, i, m, ctx))
     else if (image && !unsafeHref(image[2])) step = {blocks: [{id: ctx.id(), type: 'image', src: image[2], ...(image[1] && {alt: image[1].replace(/\\([!-/:-@[-`{-~])/g, '$1')})} as Block], next: i + 1}
     else step = paragraph(lines, i, ctx)
     out.push(...step.blocks)
@@ -422,7 +446,8 @@ export function fromMarkdown(source: string, ctx: Read): Parsed {
   const front = frontOf(text)
   const tags = front ? [...new Set(frontTags(front[1] ?? ''))] : []
   if (front) text = text.slice(front[0].length)
-  const lines = text.split('\n').map((l) => l.replace(/^[ \t]+/, (w) => w.replace(/\t/g, '    ')))
+  const written = text.split('\n')
+  const lines = written.map(expand)
   let i = 0
   while (i < lines.length && blank(lines[i])) i++
   // The first line is the title when it is a level-1 heading by the same rule the body uses, so up to three spaces may lead it.
@@ -431,7 +456,7 @@ export function fromMarkdown(source: string, ctx: Read): Parsed {
   const first = headingOf(lines[i] ?? '')
   const titled = first?.level === 1
   const title = (titled && inlineText(parseInline(first.words, () => undefined)).trim()) || ctx.fallback
-  return {title, tags, blocks: blocks(lines.slice(titled ? i + 1 : i), ctx)}
+  return {title, tags, blocks: blocks(lines.slice(titled ? i + 1 : i), ctx, written.slice(titled ? i + 1 : i))}
 }
 
 function linkInlines(c: Inline[], resolve: Resolve): Inline[] {
