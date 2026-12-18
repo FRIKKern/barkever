@@ -89,3 +89,18 @@ test('each pick names the search it opens: notes keep the scope, places replace 
 test('the words to mark come from the note search, typos included', () => {
   assert.deepEqual(rank(ask('gardn')).marks, ['gardn', 'garden'])
 })
+
+test('a word with combining marks stays one word, so a later word in a name still matches by its start', () => {
+  const hindi = shelve([{id: 'nb-hi', name: 'Notes हिन्दी', parent: null}])
+  assert.deepEqual(keys(ask('हिन्दी', {notes: [], shelf: hindi, tags: [['रोज़ हिन्दी', 1]]})), ['notebook:nb-hi', 'tag:रोज़ हिन्दी'])
+  assert.deepEqual(keys(ask('हिन्', {notes: [], shelf: hindi, tags: []})), ['notebook:nb-hi'])
+})
+
+test('a name or title stored with decomposed accents matches the same query typed composed', () => {
+  const decomposed = 'Café'
+  const cafe = shelve([{id: 'nb-cafe', name: decomposed, parent: null}])
+  const title = note('cafe', decomposed, '', '2026-10-01')
+  const prefix = note('menu', 'Café menu', '', '2026-10-06')
+  assert.deepEqual(keys(ask('Café', {notes: [prefix, title], shelf: cafe, tags: [[`old ${decomposed.toLowerCase()}`, 1]]})), ['notebook:nb-cafe', 'note:cafe', 'note:menu', 'tag:old café', 'search'])
+  assert.equal(pick(ask('café', {notes: [title], shelf: cafe, tags: []}), 'note:cafe')?.score, 12)
+})

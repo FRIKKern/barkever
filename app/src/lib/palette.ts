@@ -17,7 +17,7 @@ const NOTES_SHOWN = 8
 const PLACES_SHOWN = 5
 const RECENTS_SHOWN = 5
 const KIND_ORDER: Record<Kind, number> = {command: 0, notebook: 1, tag: 2, note: 3}
-const WORD = /[\p{L}\p{N}]+/gu
+const WORD = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu
 
 type Command = {key: string; label: string; words: string; to?: Search; act?: Act}
 const COMMANDS: Command[] = [
@@ -29,7 +29,7 @@ const COMMANDS: Command[] = [
   {key: 'rail', label: 'Toggle rail', words: 'links backlinks graph side panel', act: 'rail'},
 ]
 
-const normalized = (title: string) => title.trim().toLowerCase().replace(/\s+/g, ' ')
+const normalized = (title: string) => title.trim().toLowerCase().normalize('NFC').replace(/\s+/g, ' ')
 
 function fit(label: string, words: string, q: string, ts: string[]): number {
   const l = normalized(label)
