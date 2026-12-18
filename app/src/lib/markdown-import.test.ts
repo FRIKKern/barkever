@@ -102,6 +102,23 @@ test('an imported link finds its note whether the title or the link spells an ac
   )
 })
 
+test('links typed with a straight apostrophe find titles typeset with a curly one, and the other way round', async () => {
+  let k = 0
+  const {ready} = await readImport(
+    [file('Links.md', utf8("# Links\n\n[[Mum's birthday]] and [[Gran\u2019s garden]].")), file("Gran's garden.md", utf8('Body'))],
+    [note('mum', 'Mum\u2019s birthday')],
+    () => `note-${++k}`,
+  )
+  const links = ready[0].blocks[0].content!.filter((x) => x.type === 'wikilink')
+  assert.deepEqual(
+    links.map((x) => [x.target, x.docId]),
+    [
+      ["Mum's birthday", 'mum'],
+      ['Gran\u2019s garden', 'note-2'],
+    ],
+  )
+})
+
 test('script and data link targets come in as plain words', () => {
   const [p, img] = fromMarkdown('[x](javascript:alert(1)) <javascript:alert(2)> [y](data:text/html,hi) [ok](https://example.com)\n\n![pic](javascript:alert(3))', read()).blocks
   assert.deepEqual(p.content, [text('x javascript:alert(2) y '), {type: 'link', href: 'https://example.com', children: [text('ok')]} as Inline])

@@ -1,6 +1,7 @@
 import {validate} from 'portable-doc/packages/validate/index.js'
 import {decodeText, fromMarkdown, resolveLinks, sortFiles} from './markdown-in.ts'
 import {UNTITLED, type Block, type Note} from './model.ts'
+import {straight} from './search.ts'
 
 export type Picked = {name: string; size: number; bytes: () => Promise<Uint8Array>}
 export type Ready = {id: string; name: string; title: string; tags: string[]; blocks: Block[]}
@@ -16,7 +17,8 @@ const stem = (name: string) => {
 }
 
 // Composed, so a link typed with é finds a title stored with e + U+0301 (as macOS file names often are), and the other way round.
-const key = (title: string) => title.trim().toLowerCase().normalize('NFC')
+// Straightened as search, the palette and the link picker read titles, so [[Mum's birthday]] finds Mum’s birthday.
+const key = (title: string) => straight(title.trim().toLowerCase().normalize('NFC'))
 
 export async function readImport(files: Picked[], notes: Note[], newId: () => string): Promise<{ready: Ready[]; skip: Skipped[]}> {
   const {take, skip} = sortFiles(files)
