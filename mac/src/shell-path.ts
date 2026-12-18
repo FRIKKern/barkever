@@ -1,10 +1,11 @@
-import {execFile} from 'node:child_process'
+import {spawn} from 'node:child_process'
 import {join} from 'node:path'
 import {accountHome} from './account-home.ts'
 
 const MARK = '__BARKEVER_PATH__'
 const FRAME = `\0${MARK}\0`
 const KNOWN = ['/opt/homebrew/bin', '/usr/local/bin']
+const MAX_OUTPUT = 1024 * 1024
 
 export function pathFromShell(out: string): string | undefined {
   const frame = out.lastIndexOf(FRAME)
@@ -29,9 +30,30 @@ export function knownPath() {
 
 export function loginShellPath(shell = process.env.SHELL || '/bin/zsh', timeout = 5000): Promise<string | undefined> {
   return new Promise((done) => {
+    // Stdin is /dev/null, so a prompt in a startup file reads end of input instead of waiting forever.
+    // The shell leads its own process group, so a stop reaches whatever its startup files started.
+    const child = spawn(shell, ['-ilc', `printf '\\000%s\\000%s\\000' '${MARK}' "$PATH"`], {detached: true, stdio: ['ignore', 'pipe', 'ignore']})
+    let out = ''
+    let settled = false
+    const finish = (path?: string) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      done(path)
+    }
     // Interactive shells ignore SIGTERM, so only SIGKILL enforces the timeout.
-    const child = execFile(shell, ['-ilc', `printf '\\000%s\\000%s\\000' '${MARK}' "$PATH"`], {timeout, killSignal: 'SIGKILL', encoding: 'utf8'}, (err, out) => done(err ? undefined : pathFromShell(out)))
-    // A prompt in a startup file reads end of input instead of waiting for a reply that never comes.
-    child.stdin?.on('error', () => {}).end()
+    const stop = () => {
+      try {
+        if (child.pid) process.kill(-child.pid, 'SIGKILL')
+      } catch {}
+      finish(undefined)
+    }
+    const timer = setTimeout(stop, timeout)
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+      out += chunk
+      if (out.length > MAX_OUTPUT) stop()
+    })
+    child.once('error', () => finish(undefined))
+    child.once('close', (code) => finish(code === 0 ? pathFromShell(out) : undefined))
   })
 }

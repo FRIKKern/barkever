@@ -149,12 +149,32 @@ test('a login shell that prompts for input reads end of input instead of waiting
   assert.equal(await loginShellPath(shell, 3000), '/tmp/after-prompt')
 })
 
-test('the login shell timeout stops an interactive shell that ignores SIGTERM', async () => {
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+test('the login shell timeout stops an interactive shell that ignores SIGTERM, and what its startup files started', async () => {
   const shell = join(testDir('barkever-shell-'), 'stuck shell')
-  writeFileSync(shell, `#!/bin/sh\ntrap '' TERM\nsleep 5 </dev/null >/dev/null 2>&1\n/bin/sh -c "$2"\n`, {mode: 0o700})
-  const started = Date.now()
-  assert.equal(await loginShellPath(shell, 200), undefined)
-  assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`)
+  const pidFile = `${shell}.pid`
+  writeFileSync(shell, `#!/bin/sh\ntrap '' TERM\nsleep 30 &\necho $! > "$0.pid"\nwait\n/bin/sh -c "$2"\n`, {mode: 0o700})
+  let pid: number | undefined
+  try {
+    const started = Date.now()
+    assert.equal(await loginShellPath(shell, 2000), undefined)
+    assert.ok(Date.now() - started < 5000, `took ${Date.now() - started} ms`)
+    pid = Number(readFileSync(pidFile, 'utf8'))
+    assert.ok(pid > 0)
+    for (let wait = 0; alive(pid) && wait < 2000; wait += 50) await new Promise((r) => setTimeout(r, 50))
+    assert.equal(alive(pid), false, 'the startup file subprocess outlived the timeout')
+  } finally {
+    pid ??= Number(readFileSync(pidFile, {encoding: 'utf8', flag: 'a+'})) || undefined
+    if (pid && alive(pid)) process.kill(pid, 'SIGKILL')
+  }
 })
 
 test('the server normalizes config values while preserving paths and the environment allowlist', () => {
