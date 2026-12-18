@@ -112,3 +112,34 @@ test('round trips at the edges: tags with commas, image alt with a bracket, a he
   assert.deepEqual(fromMarkdown('---\n---\n# T\nWords', read()).blocks.map((b) => b.type), ['paragraph'])
   assert.equal(fromMarkdown('# \n\nWords', read('From name')).title, 'From name')
 })
+
+test('a run that can open and close skips a partner when their lengths add to a multiple of three', () => {
+  const marks = (s: string) => fromMarkdown(s, read()).blocks[0].content
+  assert.deepEqual(marks('**2*3=6**'), [{type: 'strong', children: [text('2*3=6')]}])
+  assert.deepEqual(marks('*foo**bar*'), [{type: 'em', children: [text('foo**bar')]}])
+  assert.deepEqual(marks('*foo**bar**baz*'), [{type: 'em', children: [text('foo'), {type: 'strong', children: [text('bar')]}, text('baz')]}])
+  assert.deepEqual(marks('*foo**bar***'), [{type: 'em', children: [text('foo'), {type: 'strong', children: [text('bar')]}]}])
+  assert.deepEqual(marks('foo***bar***baz'), [text('foo'), {type: 'em', children: [{type: 'strong', children: [text('bar')]}]}, text('baz')])
+})
+
+test('a quote line runs on into the unmarked lines that follow it, until a blank line or a new block', () => {
+  const blocks = (s: string) => fromMarkdown(s, read()).blocks.map((b) => [b.type, b.content])
+  assert.deepEqual(blocks('> Wrapped quote\nthat keeps going\n\nAfter'), [
+    ['pullquote', [text('Wrapped quote that keeps going')]],
+    ['paragraph', [text('After')]],
+  ])
+  assert.deepEqual(blocks('> Quote\n>\n> More\nstill more'), [
+    ['pullquote', [text('Quote')]],
+    ['pullquote', [text('More still more')]],
+  ])
+  assert.deepEqual(blocks('> Quote\n- item'), [
+    ['pullquote', [text('Quote')]],
+    ['list', undefined],
+  ])
+  assert.deepEqual(blocks('> Quote\n---\n> Two\n## Head'), [
+    ['pullquote', [text('Quote')]],
+    ['divider', undefined],
+    ['pullquote', [text('Two')]],
+    ['heading', [text('Head')]],
+  ])
+})
