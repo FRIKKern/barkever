@@ -222,6 +222,29 @@ test('a new list item in a quote starts fresh: its indented code ends the quote 
   }
 })
 
+test('a sibling item ends the item before, and a fence opened on its continuation line ends with it', () => {
+  const run = (md: string) => fromMarkdown(md, read()).blocks.map((b) => [b.type, b.content])
+  assert.deepEqual(run('> 1. words\n> 2.     code\nOutside'), [
+    ['pullquote', [text('1. words 2.     code')]],
+    ['paragraph', [text('Outside')]],
+  ])
+  assert.deepEqual(run('> - words\n>   ~~~\n> - words\nrun on'), [['pullquote', [text('- words ~~~ - words run on')]]])
+  assert.deepEqual(run('> words\n> 2.     more\nrun on'), [['pullquote', [text('words 2.     more run on')]]])
+  assert.deepEqual(run('> 1. words\n>    2. more\nrun on'), [['pullquote', [text('1. words 2. more run on')]]])
+  assert.deepEqual(run('> - a\n>   - b\n>   ~~~\n> - c\nrun on'), [['pullquote', [text('- a - b ~~~ - c run on')]]])
+  assert.deepEqual(run('> - a\nrun on\n>   ~~~\n> - b\nrun on'), [['pullquote', [text('- a run on ~~~ - b run on')]]])
+  for (const unit of ['> - > - ', '> 1. a\n> 2.     b\n', '> - a\n>   ~~~\n']) {
+    const src = fill(unit)
+    const t = performance.now()
+    fromMarkdown(src, read())
+    assert.ok(performance.now() - t < 500, JSON.stringify(unit))
+  }
+  const deep = `${'> - '.repeat(20000)}a\n${'> '.repeat(20000)}b\n`
+  const t = performance.now()
+  fromMarkdown(deep, read())
+  assert.ok(performance.now() - t < 500, 'deep nesting')
+})
+
 test('marks whose search floor was paired away still parse in linear time', () => {
   const ms = (n: number) => {
     const src = '_a '.repeat(n) + '**a*b** '.repeat(n)
