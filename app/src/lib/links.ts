@@ -1,4 +1,5 @@
 import {titleIn, wikilinks, type Library, type Note, type Title} from './model.ts'
+import {tagKey} from './scope.ts'
 
 export type Links = {
   byId: Map<string, Note>
@@ -22,10 +23,14 @@ export function indexLinks({notes}: Library): Links {
     const n = byId.get(id)
     if (!n?.tags.length) return []
     const skip = new Set([id, ...outs(id), ...backs(id)])
-    const score = (m: Note) => m.tags.filter((t) => n.tags.includes(t)).length + (m.notebook === n.notebook ? 0.5 : 0) + degree(m.id) * 0.1
+    // A tag is the same tag in any case or accent form (sameTag in scope.ts), and counts once however often a note spells it.
+    const mine = new Set(n.tags.map(tagKey))
+    const shared = (m: Note) => new Set(m.tags.map(tagKey).filter((k) => mine.has(k))).size
     return notes
-      .filter((m) => !skip.has(m.id) && m.tags.some((t) => n.tags.includes(t)))
-      .map((m) => ({id: m.id, s: score(m)}))
+      .flatMap((m) => {
+        const s = skip.has(m.id) ? 0 : shared(m)
+        return s ? [{id: m.id, s: s + (m.notebook === n.notebook ? 0.5 : 0) + degree(m.id) * 0.1}] : []
+      })
       .sort((a, b) => b.s - a.s || a.id.localeCompare(b.id))
       .slice(0, max)
       .map((x) => x.id)

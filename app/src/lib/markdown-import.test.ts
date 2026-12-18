@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readImport, type Picked} from './markdown-import.ts'
 import {decodeText, fromMarkdown, type Read} from './markdown-in.ts'
-import {toMarkdown} from './markdown-out.ts'
+import {fileNames, toMarkdown} from './markdown-out.ts'
 import {titleIn, type Block, type Inline, type Note} from './model.ts'
 
 const text = (value: string): Inline => ({type: 'text', value})
@@ -327,4 +327,19 @@ test('an image on its own line after a quote stays an image', () => {
     fromMarkdown('> Quote\n![pic](photo.png)', read()).blocks.map((b) => b.type),
     ['pullquote', 'image'],
   )
+})
+
+// Export names untitled notes Untitled.md, Untitled 2.md, Untitled 3.md (fileNames in markdown-out.ts) and writes no
+// title heading for them, so import reads every one of those names as no title, not only the first.
+test('untitled notes exported together all come back untitled, not as Untitled 2 and Untitled 3', async () => {
+  const notes = [note('u1', '', [{id: 'p', type: 'paragraph', content: [text('One')]}]), note('u2', ''), note('u3', '  ')]
+  const names = fileNames(notes.map((n) => n.title))
+  assert.deepEqual(names, ['Untitled.md', 'Untitled 2.md', 'Untitled 3.md'])
+  let n = 0
+  const files = notes.map((x, i) => file(names[i], utf8(toMarkdown(x, {title: titleIn(new Map())}))))
+  const {ready, skip} = await readImport(files, [], () => `new-${++n}`)
+  assert.deepEqual(skip, [])
+  assert.deepEqual(ready.map((r) => r.title), ['', '', ''])
+  const named = await readImport([file('Untitled 2 plan.md', utf8('Words')), file('Untitled2.md', utf8('Words'))], [], () => `new-${++n}`)
+  assert.deepEqual(named.ready.map((r) => r.title), ['Untitled 2 plan', 'Untitled2'])
 })
