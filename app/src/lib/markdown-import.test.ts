@@ -267,6 +267,17 @@ test('a quote nested in an item four or more columns in is found past that item\
   assert.deepEqual(run('> - > - words\n>   >   ~~~\nOutside').at(-1), ['paragraph', [text('Outside')]])
 })
 
+test('a fence in a quote nested in an item four or more columns in stays open past that item\'s content column', () => {
+  const run = (md: string) => fromMarkdown(md, read()).blocks.map((b) => [b.type, b.content])
+  assert.deepEqual(run('> 10. > 10. words\n>     >     ~~~\n>     >     code\nOutside'), [
+    ['pullquote', [text('10. > 10. words >     ~~~ >     code')]],
+    ['paragraph', [text('Outside')]],
+  ])
+  assert.deepEqual(run('> 10. > 10. words\n>     >     ~~~\n>     >     code\n>     >     ~~~\n>     >     after\nOutside'), [
+    ['pullquote', [text('10. > 10. words >     ~~~ >     code >     ~~~ >     after Outside')]],
+  ])
+})
+
 test('lazy lines under thousands of open items cost no more than their own length', () => {
   for (const src of [`${'> - '.repeat(20000)}a\n${'b\n'.repeat(20000)}`, `${'> - '.repeat(20000)}a\n${'> b\n'.repeat(20000)}`]) {
     const ms = Math.min(

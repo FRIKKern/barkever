@@ -105,15 +105,14 @@ const lazy = (l: string, run: Run) => run.open && !blank(l) && !opensBlock(l) &&
 
 // Whether the lines seen so far in a quote or list item end in an open paragraph. A heading, rule, setext underline,
 // fence (and everything inside it), indented code, empty item or blank line leaves none, so a lazy line after it starts
-// a block outside. `depth` counts the quote markers around an open fence: inside it only those are stripped, so a `>`
-// in the code body never reads as a closing fence. When the fence sits in a list item, `outer` counts the quote markers
-// before that item's marker and `col` is where its content starts after them (-1 outside a list): a line indented less
-// there ends the item, and the fence with it, as when a sibling item starts. `items` holds the list items still open,
-// outermost first, each as the quote markers before its marker and where its content starts after them, so a fence
-// opened on an item's continuation line ends with that item too.
+// a block outside. `items` holds the list items still open, outermost first, each as the quote markers before its
+// marker and where its content starts after them. `depth` counts the quote markers around an open fence. An open fence
+// sits in every open item, as a fence line drops the items it does not carry, so inside it only the items' content
+// columns and those quote markers are stripped and a `>` in the code body never reads as a closing fence. A line that
+// does not carry every item ends the innermost, and the fence with it, as when a sibling item starts.
 type Open = {outer: number; col: number}
-type Run = {open: boolean; fence: string; depth: number; outer: number; col: number; items: Open[]}
-const fresh = (): Run => ({open: false, fence: '', depth: 0, outer: 0, col: -1, items: []})
+type Run = {open: boolean; fence: string; depth: number; items: Open[]}
+const fresh = (): Run => ({open: false, fence: '', depth: 0, items: []})
 
 // Sticky twins of QUOTE and ITEM's marker, matched at an index so stripping a long run of markers stays linear.
 const QUOTE_AT = / {0,3}> ?/y
@@ -134,14 +133,18 @@ function unquoted(line: string, n: number, i = 0) {
   return i
 }
 
-// The rest of a line inside an open fence once its containers are stripped, or null when one of them has ended.
+// The rest of a line inside an open fence once its containers are stripped, or null when one of them has ended. The
+// open items are walked as `kept` walks them, so a quote marker behind an item's content column, as in
+// `>     >     code` under `> 10. > 10. ~~~`, is found where it sits.
 function inFence(run: Run, line: string) {
-  let i = unquoted(line, run.col < 0 ? run.depth : run.outer)
-  if (i < 0 || run.col < 0) return i < 0 ? null : line.slice(i)
-  const rest = line.slice(i)
-  if (blank(rest)) return ''
-  if (indentOf(rest) < run.col) return null
-  i = unquoted(line, run.depth - run.outer, i + run.col)
+  const own = run.items[run.items.length - 1]
+  if (!own) {
+    const i = unquoted(line, run.depth)
+    return i < 0 ? null : line.slice(i)
+  }
+  const {n, at: from} = kept(run.items, line)
+  if (n < run.items.length) return null
+  const i = unquoted(line, run.depth - own.outer, from)
   return i < 0 ? null : line.slice(i)
 }
 
@@ -207,7 +210,6 @@ function see(run: Run, line: string) {
   let i = keep ? from : 0
   let depth = keep ? run.items[keep - 1].outer : 0
   let base = keep ? from - run.items[keep - 1].col : 0
-  let outer = 0
   let col = -1
   for (;;) {
     const q = at(QUOTE_AT, line, i)
@@ -222,9 +224,8 @@ function see(run: Run, line: string) {
     run.open = false
     i += m[1].length + (m[2].length > 4 ? 1 : m[2].length)
     if (col < 0) run.items.length = keep
-    outer = depth
     col = i - base
-    run.items.push({outer, col})
+    run.items.push({outer: depth, col})
   }
   const inner = line.slice(i)
   const fence = FENCE.exec(inner)
@@ -233,9 +234,7 @@ function see(run: Run, line: string) {
   // An unmarked line that only carries the paragraph on lazily keeps the items it sits in open.
   const top = run.items[run.items.length - 1]
   if (col < 0 && free && !(was && run.open && depth <= top.outer)) run.items.length = keep
-  const own = run.items[run.items.length - 1]
-  if (col < 0 && own && own.outer <= depth) ({outer, col} = own)
-  if (fence) Object.assign(run, {fence: fence[1], depth, outer, col})
+  if (fence) Object.assign(run, {fence: fence[1], depth})
 }
 
 function quoted(lines: string[], i: number, ctx: Ctx) {
