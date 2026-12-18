@@ -268,3 +268,21 @@ test('a stale box leaves a list alone after its checklist flag is removed', () =
   const plain = [{...task, task: false}]
   assert.deepEqual(ticked(plain, box), plain)
 })
+
+test('checklists that share a block id each keep their own key: a box ticks only its own line, a card key is unique, a line opens its own list', () => {
+  const blocks: Block[] = [
+    checklist('c', [{text: 'Pack tent', children: [checklist('c', [{text: 'Pack tent'}])]}, {text: 'Buy rope'}]),
+    checklist('c', [{text: 'Pack tent'}]),
+    checklist('c~1', [{text: 'Pack tent'}]),
+  ]
+  const cards = board([note('n', blocks)], shelve([nb('a')]), () => undefined).columns[0].cards
+  assert.deepEqual(cards.map((c) => c.block), ['c', 'c~2', 'c~1~1'])
+  const tasks = tasksOf(blocks)
+  assert.equal(new Set(tasks.map((t) => t.box)).size, tasks.length)
+  for (const t of tasks) {
+    const after = tasksOf(ticked(blocks, t.box))
+    assert.deepEqual(after.map((x) => x.done), tasks.map((x) => x === t), t.box)
+  }
+  assert.deepEqual(findLine(blocks, tasks[3].line), {block: 'c', item: 0})
+  assert.deepEqual(findLine(blocks, tasks[4].line), {block: 'c~1', item: 0})
+})

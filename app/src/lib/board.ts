@@ -1,4 +1,4 @@
-import {inlineText, itemContent, itemsOf, itemText, nestedOf, UNTITLED, type Block, type Item, type Note, type Title} from './model.ts'
+import {asList, inlineText, itemContent, itemsOf, itemText, UNTITLED, type Block, type Item, type Note, type Title} from './model.ts'
 import type {Shelf} from './notebooks.ts'
 import {newest} from './search.ts'
 
@@ -28,13 +28,32 @@ export function lineOf(line?: string): Line | undefined {
 
 const isChecklist = (b: Block) => b.type === 'list' && b.task === true
 
+const isRecord = <T,>(x: T): x is Exclude<T, unknown[] | string | null | undefined> => !!x && typeof x === 'object' && !Array.isArray(x)
+
+const childLists = (it: Item): Block[] => (isRecord(it) && Array.isArray(it.children) ? it.children.filter((c) => isRecord(c) && isChecklist(asList(c))) : [])
+
+function names(blocks: Block[]): Map<Block, string> {
+  const named = new Map<Block, string>()
+  const taken = new Set<string>()
+  const visit = (list: Block) => {
+    let name = list.id
+    for (let k = 1; taken.has(name); k++) name = `${list.id}~${k}`
+    taken.add(name)
+    named.set(list, name)
+    itemsOf(list).forEach((it) => childLists(it).forEach(visit))
+  }
+  blocks.filter(isChecklist).forEach(visit)
+  return named
+}
+
 export function findLine(blocks: Block[], line?: string): Spot | 'gone' | undefined {
   const at = lineOf(line)
   if (!at) return
+  const named = names(blocks)
   const lists = blocks.filter(isChecklist)
-  const own = lists.find((b) => b.id === at.block)
+  const own = lists.find((b) => named.get(b) === at.block)
   const near = own && itemIn(own, at)
-  if (near !== undefined) return {block: at.block, item: near}
+  if (own && near !== undefined) return {block: own.id, item: near}
   const moved = lists.find((b) => hits(b, at).length)
   return moved ? {block: moved.id, item: hits(moved, at)[0]} : 'gone'
 }
@@ -48,31 +67,29 @@ function itemIn(b: Block, at: Line): number | undefined {
 
 const done = (it: Item) => typeof it === 'object' && !Array.isArray(it) && it.checked === true
 
-function tasksIn(list: Block, line: (i: number) => string, depth: number, title: Title): Task[] {
-  const boxes = keysOf(list.id, itemsOf(list))
+function tasksIn(list: Block, line: (i: number) => string, depth: number, title: Title, named: Map<Block, string>): Task[] {
+  const boxes = keysOf(named.get(list)!, itemsOf(list))
   return itemsOf(list).flatMap((it, i) => {
     const text = itemText(it, title).trim()
     const own = text ? [{line: line(i), box: boxes[i], text, done: done(it), depth}] : []
-    const nested = nestedOf(it).filter(isChecklist).flatMap((b) => tasksIn(b, () => line(i), depth + 1, title))
+    const nested = childLists(it).flatMap((b) => tasksIn(b, () => line(i), depth + 1, title, named))
     return [...own, ...nested]
   })
 }
 
 const flip = (it: Item): Item => (typeof it === 'object' && !Array.isArray(it) ? {...it, checked: !done(it)} : {content: itemContent(it), checked: true})
 
-const tickUnder = (it: Item, at: Line): Item => (it && typeof it === 'object' && !Array.isArray(it) && Array.isArray(it.children) ? {...it, children: tickAll(it.children, at)} : it)
-
-function tickAll(blocks: Block[], at: Line): Block[] {
-  return blocks.map((b) => {
-    if (!Array.isArray(b?.items)) return b
-    const hit = b.id === at.block && b.task === true ? itemIn(b, at) : undefined
-    return {...b, items: b.items.map((it, i) => tickUnder(i === hit ? flip(it) : it, at))}
-  })
-}
-
 export function ticked(blocks: Block[], box: string): Block[] {
   const at = lineOf(box)
-  return at ? tickAll(blocks, at) : blocks
+  if (!at) return blocks
+  const named = names(blocks)
+  const tick = (list: Block): Block => {
+    if (!Array.isArray(list.items)) return list
+    const hit = named.get(list) === at.block ? itemIn(list, at) : undefined
+    return {...list, items: list.items.map((it, i) => under(i === hit ? flip(it) : it))}
+  }
+  const under = (it: Item): Item => (isRecord(it) && Array.isArray(it.children) ? {...it, children: it.children.map((c) => (named.has(c) ? tick(c) : c))} : it)
+  return blocks.map((b) => (named.has(b) ? tick(b) : b))
 }
 
 function keysOf(block: string, items: Item[]): string[] {
@@ -81,11 +98,13 @@ function keysOf(block: string, items: Item[]): string[] {
 }
 
 function cardsOf(n: Note, title: Title): Card[] {
+  const named = names(n.blocks)
   return n.blocks
     .filter(isChecklist)
     .map((b) => {
-      const keys = keysOf(b.id, itemsOf(b))
-      return {note: n.id, title: n.title || UNTITLED, block: b.id, tasks: tasksIn(b, (i) => keys[i], 0, title)}
+      const block = named.get(b)!
+      const keys = keysOf(block, itemsOf(b))
+      return {note: n.id, title: n.title || UNTITLED, block, tasks: tasksIn(b, (i) => keys[i], 0, title, named)}
     })
     .filter((c) => c.tasks.length)
 }
