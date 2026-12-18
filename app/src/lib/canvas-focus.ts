@@ -17,7 +17,8 @@ export function typeHeld(held: string) {
   })
 }
 
-const TASK = /^\s*[-*+]\s+\[([ xX])\]\s+(\S.*)$/
+// The bullet is optional: the Tasks board tells people to start a line with [ ] and a space (summary in board.ts).
+const TASK = /^\s*(?:[-*+]\s+)?\[([ xX])\]\s+(\S.*)$/
 const BULLET = /^\s*[-*+]\s+(\S.*)$/
 const NUMBER = /^\s*(\d{1,9})[.)]\s+(\S.*)$/
 
