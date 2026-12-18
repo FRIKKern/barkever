@@ -109,3 +109,20 @@ test('the reading order lists every dot once: notebook by notebook from the top 
   }
   assert.deepEqual(readingOrder(build(library(400, 9))), order, 'the same library gives the same order')
 })
+
+test('a notebook area is titled as the rest of the app names it', () => {
+  const note = (id: string, notebook: string | null) => ({id, title: id, notebook, tags: [], blocks: [], links: [], updatedAt: '', rev: '', conflicts: [], gen: 0}) as Note
+  const lib: Library = {
+    notebooks: [
+      {id: 'a', name: 'Work', parent: null},
+      {id: 'b', name: 'Clients', parent: 'a'},
+      {id: 'c', name: 'Acme', parent: 'b'},
+      {id: 's', name: 'Self', parent: 's'},
+      {id: 'x', name: 'Ping', parent: 'y'},
+      {id: 'y', name: 'Pong', parent: 'x'},
+    ],
+    notes: [note('n1', 'c'), note('n2', 's'), note('n3', 'x'), note('n4', 'y'), note('n5', 'gone'), note('n6', null)],
+  }
+  const titles = Object.fromEntries(build(lib).areas.map((a) => [a.id, a.title]))
+  assert.deepEqual(titles, {c: 'Work › Acme 1', s: 'Self 1', x: 'Ping 1', y: 'Pong 1', gone: 'Notebook 1', '': 'No notebook 1'})
+})
