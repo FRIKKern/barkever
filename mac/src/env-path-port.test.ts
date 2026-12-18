@@ -143,6 +143,20 @@ test('the shell can print banners around a PATH with spaces, quotes and non-ASCI
   assert.equal(mergePath(path, '/usr/bin::/usr/bin'), `${path}:/usr/bin`)
 })
 
+test('a login shell that prompts for input reads end of input instead of waiting out the timeout', async () => {
+  const shell = join(testDir('barkever-shell-'), 'prompting shell')
+  writeFileSync(shell, `#!/bin/sh\nread answer\nPATH=/tmp/after-prompt\nexport PATH\n/bin/sh -c "$2"\n`, {mode: 0o700})
+  assert.equal(await loginShellPath(shell, 3000), '/tmp/after-prompt')
+})
+
+test('the login shell timeout stops an interactive shell that ignores SIGTERM', async () => {
+  const shell = join(testDir('barkever-shell-'), 'stuck shell')
+  writeFileSync(shell, `#!/bin/sh\ntrap '' TERM\nsleep 5 </dev/null >/dev/null 2>&1\n/bin/sh -c "$2"\n`, {mode: 0o700})
+  const started = Date.now()
+  assert.equal(await loginShellPath(shell, 200), undefined)
+  assert.ok(Date.now() - started < 3000, `took ${Date.now() - started} ms`)
+})
+
 test('the server normalizes config values while preserving paths and the environment allowlist', () => {
   const env = serverEnv({
     BARKPARK_URL: '  https://example.test  ',

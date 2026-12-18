@@ -28,7 +28,10 @@ export function knownPath() {
 }
 
 export function loginShellPath(shell = process.env.SHELL || '/bin/zsh', timeout = 5000): Promise<string | undefined> {
-  return new Promise((done) =>
-    execFile(shell, ['-ilc', `printf '\\000%s\\000%s\\000' '${MARK}' "$PATH"`], {timeout, encoding: 'utf8'}, (err, out) => done(err ? undefined : pathFromShell(out))),
-  )
+  return new Promise((done) => {
+    // Interactive shells ignore SIGTERM, so only SIGKILL enforces the timeout.
+    const child = execFile(shell, ['-ilc', `printf '\\000%s\\000%s\\000' '${MARK}' "$PATH"`], {timeout, killSignal: 'SIGKILL', encoding: 'utf8'}, (err, out) => done(err ? undefined : pathFromShell(out)))
+    // A prompt in a startup file reads end of input instead of waiting for a reply that never comes.
+    child.stdin?.on('error', () => {}).end()
+  })
 }
