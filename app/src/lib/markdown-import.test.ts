@@ -180,6 +180,31 @@ test('an unmarked line after a list item that ends in a heading, rule or fence s
   assert.deepEqual(shape('- [ ] # todo\nrun on'), [{type: 'list', ordered: false, task: true, items: [{content: [text('# todo run on')], checked: false}]}])
 })
 
+test('nested quote and list markers, a quote marker inside a fence and indented code all end a quote or item before a lazy line', () => {
+  const shape = (s: string) => JSON.parse(JSON.stringify(fromMarkdown(s, read()).blocks, (k, v) => (k === 'id' ? undefined : v)))
+  const after = {type: 'paragraph', content: [text('Outside')]}
+  for (const md of ['> - > ## Heading\nOutside', '- > - # Heading\nOutside', '> - > ---\nOutside', '>     code\nOutside', '> -      code\nOutside', '> > ~~~\n> > ~~~\n> >     code\nOutside']) {
+    const out = shape(md)
+    assert.deepEqual(out.at(-1), after, JSON.stringify(md))
+    assert.equal(out.filter((b: Block) => b.type === 'paragraph').length, 1, JSON.stringify(md))
+  }
+  assert.deepEqual(shape('- a\n  ~~~\n  > ~~~\n  code\nOutside'), [
+    {type: 'list', ordered: false, items: [{content: [text('a')], children: [{type: 'code', value: '> ~~~\ncode'}]}]},
+    after,
+  ])
+  assert.deepEqual(shape('> ~~~\n> > ~~~\n> code\nOutside').map((b: Block) => b.type), ['pullquote', 'paragraph'])
+  const run = (md: string) => shape(md).map((b: Block) => [b.type, b.content])
+  assert.deepEqual(run('> > ~~~\n> > ~~~\n> > words\nrun on'), [['pullquote', [text('> ~~~ > ~~~ > words run on')]]])
+  assert.deepEqual(run('> words\n>     more\nrun on'), [['pullquote', [text('words more run on')]]])
+  assert.deepEqual(run('> - > words\nrun on'), [['pullquote', [text('- > words run on')]]])
+  for (const unit of ['> - ', '- > ', '> 1. ', '> > ~~~\n']) {
+    const src = fill(unit)
+    const t = performance.now()
+    fromMarkdown(src, read())
+    assert.ok(performance.now() - t < 500, JSON.stringify(unit))
+  }
+})
+
 test('marks whose search floor was paired away still parse in linear time', () => {
   const ms = (n: number) => {
     const src = '_a '.repeat(n) + '**a*b** '.repeat(n)

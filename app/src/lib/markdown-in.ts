@@ -104,23 +104,61 @@ const imageLine = (l: string) => {
 const lazy = (l: string, run: Run) => run.open && !blank(l) && !opensBlock(l) && !itemOf(l) && !imageLine(l) && !l.trimStart().startsWith('|')
 
 // Whether the lines seen so far in a quote or list item end in an open paragraph. A heading, rule, setext underline,
-// fence (and everything inside it), empty item or blank line leaves none, so a lazy line after it starts a block outside.
-type Run = {open: boolean; fence: string}
-const fresh = (): Run => ({open: false, fence: ''})
+// fence (and everything inside it), indented code, empty item or blank line leaves none, so a lazy line after it starts
+// a block outside. `depth` counts the quote markers around an open fence: inside it only those are stripped, so a `>`
+// in the code body never reads as a closing fence.
+type Run = {open: boolean; fence: string; depth: number}
+const fresh = (): Run => ({open: false, fence: '', depth: 0})
 
-const QUOTES = /^(?: {0,3}> ?)*/
-const MARKERS = /^(?: *(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$))*/
+// Sticky twins of QUOTE and ITEM's marker, matched at an index so stripping a long run of markers stays linear.
+const QUOTE_AT = / {0,3}> ?/y
+const MARKER_AT = /( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|$)/y
+
+function at(re: RegExp, line: string, from: number) {
+  re.lastIndex = from
+  return re.exec(line)
+}
+
+// Strips exactly `n` quote markers, or returns null when the line has fewer (its quote has ended).
+function unquoted(line: string, n: number) {
+  let i = 0
+  for (let k = 0; k < n; k++) {
+    const q = at(QUOTE_AT, line, i)
+    if (!q) return null
+    i += q[0].length
+  }
+  return line.slice(i)
+}
 
 function see(run: Run, line: string) {
-  const l = line.replace(QUOTES, '')
   if (run.fence) {
-    if (closes(l, run.fence)) run.fence = ''
-    return
+    const l = unquoted(line, run.depth)
+    if (l !== null) {
+      if (closes(l, run.fence)) run.fence = ''
+      return
+    }
+    run.fence = ''
   }
-  const inner = l.replace(MARKERS, '')
+  // Quote and list markers nest in any order (`> - > ## x`), so strip them in turn until neither leads. A marker
+  // followed by five or more spaces keeps all but one, as its content then starts with indented code.
+  let i = 0
+  let depth = 0
+  for (;;) {
+    const q = at(QUOTE_AT, line, i)
+    if (q) {
+      i += q[0].length
+      depth++
+      continue
+    }
+    const m = at(MARKER_AT, line, i)
+    if (!m) break
+    i += m[1].length + (m[2].length > 4 ? 1 : m[2].length)
+  }
+  const inner = line.slice(i)
   const fence = FENCE.exec(inner)
-  if (fence) run.fence = fence[1]
-  run.open = !fence && !blank(inner) && !headingOf(inner) && !RULE.test(inner) && !(run.open && SETEXT.test(inner))
+  if (fence) Object.assign(run, {fence: fence[1], depth})
+  const code = !run.open && indentOf(inner) >= 4
+  run.open = !fence && !code && !blank(inner) && !headingOf(inner) && !RULE.test(inner) && !(run.open && SETEXT.test(inner))
 }
 
 function quoted(lines: string[], i: number, ctx: Ctx) {
@@ -145,7 +183,7 @@ function belongs(l: string, m: Mark) {
 function item(lines: string[], i: number, m: Mark, ctx: Ctx) {
   const body = [m.rest]
   const run = fresh()
-  see(run, lines[i])
+  see(run, lines[i].slice(m.indent))
   let j = i + 1
   while (j < lines.length) {
     const l = lines[j]
