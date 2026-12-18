@@ -55,7 +55,7 @@ export const titleIn =
   }
 
 const stored: Title = () => undefined
-const linkId = (id?: string) => (typeof id === 'string' ? bare(id) || undefined : undefined)
+export const linkId = (id?: string) => (typeof id === 'string' ? bare(id) || undefined : undefined)
 
 function inline(c: Inline[], title: Title): string {
   return c.map((x) => (x.type === 'wikilink' ? linkWords(x, title) : leafText(x) || inline(childrenOf(x), title))).join('')
