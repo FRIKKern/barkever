@@ -11,7 +11,7 @@ export const lineSelector = (spot: Spot) => `[data-bp-id="${CSS.escape(spot.bloc
 
 export function lineIn(container: Element | null | undefined, spot: Spot): Element | undefined {
   const id = `[data-bp-id="${CSS.escape(spot.block)}"]`
-  const lists = [...(container?.querySelectorAll(`ul${id}, ol${id}`) ?? [])].filter((el) => !el.parentElement?.closest('[data-bp-id]'))
+  const lists = [...(container?.querySelectorAll(`[data-type="taskList"]${id}, ul.tasks${id}`) ?? [])].filter((el) => !el.parentElement?.closest('[data-bp-id]') && el.querySelector(':scope > li'))
   const li = lists[spot.nth ?? 0]?.children[spot.item]
   return li?.tagName === 'LI' ? li : undefined
 }
