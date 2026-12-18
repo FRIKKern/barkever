@@ -4,7 +4,8 @@ const MARKS: Record<string, [string, string]> = {strong: ['**', '**'], em: ['*',
 
 const escape = (s: string) => s.replace(/[\\`*_[\]<>~]/g, '\\$&').replace(/\n/g, '\\\n')
 
-const LINE_START = /^(#{1,6}(?=\s|$)|[-+>=](?=\s|$)|-{2,}|={2,}|>)/
+// A leading `|` is escaped too, as import reads a line that starts with one as a table row and ends the paragraph there.
+const LINE_START = /^(#{1,6}(?=\s|$)|[-+>=](?=\s|$)|-{2,}|={2,}|>|\|)/
 
 const guardStart = (s: string) => {
   const indent = s.slice(0, s.length - s.trimStart().length)
@@ -60,10 +61,14 @@ function fence(b: Block) {
 
 const checked = (it: Item) => typeof it === 'object' && !Array.isArray(it) && it.checked === true
 
+// Markdown list numbers run from 0 to nine digits. Import takes the start from the first marker only, so a list near
+// the top repeats the last number rather than growing a tenth digit, which would read as words in the item before it.
+const MAX_NUMBER = 999_999_999
+
 function list(b: Block, title: Title): string[] {
-  const start = Number.isInteger(b.start) ? b.start! : 1
+  const start = Number.isInteger(b.start) ? Math.min(Math.max(b.start!, 0), MAX_NUMBER) : 1
   return itemsOf(b).flatMap((it, i) => {
-    const marker = b.ordered ? `${start + i}. ` : b.task ? `- [${checked(it) ? 'x' : ' '}] ` : '- '
+    const marker = b.ordered ? `${Math.min(start + i, MAX_NUMBER)}. ` : b.task ? `- [${checked(it) ? 'x' : ' '}] ` : '- '
     const pad = ' '.repeat(b.ordered ? marker.length : 2)
     const content = prose(itemContent(it), title)
     const [first, ...rest] = content.split('\n')
