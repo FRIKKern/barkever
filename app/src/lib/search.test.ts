@@ -84,6 +84,16 @@ test('fuzzy marks keep combining characters in the indexed word', () => {
   assert.deepEqual(find(notes, 'cafeteria'), {notes, marks: ['cafeteria', 'cafe\u0301teria']})
 })
 
+test('accents typed composed find, rank and mark notes stored decomposed, and the other way round', () => {
+  const decomposed = {...fixtures[0], id: 'decomposed', title: 'Cafe\u0301 plans', blocks: [{id: 'p', type: 'paragraph', content: [{type: 'text', value: 'Re\u0301sume\u0301 draft'}]}], tags: [], updatedAt: '2026-10-02'}
+  const composed = {...fixtures[0], id: 'composed', title: 'Caf\u00e9 menu', blocks: [], tags: [], updatedAt: '2026-10-01'}
+  const notes = [decomposed, composed]
+  assert.deepEqual(find(notes, 'caf\u00e9'), {notes, marks: ['caf\u00e9', 'cafe\u0301']})
+  assert.deepEqual(ids(find(notes, 'CAFE\u0301').notes), ['decomposed', 'composed'])
+  assert.deepEqual(ids(find(notes, 'r\u00e9sum\u00e9').notes), ['decomposed'])
+  assert.deepEqual(find(notes, 'r\u00e9sum\u00e8').marks, ['r\u00e9sum\u00e8', 're\u0301sume\u0300', 're\u0301sume\u0301'])
+})
+
 test('an unfinished background index keeps its fuzzy marks out of a different search snapshot', (t) => {
   const pending: IdleRequestCallback[] = []
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'requestIdleCallback')

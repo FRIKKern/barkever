@@ -14,12 +14,14 @@ const TYPO = 1
 
 const entries = new WeakMap<Note, Entry>()
 
+const composed = (s: string) => s.normalize('NFC')
+
 function entry(n: Note): Entry {
   let e = entries.get(n)
   if (!e) {
     const title = n.title.toLowerCase()
     const text = `${title} ${n.blocks.map(blockText).join(' ')} ${n.tags.join(' ')}`.toLowerCase()
-    e = {title, titleWords: new Set(title.match(WORD)), text, words: [...new Set(text.match(WORD))]}
+    e = {title: composed(title), titleWords: new Set(title.match(WORD)), text: composed(text), words: [...new Set(text.match(WORD))]}
     entries.set(n, e)
   }
   return e
@@ -82,7 +84,7 @@ const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
 export const newest = (a: Note, b: Note) => order(b.updatedAt, a.updatedAt) || order(a.id, b.id)
 
-export const terms = (q = '') => q.toLowerCase().split(/\s+/).map((t) => t.replace(/^#/, '')).filter(Boolean)
+export const terms = (q = '') => composed(q.toLowerCase()).split(/\s+/).map((t) => t.replace(/^#/, '')).filter(Boolean)
 
 const typos = (term: string) => (term.length >= TWO_TYPOS_FROM ? 2 : term.length >= ONE_TYPO_FROM ? 1 : 0)
 
@@ -109,7 +111,12 @@ export function within(a: string, b: string, k: number): boolean {
 
 function matcher(term: string) {
   const k = typos(term)
-  const near = k ? [...postings.keys()].filter((w) => w[0] === term[0] && !w.includes(term) && within(term, w, k)) : []
+  const near = k
+    ? [...postings.keys()].filter((w) => {
+        const c = composed(w)
+        return c[0] === term[0] && !c.includes(term) && within(term, c, k)
+      })
+    : []
   const loose = new Set(near.flatMap((w) => [...postings.get(w)!]))
   const score = (n: Note): number => {
     const e = entry(n)
@@ -118,7 +125,8 @@ function matcher(term: string) {
     if (!loose.has(n)) return 0
     return near.some((w) => e.titleWords.has(w)) ? TYPO_TITLE : TYPO
   }
-  return {score, marks: [term, ...near]}
+  const decomposed = term.normalize('NFD')
+  return {score, marks: [term, ...(decomposed === term ? [] : [decomposed]), ...near]}
 }
 
 export function find(notes: Note[], q: string): Found {
