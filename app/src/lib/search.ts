@@ -85,7 +85,21 @@ export function prepare(notes: Note[]) {
 
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
-export const newest = (a: Note, b: Note) => order(b.updatedAt, a.updatedAt) || order(a.id, b.id)
+// Barkpark may write a time to the second and this device to the millisecond, so times are compared as times:
+// as text, …T09:00:00.500Z would sort before …T09:00:00Z. Times that cannot be read, or are equal, fall back to the text.
+// Each note's time is read once, as a sort compares every note many times.
+const times = new WeakMap<Note, {at: string; t: number}>()
+
+function time(n: Note) {
+  const seen = times.get(n)
+  if (seen?.at === n.updatedAt) return seen.t
+  const t = Date.parse(n.updatedAt)
+  const read = {at: n.updatedAt, t: Number.isNaN(t) ? -Infinity : t}
+  times.set(n, read)
+  return read.t
+}
+
+export const newest = (a: Note, b: Note) => time(b) - time(a) || order(b.updatedAt, a.updatedAt) || order(a.id, b.id)
 
 // Titles and labels are often typeset with a curly apostrophe (Today’s note) and keyboards type a straight one, so both read as one.
 // Search reads the note and the query that way too, so Mum’s birthday is found by mum's and Gran's garden by gran’s.
