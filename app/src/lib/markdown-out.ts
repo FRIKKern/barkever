@@ -118,8 +118,15 @@ function frontMatter(tags: string[], notebook?: string) {
   return rows.length ? ['---', ...rows, '---'].join('\n') : ''
 }
 
+// Import reads a --- on the first line as the start of front matter, so a divider that opens a file with no front matter
+// and no title goes out as ***, which import only ever reads as a divider.
+const openingRule = (body: string) => body.replace(/^---(?=\n|$)/, '***')
+
 export function toMarkdown(n: Note, {title, notebook}: {title: Title; notebook?: string}): string {
-  const parts = [frontMatter(n.tags, notebook), n.title.trim() ? `# ${headingWords(guardStart(escape(n.title.trim())))}` : '', bodyMarkdown(n.blocks, title)].filter(Boolean)
+  const front = frontMatter(n.tags, notebook)
+  const heading = n.title.trim() ? `# ${headingWords(guardStart(escape(n.title.trim())))}` : ''
+  const body = bodyMarkdown(n.blocks, title)
+  const parts = [front, heading, front || heading ? body : openingRule(body)].filter(Boolean)
   return parts.length ? `${parts.join('\n\n')}\n` : ''
 }
 

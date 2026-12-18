@@ -11,7 +11,8 @@ const read = (fallback = ''): Read => {
 }
 const shape = (blocks: Block[]) => blocks.map((b) => (b.type === 'divider' ? '---' : blockText(b)))
 
-// A note with no title, tags or notebook writes no front matter, so a body that opens with a divider starts the file with ---.
+// A note with no title, tags or notebook writes no front matter, so a body that opens with a divider starts the file with
+// *** rather than ---, which import would read as front matter. A --- file from elsewhere still keeps its words.
 test('a file that opens with a divider keeps the words before the next divider', () => {
   const n: Note = {id: 'n', title: '', notebook: null, tags: [], links: [], updatedAt: '2026-11-01', rev: 'r', conflicts: [], gen: 0, blocks: [
     {id: 'd1', type: 'divider'},
@@ -20,7 +21,7 @@ test('a file that opens with a divider keeps the words before the next divider',
     {id: 'p2', type: 'paragraph', content: [text('Check the tide')]},
   ]}
   const md = toMarkdown(n, {title: titleIn(new Map())})
-  assert.ok(md.startsWith('---\n'))
+  assert.ok(md.startsWith('***\n'))
   const back = fromMarkdown(md, read())
   assert.deepEqual(shape(back.blocks), ['---', 'Pack the rope', '---', 'Check the tide'])
   assert.deepEqual(back.tags, [])

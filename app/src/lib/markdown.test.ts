@@ -416,3 +416,35 @@ test('a title cut to the length limit never leaves a name Windows keeps for a de
   assert.deepEqual(fileNames([`LPT1${'\u3000'.repeat(90)}${'語'.repeat(5)}`]), ['_LPT1.md'])
   assert.deepEqual(fileNames([spaced('AUX', 95), `CON.${'🚤'.repeat(100)}`]), [`AUX${' '.repeat(95)}ta.md`, `_CON.${'🚤'.repeat(61)}.md`])
 })
+
+test('an untitled, untagged note that opens with a divider keeps the words before the next divider on round-trip', () => {
+  const rule = (id: string): Block => ({id, type: 'divider'})
+  const para = (id: string, s: string): Block => ({id, type: 'paragraph', content: [text(s)]})
+  const cases: Block[][] = [
+    [rule('a'), para('b', 'Todo: buy rope'), rule('c'), para('d', 'After')],
+    [rule('a'), {id: 'b', type: 'list', ordered: false, items: [{content: [text('rope')]}]}, rule('c')],
+    [rule('a'), {id: 'b', type: 'heading', level: 2, content: [text('Heading')]}, rule('c')],
+    [rule('a'), rule('b'), para('c', 'Tail')],
+    [rule('a')],
+  ]
+  for (const blocks of cases) {
+    const md = toMarkdown(note('u', '', blocks), {title})
+    const back = fromMarkdown(md, read(''))
+    assert.equal(back.title, '')
+    assert.deepEqual(back.tags, [])
+    assert.deepEqual(noIds(back.blocks), noIds(blocks), md)
+    assert.ok(md.startsWith('***\n'), md)
+  }
+})
+
+test('a divider after front matter or a title still goes out as ---', () => {
+  const blocks: Block[] = [{id: 'a', type: 'divider'}, {id: 'b', type: 'paragraph', content: [text('Todo: buy rope')]}]
+  assert.equal(toMarkdown(note('t', 'Titled', blocks), {title}), '# Titled\n\n---\n\nTodo: buy rope\n')
+  assert.equal(toMarkdown(note('g', '', blocks, ['x']), {title}), '---\ntags: ["x"]\n---\n\n---\n\nTodo: buy rope\n')
+  for (const [n, nb] of [[note('t', 'Titled', blocks), undefined], [note('g', '', blocks, ['x']), undefined], [note('n', '', blocks), 'Sea']] as const) {
+    const back = fromMarkdown(toMarkdown(n, {title, notebook: nb}), read(''))
+    assert.equal(back.title, n.title)
+    assert.deepEqual(back.tags, n.tags)
+    assert.deepEqual(noIds(back.blocks), noIds(blocks))
+  }
+})
