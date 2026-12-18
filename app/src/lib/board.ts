@@ -9,7 +9,7 @@ export type Board = {columns: Column[]; open: number; done: number; lists: numbe
 
 export const summary = (b: Board) => (b.lists ? `${b.open} open · ${b.done} done · from ${b.lists} checklist${b.lists === 1 ? '' : 's'}` : 'No checklists yet. Start a line in a note with [ ] and a space.')
 
-export type Spot = {block: string; item: number}
+export type Spot = {block: string; item: number; nth?: number}
 
 export function textSum(it: Item): string {
   let h = 0x811c9dc5
@@ -53,9 +53,14 @@ export function findLine(blocks: Block[], line?: string): Spot | 'gone' | undefi
   const lists = blocks.filter(isChecklist)
   const own = lists.find((b) => named.get(b) === at.block)
   const near = own && itemIn(own, at)
-  if (own && near !== undefined) return {block: own.id, item: near}
+  if (own && near !== undefined) return spotIn(lists, own, near)
   const moved = lists.find((b) => hits(b, at).length)
-  return moved ? {block: moved.id, item: hits(moved, at)[0]} : 'gone'
+  return moved ? spotIn(lists, moved, hits(moved, at)[0]) : 'gone'
+}
+
+function spotIn(lists: Block[], list: Block, item: number): Spot {
+  const nth = lists.filter((b) => b.id === list.id && itemsOf(b).length).indexOf(list)
+  return {block: list.id, item, ...(nth > 0 && {nth})}
 }
 
 const hits = (b: Block, at: Line) => itemsOf(b).flatMap((it, i) => (textSum(it) === at.sum ? [i] : []))

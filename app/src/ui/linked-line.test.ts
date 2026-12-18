@@ -19,8 +19,9 @@ Object.assign(globalThis, {
   cancelAnimationFrame: window.cancelAnimationFrame.bind(window),
 })
 const unregister = register()
-const {followLinkedLine} = await import('./linked-line.ts')
-const {lineKey} = await import('../lib/board.ts')
+const {followLinkedLine, lineIn} = await import('./linked-line.ts')
+const {board, findLine, lineKey} = await import('../lib/board.ts')
+const {shelve} = await import('../lib/notebooks.ts')
 await unregister()
 
 const frames = () => new Promise((resolve) => setTimeout(resolve, 40))
@@ -140,4 +141,21 @@ test('a plain scroll with no key or press keeps the reveal', async (t) => {
   const {scrollTo, blurred} = await armedUnderTitle(t)
   scrollTo(600)
   assert.equal(await blurred(), 1)
+})
+
+test('a line in a checklist that repeats a block id opens its own row, in the editor and in the read-only note', () => {
+  const task = (id: string, ...words: string[]) => ({id, type: 'list', task: true, items: words.map((w) => ({text: w}))}) as Block
+  const blocks: Block[] = [{...task('c', 'Pack tent', 'Oil'), items: [{text: 'Pack tent', children: [task('c', 'Pack tent', 'Oil')]}, {text: 'Oil'}]}, task('c', 'Pack tent', 'Oil')]
+  const note = {id: 'n', title: 'n', notebook: 'a', tags: [], blocks, links: [], updatedAt: '', rev: '', conflicts: [], gen: 0}
+  const lines = board([note], shelve([{id: 'a', name: 'A', parent: null}]), () => undefined).columns[0].cards.flatMap((c) => c.tasks.filter((t) => !t.depth).map((t) => t.line))
+  const list = (id: string, rows: string) => `<ul data-bp-id="${id}">${rows}</ul>`
+  const first = list('c', `<li id="a0">Pack tent${list('c', '<li>Pack tent</li><li>Oil</li>')}</li><li id="a1">Oil</li>`)
+  for (const html of [`<div contenteditable="true"><p data-bp-id="c">c</p>${first}${list('c', '<li id="b0">Pack tent</li><li id="b1">Oil</li>')}</div>`, `<div class="blocks">${first}${list('c', '<li id="b0">Pack tent</li><li id="b1">Oil</li>')}</div>`]) {
+    document.body.innerHTML = html
+    const rows = lines.map((l) => {
+      const spot = findLine(blocks, l)
+      return spot && spot !== 'gone' ? lineIn(document.body as unknown as Element, spot)?.id : undefined
+    })
+    assert.deepEqual(rows, ['a0', 'a1', 'b0', 'b1'], html)
+  }
 })

@@ -283,6 +283,8 @@ test('checklists that share a block id each keep their own key: a box ticks only
     const after = tasksOf(ticked(blocks, t.box))
     assert.deepEqual(after.map((x) => x.done), tasks.map((x) => x === t), t.box)
   }
-  assert.deepEqual(findLine(blocks, tasks[3].line), {block: 'c', item: 0})
+  assert.deepEqual(findLine(blocks, tasks[0].line), {block: 'c', item: 0})
+  assert.deepEqual(findLine(blocks, tasks[2].line), {block: 'c', item: 1})
+  assert.deepEqual(findLine(blocks, tasks[3].line), {block: 'c', item: 0, nth: 1})
   assert.deepEqual(findLine(blocks, tasks[4].line), {block: 'c~1', item: 0})
 })

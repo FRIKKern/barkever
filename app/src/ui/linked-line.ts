@@ -9,6 +9,13 @@ import type {Block} from '../lib/model'
 
 export const lineSelector = (spot: Spot) => `[data-bp-id="${CSS.escape(spot.block)}"] > li:nth-child(${spot.item + 1})`
 
+export function lineIn(container: Element | null | undefined, spot: Spot): Element | undefined {
+  const id = `[data-bp-id="${CSS.escape(spot.block)}"]`
+  const lists = [...(container?.querySelectorAll(`ul${id}, ol${id}`) ?? [])].filter((el) => !el.parentElement?.closest('[data-bp-id]'))
+  const li = lists[spot.nth ?? 0]?.children[spot.item]
+  return li?.tagName === 'LI' ? li : undefined
+}
+
 const EDITOR_FOCUS = 'bp-paper-canvas :focus, input:focus, textarea:focus, select:focus, [contenteditable]:focus, [role="textbox"]:focus'
 const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '])
 const TEXT_FIELD = 'input, textarea, select, [role="textbox"]'
@@ -33,7 +40,7 @@ export function followLinkedLine(root: HTMLElement, canvas: CanvasElement | null
   const viewport = () => getComputedStyle(scrollport).overflowY === 'visible' ? app : scrollport
   const row = (blocks = canvas?.blocks ?? readOnlyBlocks()) => {
     const spot = findLine(blocks, line)
-    return spot && spot !== 'gone' ? (canvas ?? root.querySelector('.blocks'))?.querySelector(lineSelector(spot)) : undefined
+    return spot && spot !== 'gone' ? lineIn(canvas ?? root.querySelector('.blocks'), spot) : undefined
   }
   const inView = (target: Element | null | undefined) => {
     if (!target) return false
