@@ -158,6 +158,24 @@ const alive = (pid: number) => {
   }
 }
 
+test('a login shell that exits with its PATH printed is read at once, even when a background job keeps output open', async () => {
+  const shell = join(testDir('barkever-shell-'), 'backgrounding shell')
+  const pidFile = `${shell}.pid`
+  writeFileSync(shell, `#!/bin/sh\n/bin/sleep 30 &\necho $! > "$0.pid"\nPATH=/tmp/with-background-job\nexport PATH\n/bin/sh -c "$2"\n`, {mode: 0o700})
+  let pid: number | undefined
+  try {
+    const started = Date.now()
+    assert.equal(await loginShellPath(shell, 5000), '/tmp/with-background-job')
+    assert.ok(Date.now() - started < 2500, `took ${Date.now() - started} ms`)
+    pid = Number(readFileSync(pidFile, 'utf8'))
+    assert.ok(pid > 0)
+    assert.equal(alive(pid), true, 'the probe stopped a job the startup files left running after the shell exited')
+  } finally {
+    pid ??= Number(readFileSync(pidFile, {encoding: 'utf8', flag: 'a+'})) || undefined
+    if (pid && alive(pid)) process.kill(pid, 'SIGKILL')
+  }
+})
+
 test('the login shell timeout stops an interactive shell that ignores SIGTERM, and what its startup files started', async () => {
   const shell = join(testDir('barkever-shell-'), 'stuck shell')
   const pidFile = `${shell}.pid`

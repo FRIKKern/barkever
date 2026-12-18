@@ -52,14 +52,28 @@ export function loginShellPath(shell = process.env.SHELL || '/bin/zsh', timeout 
       finish(undefined)
     }
     const timer = setTimeout(stop, timeout)
+    // A job the startup files left running can hold the output open after the shell exits.
+    // Once the shell has exited cleanly and its PATH frame is complete, read it without waiting on that job.
+    let exited: number | null | undefined
+    const settle = () => {
+      if (exited !== 0) return
+      const out = Buffer.concat(chunks).toString('utf8')
+      const path = out.includes(FRAME) ? pathFromShell(out) : undefined
+      if (path) finish(path)
+    }
     child.stdout.on('data', (chunk: Buffer) => {
       if (settled) return
       bytes += chunk.length
       if (bytes > MAX_OUTPUT) return stop()
       chunks.push(chunk)
+      settle()
     })
     child.stdout.on('error', stop)
     child.once('error', () => finish(undefined))
+    child.once('exit', (code) => {
+      exited = code
+      settle()
+    })
     child.once('close', (code) => finish(code === 0 ? pathFromShell(Buffer.concat(chunks).toString('utf8')) : undefined))
   })
 }
