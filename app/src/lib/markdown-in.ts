@@ -147,18 +147,12 @@ function inFence(run: Run, line: string) {
 
 // How many of the open list items, outermost first, a line carries on: it has their quote markers and is blank or
 // indented to their content after them. Also returns where the innermost of those items' content starts on the line.
-// Quote markers nest outward in, so `outer` never falls along `items` and, for one `outer`, `col` only grows: each run
-// of quote markers is found once and the items under it are binary-searched, so a line costs its own length plus a
-// logarithm, however many items are open and however many lines carry none of them.
+// Quote markers nest outward in, so `outer` never falls along `items` and, for one `outer`, `col` only grows. Every
+// item under deeper quote markers sits inside the items under fewer, so the next quote marker is looked for only past
+// the content column of the innermost item before it, as in `> 10. > 10. words` / `>     >     ~~~`, and only when the
+// line carries all of those items. Each depth's items are binary-searched and the line is walked once, so a line costs
+// its own length plus a logarithm per quote marker it carries, however many items are open.
 function kept(items: Open[], line: string) {
-  if (!items.length) return {n: 0, at: 0}
-  const top = items[items.length - 1].outer
-  const ends = [0]
-  while (ends.length <= top) {
-    const q = at(QUOTE_AT, line, ends[ends.length - 1])
-    if (!q) break
-    ends.push(ends[ends.length - 1] + q[0].length)
-  }
   const last = line.trimEnd().length
   // The first index in [lo, hi) whose item fails `ok`, for an `ok` that holds up to some index and fails after it.
   const cut = (lo: number, hi: number, ok: (o: Open) => boolean) => {
@@ -169,17 +163,23 @@ function kept(items: Open[], line: string) {
     }
     return lo
   }
-  let hi = items.length
-  for (let d = ends.length - 1; d >= 0 && hi > 0; d--) {
-    hi = cut(0, hi, (o) => o.outer <= d)
-    const lo = cut(0, hi, (o) => o.outer < d)
-    if (lo === hi) continue
-    let k = ends[d]
-    while (line[k] === ' ' || line[k] === '\t') k++
-    const n = k >= last ? hi : cut(lo, hi, (o) => o.col <= k - ends[d])
-    if (n > lo) return {n, at: Math.min(ends[d] + items[n - 1].col, line.length)}
+  let best = {n: 0, at: 0}
+  for (let d = 0, i = 0, lo = 0; lo < items.length; d++) {
+    const hi = cut(lo, items.length, (o) => o.outer <= d)
+    if (hi > lo) {
+      let k = i
+      while (line[k] === ' ' || line[k] === '\t') k++
+      const n = k >= last ? hi : cut(lo, hi, (o) => o.col <= k - i)
+      if (n > lo) best = {n, at: Math.min(i + items[n - 1].col, line.length)}
+      if (n < hi || k >= last) break
+      i += items[hi - 1].col
+    }
+    const q = at(QUOTE_AT, line, i)
+    if (!q) break
+    i += q[0].length
+    lo = hi
   }
-  return {n: 0, at: 0}
+  return best
 }
 
 // A list marker breaks into an open paragraph only when it is a bullet or `1.`/`1)` with words after it.
