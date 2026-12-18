@@ -19,7 +19,7 @@ const isSpace = (c?: string) => !c || /\s/.test(c)
 const isPunct = (c?: string) => !!c && /[\p{P}\p{S}]/u.test(c)
 
 type Cell = {node: Inline | null; raw: string; prev: Cell | null; next: Cell | null; delim?: Delim}
-type Delim = {ch: string; n: number; open: boolean; close: boolean; cell: Cell; below: Delim | null; above: Delim | null}
+type Delim = {ch: string; n: number; run: number; at: number; open: boolean; close: boolean; cell: Cell; below: Delim | null; above: Delim | null}
 
 const runAt = (s: string, i: number, c: string) => {
   let j = i
@@ -50,23 +50,30 @@ function unlink(c: Cell) {
   if (c.next) c.next.prev = c.prev
 }
 
+// CommonMark's rule of three: when either run can both open and close, the two runs pair only if their
+// lengths do not add to a multiple of three, unless both lengths are, so **2*3=6** stays bold.
+const third = (o: Delim, c: Delim) => o.ch !== '~' && (o.close || c.open) && (o.run + c.run) % 3 === 0 && (o.run % 3 !== 0 || c.run % 3 !== 0)
+
 function canMatch(o: Delim, c: Delim) {
-  return o.ch === c.ch && o.open && (o.ch !== '~' || (o.n >= 2 && c.n >= 2))
+  return o.ch === c.ch && o.open && (o.ch !== '~' || (o.n >= 2 && c.n >= 2)) && !third(o, c)
 }
 
 function emphasis(first: Delim | null) {
-  const bottom = new Map<string, Delim | null>()
+  // Each closer kind's search floor is a stack position, not a delimiter: a delimiter can be paired away
+  // after it becomes a floor, and a later search must still stop there instead of walking the whole stack.
+  const bottom = new Map<string, number>()
   let closer = first
   while (closer) {
     if (!closer.close) {
       closer = closer.above
       continue
     }
-    const stop = bottom.has(closer.ch) ? bottom.get(closer.ch) : undefined
+    const key = `${closer.ch}${closer.open ? 1 : 0}${closer.run % 3}`
+    const stop = bottom.get(key) ?? -1
     let o = closer.below
-    while (o && o !== stop && !canMatch(o, closer)) o = o.below
-    if (!o || o === stop) {
-      bottom.set(closer.ch, closer.below)
+    while (o && o.at > stop && !canMatch(o, closer)) o = o.below
+    if (!o || o.at <= stop) {
+      bottom.set(key, closer.below?.at ?? -1)
       const next: Delim | null = closer.above
       if (!closer.open) unstack(closer)
       closer = next
@@ -277,7 +284,7 @@ export function parseInline(s: string, resolve: Resolve, depth = 0): Inline[] {
     flush()
     const cell: Cell = {node: null, raw: c.repeat(n), prev: null, next: null}
     append(cell)
-    const d: Delim = {ch: c, n, cell, below: top, above: null, open: c === '_' ? left && (!right || isPunct(before)) : left, close: c === '_' ? right && (!left || isPunct(after)) : right}
+    const d: Delim = {ch: c, n, run: n, at: i, cell, below: top, above: null, open: c === '_' ? left && (!right || isPunct(before)) : left, close: c === '_' ? right && (!left || isPunct(after)) : right}
     cell.delim = d
     if (top) top.above = d
     top = d
