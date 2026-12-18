@@ -142,3 +142,18 @@ test('the mini map keeps its layout through title, body and order changes, and r
   assert.ok(!sameShape(shape, mapShape(lib, links(['a']))))
   assert.ok(!sameShape(shape, mapShape({notebooks: [], notes: [a]} as never, links())))
 })
+
+test('a notebook three deep shows, counts, and moves inside its top stack', () => {
+  const shelf = shelve([
+    {id: 'a', name: 'A', parent: null},
+    {id: 'b', name: 'B', parent: 'a'},
+    {id: 'c', name: 'C', parent: 'b'},
+    {id: 'd', name: 'D', parent: 'c'},
+  ])
+  const listed = shelf.roots.flatMap((nb) => [nb.id, ...shelf.children(nb.id).map((c) => c.id)])
+  assert.deepEqual(listed, ['a', 'b', 'c', 'd'])
+  assert.deepEqual(shelf.scope('a'), ['a', 'b', 'c', 'd'])
+  assert.deepEqual(shelf.path('d'), ['A', 'D'])
+  const deep = note('deep', [], {notebook: 'd'})
+  assert.deepEqual(visibleNotes([deep], {nb: 'a'}, shelf).notes, [deep])
+})
