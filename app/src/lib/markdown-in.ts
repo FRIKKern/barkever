@@ -24,8 +24,10 @@ const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/
 const QUOTE = /^ {0,3}> ?/
 const IMAGE = /^ {0,3}!\[((?:\\.|[^\]\\])*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)[ \t]*$/
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/
-const ITEM = /^( *)([-*+]|\d{1,9}[.)])([ \t]+|$)(.*)$/
-const TASK = /^\[([ xX])\](?:[ \t]+|$)(.*)$/
+// Lines are split on \n only, so an item's text may still hold a line separator (U+2028, U+2029), as some Mac apps
+// write a line break. The s flag lets the item's text run on through it, or the line would not read as an item at all.
+const ITEM = /^( *)([-*+]|\d{1,9}[.)])([ \t]+|$)(.*)$/s
+const TASK = /^\[([ xX])\](?:[ \t]+|$)(.*)$/s
 
 export function decodeText(bytes: Uint8Array): string | null {
   try {
