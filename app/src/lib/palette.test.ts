@@ -104,3 +104,11 @@ test('a name or title stored with decomposed accents matches the same query type
   assert.deepEqual(keys(ask('Café', {notes: [prefix, title], shelf: cafe, tags: [[`old ${decomposed.toLowerCase()}`, 1]]})), ['notebook:nb-cafe', 'note:cafe', 'note:menu', 'tag:old café', 'search'])
   assert.equal(pick(ask('café', {notes: [title], shelf: cafe, tags: []}), 'note:cafe')?.score, 12)
 })
+
+test('a straight apostrophe finds a label typeset with a curly one, and the other way round', () => {
+  assert.equal(keys(ask("today's"))[0], 'today')
+  assert.equal(keys(ask("Today's note"))[0], 'today')
+  assert.equal(pick(ask("today's note"), 'today')?.score, pick(ask('today’s note'), 'today')?.score)
+  const mums = shelve([{id: 'nb-m', name: 'Mum’s recipes', parent: null}])
+  assert.equal(keys(ask("mum's", {shelf: mums}))[0], 'notebook:nb-m')
+})

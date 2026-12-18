@@ -384,3 +384,28 @@ test('a heading that ends in # and then spaces or a line break keeps its # throu
     }
   }
 })
+
+test('a link to a note whose title holds | [ ] or a backslash keeps its target and words through export and import', () => {
+  for (const title of ['Q3 | Plans', '[Draft] Plan', 'Notes]] and more', 'C:\\temp\\', 'a\\|b']) {
+    const target = note('target', title, [])
+    const plain: Inline = {type: 'wikilink', target: title, docId: 'target', children: [text(title)]}
+    const aliased: Inline = {type: 'wikilink', target: title, docId: 'target', alias: 'see [this] | that', children: [text('see [this] | that')]}
+    const from = note('from', 'From', [{id: 'p', type: 'paragraph', content: [plain, text(' and '), aliased]}])
+    const md = toMarkdown(from, {title: titleIn(new Map([['target', target]]))})
+    const [p] = fromMarkdown(md, {fallback: '', id: counter(), resolve: (t) => (t === title ? 'target' : undefined)}).blocks
+    assert.deepEqual(
+      p.content,
+      [
+        {type: 'wikilink', target: title, docId: 'target', children: [text(title)]},
+        text(' and '),
+        {type: 'wikilink', target: title, docId: 'target', alias: 'see [this] | that', children: [text('see [this] | that')]},
+      ],
+      md,
+    )
+  }
+})
+
+test('a backslash inside [[…]] before anything but | [ ] or a backslash stays part of the title', () => {
+  const [p] = fromMarkdown('[[C:\\temp]] [[a\\*b|c]]', {fallback: '', id: counter(), resolve: () => undefined}).blocks
+  assert.deepEqual(p.content!.filter((x) => x.type === 'wikilink').map((x) => [x.target, x.alias]), [['C:\\temp', undefined], ['a\\*b', 'c']])
+})

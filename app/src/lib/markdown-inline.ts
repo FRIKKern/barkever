@@ -11,6 +11,7 @@ const MAX_DEPTH = 16
 const MAX_PARENS = 8
 const BARE = /https?:\/\/[^\s<>]+/g
 const OPAQUE = new Set(['link', 'wikilink', 'code'])
+const WIKI_ESCAPED = /^[\\|[\]]$/
 
 export const unsafeHref = (href: string) => /^\s*(javascript|vbscript|data):/i.test(href)
 
@@ -160,12 +161,22 @@ export function parseInline(s: string, resolve: Resolve, depth = 0): Inline[] {
     }
   }
 
+  // Inside [[…]] a backslash keeps a | [ ] or backslash that is part of the title (as export writes it, wikiWords in
+  // markdown-out.ts); a backslash before anything else stays as typed.
   function wikiAt(i: number) {
+    let inner = ''
+    let pipe = -1
     let j = i + 2
-    while (j < s.length && !s.startsWith(']]', j) && s[j] !== '[' && s[j] !== '\n') j++
+    for (; j < s.length && !s.startsWith(']]', j); j++) {
+      const c = s[j]
+      if (c === '[' || c === '\n') return null
+      if (c === '\\' && WIKI_ESCAPED.test(s[j + 1] ?? '')) inner += s[++j]
+      else {
+        if (c === '|' && pipe === -1) pipe = inner.length
+        inner += c
+      }
+    }
     if (!s.startsWith(']]', j)) return null
-    const inner = s.slice(i + 2, j)
-    const pipe = inner.indexOf('|')
     const target = (pipe === -1 ? inner : inner.slice(0, pipe)).trim()
     if (!target) return null
     const alias = pipe === -1 ? undefined : inner.slice(pipe + 1).trim()
