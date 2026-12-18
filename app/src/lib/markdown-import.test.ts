@@ -88,6 +88,20 @@ test('an import reads each file once, skips what is not text or not valid, and l
   )
 })
 
+test('an imported link finds its note whether the title or the link spells an accent composed or decomposed', async () => {
+  let k = 0
+  const {ready} = await readImport(
+    [file('Links.md', utf8('# Links\n\n[[Café plan]], [[Re\u0301sume\u0301]] and [[Naïve]].')), file('Cafe\u0301 plan.md', utf8('Body'))],
+    [note('cv', 'Résumé'), note('naive', 'Nai\u0308ve')],
+    () => `note-${++k}`,
+  )
+  const links = ready[0].blocks[0].content!.filter((x) => x.type === 'wikilink')
+  assert.deepEqual(
+    links.map((x) => x.docId),
+    ['note-2', 'cv', 'naive'],
+  )
+})
+
 test('script and data link targets come in as plain words', () => {
   const [p, img] = fromMarkdown('[x](javascript:alert(1)) <javascript:alert(2)> [y](data:text/html,hi) [ok](https://example.com)\n\n![pic](javascript:alert(3))', read()).blocks
   assert.deepEqual(p.content, [text('x javascript:alert(2) y '), {type: 'link', href: 'https://example.com', children: [text('ok')]} as Inline])

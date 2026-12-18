@@ -11,7 +11,8 @@ const stem = (name: string) => {
   return s === UNTITLED ? '' : s
 }
 
-const key = (title: string) => title.trim().toLowerCase()
+// Composed, so a link typed with é finds a title stored with e + U+0301 (as macOS file names often are), and the other way round.
+const key = (title: string) => title.trim().toLowerCase().normalize('NFC')
 
 export async function readImport(files: Picked[], notes: Note[], newId: () => string): Promise<{ready: Ready[]; skip: Skipped[]}> {
   const {take, skip} = sortFiles(files)

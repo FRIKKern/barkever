@@ -22,7 +22,11 @@ const STOP = new Set(
   ).split(' '),
 )
 
-export const askWords = (question: string) => [...new Set(question.toLowerCase().match(/[\p{L}\p{N}]+/gu))].filter((w) => w.length > 2 && !STOP.has(w))
+// Words run on through combining marks, as search.ts reads them, and are composed first, so a Devanagari
+// word or a decomposed accent stays one word and its length counts letters, not marks.
+const WORD = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu
+
+export const askWords = (question: string) => [...new Set(question.toLowerCase().normalize('NFC').match(WORD))].filter((w) => w.length > 2 && !STOP.has(w))
 
 export const noteText = (n: Note) => n.blocks.map(blockText).join('\n')
 

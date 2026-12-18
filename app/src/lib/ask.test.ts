@@ -62,3 +62,14 @@ test('the note character cap never cuts a surrogate pair in half', () => {
   assert.equal(asked(note).text, body)
   assert.equal(asked({...note, blocks: [{id: 'p', type: 'paragraph', text: `${body.slice(1)}🧭 more`}]}).text, `${body.slice(1)}🧭`)
 })
+
+test('question words run on through combining marks and come out composed, so marked scripts and decomposed accents still find notes', () => {
+  assert.deepEqual(askWords('किताब कहाँ है?'), ['किताब', 'कहाँ'])
+  assert.deepEqual(askWords('What did the résumé say?'), ['résumé', 'say'])
+  assert.deepEqual(askWords('Hvor ble møtet i kaféen?'), ['møtet', 'kaféen'])
+  assert.deepEqual(askWords('Hva skjedde når vi møttes?'), ['skjedde', 'møttes'])
+  const note = (id: string, title: string): Note => ({id, title, notebook: null, tags: [], blocks: [], links: [], updatedAt: '2026-01-01', rev: '', conflicts: [], gen: 0})
+  const notes = [note('book', 'किताब सूची'), note('cv', 'Résumé draft'), note('other', 'Sume notes')]
+  assert.deepEqual(pickNotes(notes, 'किताब कहाँ है?').map((n) => n.id), ['book'])
+  assert.deepEqual(pickNotes(notes, 'Where is the résumé?').map((n) => n.id), ['cv'])
+})
