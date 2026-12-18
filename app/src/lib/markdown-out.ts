@@ -119,11 +119,16 @@ export function toMarkdown(n: Note, {title, notebook}: {title: Title; notebook?:
 
 const utf8 = new TextEncoder()
 
+// Windows keeps these names for devices, with any extension after them, so a file named NUL.md or Aux.notes.md
+// in a notebook export cannot be unpacked there. A leading _ keeps the title readable and the name a plain file.
+const DEVICE = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)\s*(?:\.|$)/i
+
 function safe(t: string, bytes: Uint8Array) {
-  const cleaned = t
+  const tidy = t
     .replace(/\s*[/\\:*?"<>|\x00-\x1f\x7f]+\s*/g, ' - ')
     .replace(/[\uD800-\uDFFF]/gu, '\uFFFD')
     .replace(/^[\s.-]+|[\s-]+$/g, '')
+  const cleaned = DEVICE.test(tidy) ? `_${tidy}` : tidy
   const stem = Array.from(cleaned).slice(0, 100).join('')
   const {read} = utf8.encodeInto(stem, bytes)
   return stem.slice(0, read).trim() || 'Untitled'

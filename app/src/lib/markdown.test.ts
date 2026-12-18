@@ -218,6 +218,17 @@ test('Windows line ends, no front matter and no heading: the file name is the ti
   ])
 })
 
+test('a first heading led by up to three spaces is still the title; four spaces make it code', () => {
+  for (const lead of [' ', '  ', '   ']) {
+    const back = fromMarkdown(`${lead}# Plan\n\nWords\n`, read())
+    assert.equal(back.title, 'Plan', JSON.stringify(lead))
+    assert.deepEqual(noIds(back.blocks), [{type: 'paragraph', content: [text('Words')]}])
+  }
+  assert.equal(fromMarkdown('\n  # Plan ##\n', read()).title, 'Plan')
+  assert.equal(fromMarkdown('    # Plan\n', read()).title, 'From file')
+  assert.equal(fromMarkdown(' ## Plan\n', read()).title, 'From file')
+})
+
 test('front matter tags in every common spelling, and a heading that is not first stays in the body', () => {
   const tags = (fm: string) => fromMarkdown(`---\n${fm}\n---\nWords\n`, read()).tags
   assert.deepEqual(tags('tags: [a, "b c", #d]'), ['a', 'b c', 'd'])
@@ -287,6 +298,11 @@ test('files: Markdown and text are taken, big or other files are skipped with th
 
 test('notebook files get safe, unique names, unicode kept', () => {
   assert.deepEqual(fileNames(['Plan', 'plan', 'a/b: c?', '', '  ', 'Øl på brygga', '.hidden']), ['Plan.md', 'plan 2.md', 'a - b - c.md', 'Untitled.md', 'Untitled 2.md', 'Øl på brygga.md', 'hidden.md'])
+})
+
+test('notebook files never take a name Windows keeps for a device', () => {
+  assert.deepEqual(fileNames(['CON', 'nul', 'Aux.notes', 'com1', 'LPT9 ', 'COM¹', 'conin$', 'Prn .txt']), ['_CON.md', '_nul.md', '_Aux.notes.md', '_com1.md', '_LPT9.md', '_COM¹.md', '_conin$.md', '_Prn .txt.md'])
+  assert.deepEqual(fileNames(['Console', 'Nullable', 'Com10', 'auxiliary', 'Prn: list', 'CON', '_CON']), ['Console.md', 'Nullable.md', 'Com10.md', 'auxiliary.md', 'Prn - list.md', '_CON.md', '_CON 2.md'])
 })
 
 test('filename truncation keeps a whole supplementary character and names are unique under Unicode normalization', () => {
