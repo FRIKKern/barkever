@@ -361,7 +361,7 @@ const unquote = (v: string) => {
       return t.slice(1, -1)
     }
   }
-  return /^'.*'$/.test(t) ? t.slice(1, -1) : t
+  return /^'.*'$/.test(t) ? t.slice(1, -1).replace(/''/g, "'") : t
 }
 
 function jsonList(v: string): string[] | null {
@@ -373,8 +373,20 @@ function jsonList(v: string): string[] | null {
   }
 }
 
+// One quoted YAML string, "…" or '…' with '' for a quote, read whole: tags: "work, home" is the words work, home.
+function quotedString(v: string): string | null {
+  const t = v.trim()
+  if (/^'(?:[^']|'')*'$/.test(t)) return t.slice(1, -1).replace(/''/g, "'")
+  try {
+    const s: unknown = JSON.parse(t)
+    return typeof s === 'string' ? s : null
+  } catch {
+    return null
+  }
+}
+
 const tagWords = (v: string) =>
-  (jsonList(v) ?? v.replace(/^\[|\]$/g, '').split(','))
+  (jsonList(v) ?? (quotedString(v) ?? v.replace(/^\[|\]$/g, '')).split(','))
     .map((t) => unquote(t).replace(/^#/, ''))
     .filter(Boolean)
 
@@ -393,9 +405,19 @@ function frontTags(front: string): string[] {
   return out
 }
 
+const FRONT = /^---[ \t]*\n(?:([\s\S]*?)\n)?(?:---|\.\.\.)[ \t]*(?:\n|$)/
+// Front matter is YAML: each row a key, a list item, a comment or an indented line under one. Words between two ---
+// lines are a divider, a paragraph and a divider, as a note with no title, tags or notebook that opens with a divider exports.
+const YAML_ROW = /^(?:[ \t]|#|-(?:[ \t]|$)|[^\s:#-][^:]*:(?:[ \t]|$))/
+
+function frontOf(text: string) {
+  const m = FRONT.exec(text)
+  return m && (m[1] ?? '').split('\n').every((r) => blank(r) || YAML_ROW.test(r)) ? m : null
+}
+
 export function fromMarkdown(source: string, ctx: Read): Parsed {
   let text = source.replace(/^﻿/, '').replace(/\r\n?/g, '\n')
-  const front = /^---[ \t]*\n(?:([\s\S]*?)\n)?(?:---|\.\.\.)[ \t]*(?:\n|$)/.exec(text)
+  const front = frontOf(text)
   const tags = front ? [...new Set(frontTags(front[1] ?? ''))] : []
   if (front) text = text.slice(front[0].length)
   const lines = text.split('\n').map((l) => l.replace(/^[ \t]+/, (w) => w.replace(/\t/g, '    ')))
