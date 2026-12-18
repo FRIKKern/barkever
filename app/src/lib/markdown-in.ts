@@ -78,14 +78,18 @@ type Ctx = Read
 
 const prose = (type: string, lines: string[], ctx: Ctx, extra: Partial<Block> = {}): Block => ({id: ctx.id(), type, ...extra, content: parseInline(joinLines(lines), ctx.resolve)})
 
+function closes(line: string, mark: string) {
+  const close = FENCE.exec(line)
+  return !!close && close[1][0] === mark[0] && close[1].length >= mark.length && !line.trim().slice(close[1].length).trim()
+}
+
 function fenced(lines: string[], i: number, ctx: Ctx) {
   const [, mark, lang] = FENCE.exec(lines[i])!
   const pad = indentOf(lines[i])
   const body: string[] = []
   let j = i + 1
   for (; j < lines.length; j++) {
-    const close = FENCE.exec(lines[j])
-    if (close && close[1][0] === mark[0] && close[1].length >= mark.length && !lines[j].trim().slice(close[1].length).trim()) break
+    if (closes(lines[j], mark)) break
     body.push(lines[j].slice(Math.min(pad, indentOf(lines[j]))))
   }
   return {block: {id: ctx.id(), type: 'code', ...(lang && {lang}), value: body.join('\n')} as Block, next: j + 1}
@@ -96,17 +100,153 @@ const imageLine = (l: string) => {
   return !!m && !unsafeHref(m[2])
 }
 
-// An unmarked line carries on the quote's open paragraph, as in CommonMark, unless it starts a block of its own.
-const lazy = (l: string, last = '') => !blank(last) && !blank(l) && !opensBlock(l) && !itemOf(l) && !imageLine(l) && !l.trimStart().startsWith('|')
+// An unmarked line carries on an open paragraph, as in CommonMark, unless it starts a block of its own.
+const lazy = (l: string, run: Run) => run.open && !blank(l) && !opensBlock(l) && !itemOf(l) && !imageLine(l) && !l.trimStart().startsWith('|')
+
+// Whether the lines seen so far in a quote or list item end in an open paragraph. A heading, rule, setext underline,
+// fence (and everything inside it), indented code, empty item or blank line leaves none, so a lazy line after it starts
+// a block outside. `items` holds the list items still open, outermost first, each as the quote markers before its
+// marker and where its content starts after them. `depth` counts the quote markers around an open fence. An open fence
+// sits in every open item, as a fence line drops the items it does not carry, so inside it only the items' content
+// columns and those quote markers are stripped and a `>` in the code body never reads as a closing fence. A line that
+// does not carry every item ends the innermost, and the fence with it, as when a sibling item starts.
+type Open = {outer: number; col: number}
+type Run = {open: boolean; fence: string; depth: number; items: Open[]}
+const fresh = (): Run => ({open: false, fence: '', depth: 0, items: []})
+
+// Sticky twins of QUOTE and ITEM's marker, matched at an index so stripping a long run of markers stays linear.
+const QUOTE_AT = / {0,3}> ?/y
+const MARKER_AT = /( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|$)/y
+
+function at(re: RegExp, line: string, from: number) {
+  re.lastIndex = from
+  return re.exec(line)
+}
+
+// Strips `n` quote markers from `i` on and returns where the rest starts, or -1 when the line has fewer (its quote has ended).
+function unquoted(line: string, n: number, i = 0) {
+  for (let k = 0; k < n; k++) {
+    const q = at(QUOTE_AT, line, i)
+    if (!q) return -1
+    i += q[0].length
+  }
+  return i
+}
+
+// The rest of a line inside an open fence once its containers are stripped, or null when one of them has ended. The
+// open items are walked as `kept` walks them, so a quote marker behind an item's content column, as in
+// `>     >     code` under `> 10. > 10. ~~~`, is found where it sits.
+function inFence(run: Run, line: string) {
+  const own = run.items[run.items.length - 1]
+  if (!own) {
+    const i = unquoted(line, run.depth)
+    return i < 0 ? null : line.slice(i)
+  }
+  const {n, at: from} = kept(run.items, line)
+  if (n < run.items.length) return null
+  const i = unquoted(line, run.depth - own.outer, from)
+  return i < 0 ? null : line.slice(i)
+}
+
+// How many of the open list items, outermost first, a line carries on: it has their quote markers and is blank or
+// indented to their content after them. Also returns where the innermost of those items' content starts on the line.
+// Quote markers nest outward in, so `outer` never falls along `items` and, for one `outer`, `col` only grows. Every
+// item under deeper quote markers sits inside the items under fewer, so the next quote marker is looked for only past
+// the content column of the innermost item before it, as in `> 10. > 10. words` / `>     >     ~~~`, and only when the
+// line carries all of those items. Each depth's items are binary-searched and the line is walked once, so a line costs
+// its own length plus a logarithm per quote marker it carries, however many items are open.
+function kept(items: Open[], line: string) {
+  const last = line.trimEnd().length
+  // The first index in [lo, hi) whose item fails `ok`, for an `ok` that holds up to some index and fails after it.
+  const cut = (lo: number, hi: number, ok: (o: Open) => boolean) => {
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (ok(items[mid])) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+  let best = {n: 0, at: 0}
+  for (let d = 0, i = 0, lo = 0; lo < items.length; d++) {
+    const hi = cut(lo, items.length, (o) => o.outer <= d)
+    if (hi > lo) {
+      let k = i
+      while (line[k] === ' ' || line[k] === '\t') k++
+      const n = k >= last ? hi : cut(lo, hi, (o) => o.col <= k - i)
+      if (n > lo) best = {n, at: Math.min(i + items[n - 1].col, line.length)}
+      if (n < hi || k >= last) break
+      i += items[hi - 1].col
+    }
+    const q = at(QUOTE_AT, line, i)
+    if (!q) break
+    i += q[0].length
+    lo = hi
+  }
+  return best
+}
+
+// A list marker breaks into an open paragraph only when it is a bullet or `1.`/`1)` with words after it.
+const interrupts = (marker: string, rest: string) => !blank(rest) && (!/\d/.test(marker) || parseInt(marker.trim(), 10) === 1)
+
+function see(run: Run, line: string) {
+  if (run.fence) {
+    const l = inFence(run, line)
+    if (l !== null) {
+      if (closes(l, run.fence)) run.fence = ''
+      return
+    }
+    run.fence = ''
+  }
+  // Quote and list markers nest in any order (`> - > ## x`), so strip them in turn until neither leads. A marker
+  // followed by five or more spaces keeps all but one, as its content then starts with indented code.
+  // A new item starts with no open paragraph, so indented code right after its marker is code; a marker that cannot
+  // break into the open paragraph is just more of its words. A line that does not carry on the innermost open item
+  // leaves the paragraph only lazily, so any marker on it starts an item, as `2.` does after `1. words`.
+  // Stripping starts where the content of the innermost item the line carries on starts, so a fence, heading, rule,
+  // quote or marker there opens a block even when that item's content sits four or more columns in, as after `10. `.
+  const {n: keep, at: from} = kept(run.items, line)
+  const free = keep < run.items.length
+  const was = run.open
+  let i = keep ? from : 0
+  let depth = keep ? run.items[keep - 1].outer : 0
+  let base = keep ? from - run.items[keep - 1].col : 0
+  let col = -1
+  for (;;) {
+    const q = at(QUOTE_AT, line, i)
+    if (q) {
+      i += q[0].length
+      depth++
+      base = i
+      continue
+    }
+    const m = at(MARKER_AT, line, i)
+    if (!m || (!free && run.open && !interrupts(m[1], line.slice(i + m[0].length)))) break
+    run.open = false
+    i += m[1].length + (m[2].length > 4 ? 1 : m[2].length)
+    if (col < 0) run.items.length = keep
+    col = i - base
+    run.items.push({outer: depth, col})
+  }
+  const inner = line.slice(i)
+  const fence = FENCE.exec(inner)
+  const code = !run.open && indentOf(inner) >= 4
+  run.open = !fence && !code && !blank(inner) && !headingOf(inner) && !RULE.test(inner) && !(run.open && SETEXT.test(inner))
+  // An unmarked line that only carries the paragraph on lazily keeps the items it sits in open.
+  const top = run.items[run.items.length - 1]
+  if (col < 0 && free && !(was && run.open && depth <= top.outer)) run.items.length = keep
+  if (fence) Object.assign(run, {fence: fence[1], depth})
+}
 
 function quoted(lines: string[], i: number, ctx: Ctx) {
   const inside: string[] = []
+  const run = fresh()
   let j = i
   for (; j < lines.length; j++) {
     const l = lines[j]
     if (QUOTE.test(l)) inside.push(l.replace(QUOTE, ''))
-    else if (lazy(l, inside.at(-1))) inside.push(l)
+    else if (lazy(l, run)) inside.push(l)
     else break
+    see(run, inside[inside.length - 1])
   }
   const paras = inside.join('\n').split(/\n[ \t]*\n/).map((p) => p.split('\n')).filter((p) => p.some((l) => !blank(l)))
   return {blocks: paras.map((p) => prose('pullquote', p, ctx)), next: j}
@@ -118,6 +258,8 @@ function belongs(l: string, m: Mark) {
 
 function item(lines: string[], i: number, m: Mark, ctx: Ctx) {
   const body = [m.rest]
+  const run = fresh()
+  see(run, lines[i].slice(m.col))
   let j = i + 1
   while (j < lines.length) {
     const l = lines[j]
@@ -126,14 +268,16 @@ function item(lines: string[], i: number, m: Mark, ctx: Ctx) {
       while (k < lines.length && blank(lines[k])) k++
       if (k < lines.length && indentOf(lines[k]) >= m.col) {
         body.push(...lines.slice(j, k).map(() => ''))
+        see(run, '')
         j = k
         continue
       }
       break
     }
     if (belongs(l, m)) body.push(l.slice(Math.min(indentOf(l), m.col)))
-    else if (itemOf(l) || opensBlock(l)) break
-    else body.push(l.trim())
+    else if (run.open && !itemOf(l) && !opensBlock(l)) body.push(l.trim())
+    else break
+    see(run, body[body.length - 1])
     j++
   }
   let head = 0

@@ -144,6 +144,153 @@ test('a quote line runs on into the unmarked lines that follow it, until a blank
   ])
 })
 
+test('an unmarked line after a quoted heading, rule, fence or empty item starts its own block, not part of the quote', () => {
+  const blocks = (s: string) => fromMarkdown(s, read()).blocks.map((b) => [b.type, b.content])
+  assert.deepEqual(blocks('> ## Heading\nOutside'), [
+    ['pullquote', [text('## Heading')]],
+    ['paragraph', [text('Outside')]],
+  ])
+  for (const quote of ['> ---', '> ***', '> Title\n> ===', '> ```', '> ```\n> code', '> -', '> > # Deep']) {
+    const out = blocks(`${quote}\nOutside`)
+    assert.deepEqual(out.at(-1), ['paragraph', [text('Outside')]], JSON.stringify(quote))
+    assert.deepEqual(out.map(([type]) => type), ['pullquote', 'paragraph'], JSON.stringify(quote))
+  }
+  assert.deepEqual(blocks('> # Heading\n> words\nrun on'), [['pullquote', [text('# Heading words run on')]]])
+  assert.deepEqual(blocks('> ~~~\n> code\n> ~~~\n> words\nrun on'), [['pullquote', [text('~~~ code ~~~ words run on')]]])
+  assert.deepEqual(blocks('> - item\nrun on'), [['pullquote', [text('- item run on')]]])
+})
+
+test('an unmarked line after a list item that ends in a heading, rule or fence starts its own block after the list', () => {
+  const shape = (s: string) => JSON.parse(JSON.stringify(fromMarkdown(s, read()).blocks, (k, v) => (k === 'id' ? undefined : v)))
+  const after = {type: 'paragraph', content: [text('Outside')]}
+  assert.deepEqual(shape('- a\n  ```\n  code\nOutside'), [
+    {type: 'list', ordered: false, items: [{content: [text('a')], children: [{type: 'code', value: 'code'}]}]},
+    after,
+  ])
+  assert.deepEqual(shape('- a\n  ## Heading\nOutside'), [
+    {type: 'list', ordered: false, items: [{content: [text('a')], children: [{type: 'heading', level: 2, content: [text('Heading')]}]}]},
+    after,
+  ])
+  for (const md of ['- # Heading\nOutside', '- a\n  ---\nOutside', '- a\n  > ## Quoted\nOutside', '-\nOutside']) {
+    const out = shape(md)
+    assert.deepEqual(out.map((b: Block) => b.type), ['list', 'paragraph'], JSON.stringify(md))
+    assert.deepEqual(out[1], after, JSON.stringify(md))
+  }
+  assert.deepEqual(shape('- a\nrun on\n- [ ] b'), [{type: 'list', ordered: false, items: [{content: [text('a run on')]}]}, {type: 'list', ordered: false, task: true, items: [{content: [text('b')], checked: false}]}])
+  assert.deepEqual(shape('- [ ] # todo\nrun on'), [{type: 'list', ordered: false, task: true, items: [{content: [text('# todo run on')], checked: false}]}])
+})
+
+test('nested quote and list markers, a quote marker inside a fence and indented code all end a quote or item before a lazy line', () => {
+  const shape = (s: string) => JSON.parse(JSON.stringify(fromMarkdown(s, read()).blocks, (k, v) => (k === 'id' ? undefined : v)))
+  const after = {type: 'paragraph', content: [text('Outside')]}
+  for (const md of ['> - > ## Heading\nOutside', '- > - # Heading\nOutside', '> - > ---\nOutside', '>     code\nOutside', '> -      code\nOutside', '> > ~~~\n> > ~~~\n> >     code\nOutside']) {
+    const out = shape(md)
+    assert.deepEqual(out.at(-1), after, JSON.stringify(md))
+    assert.equal(out.filter((b: Block) => b.type === 'paragraph').length, 1, JSON.stringify(md))
+  }
+  assert.deepEqual(shape('- a\n  ~~~\n  > ~~~\n  code\nOutside'), [
+    {type: 'list', ordered: false, items: [{content: [text('a')], children: [{type: 'code', value: '> ~~~\ncode'}]}]},
+    after,
+  ])
+  assert.deepEqual(shape('> ~~~\n> > ~~~\n> code\nOutside').map((b: Block) => b.type), ['pullquote', 'paragraph'])
+  const run = (md: string) => shape(md).map((b: Block) => [b.type, b.content])
+  assert.deepEqual(run('> > ~~~\n> > ~~~\n> > words\nrun on'), [['pullquote', [text('> ~~~ > ~~~ > words run on')]]])
+  assert.deepEqual(run('> words\n>     more\nrun on'), [['pullquote', [text('words more run on')]]])
+  assert.deepEqual(run('> - > words\nrun on'), [['pullquote', [text('- > words run on')]]])
+  for (const unit of ['> - ', '- > ', '> 1. ', '> > ~~~\n']) {
+    const src = fill(unit)
+    const t = performance.now()
+    fromMarkdown(src, read())
+    assert.ok(performance.now() - t < 500, JSON.stringify(unit))
+  }
+})
+
+test('a new list item in a quote starts fresh: its indented code ends the quote and it closes a fence from the item before', () => {
+  const run = (md: string) => fromMarkdown(md, read()).blocks.map((b) => [b.type, b.content])
+  assert.deepEqual(run('> - words\n> -     code\nOutside'), [
+    ['pullquote', [text('- words -     code')]],
+    ['paragraph', [text('Outside')]],
+  ])
+  assert.deepEqual(run('> - ~~~\n> - words\nrun on'), [['pullquote', [text('- ~~~ - words run on')]]])
+  assert.deepEqual(run('> - ~~~\n>   code\n>   ~~~\n>   words\nrun on'), [['pullquote', [text('- ~~~ code ~~~ words run on')]]])
+  assert.deepEqual(run('> words\n> 2.     more\nrun on'), [['pullquote', [text('words 2.     more run on')]]])
+  for (const unit of ['> - ~~~\n', '> -     a\n']) {
+    const src = fill(unit)
+    const t = performance.now()
+    fromMarkdown(src, read())
+    assert.ok(performance.now() - t < 500, JSON.stringify(unit))
+  }
+})
+
+test('a sibling item ends the item before, and a fence opened on its continuation line ends with it', () => {
+  const run = (md: string) => fromMarkdown(md, read()).blocks.map((b) => [b.type, b.content])
+  assert.deepEqual(run('> 1. words\n> 2.     code\nOutside'), [
+    ['pullquote', [text('1. words 2.     code')]],
+    ['paragraph', [text('Outside')]],
+  ])
+  assert.deepEqual(run('> - words\n>   ~~~\n> - words\nrun on'), [['pullquote', [text('- words ~~~ - words run on')]]])
+  assert.deepEqual(run('> words\n> 2.     more\nrun on'), [['pullquote', [text('words 2.     more run on')]]])
+  assert.deepEqual(run('> 1. words\n>    2. more\nrun on'), [['pullquote', [text('1. words 2. more run on')]]])
+  assert.deepEqual(run('> - a\n>   - b\n>   ~~~\n> - c\nrun on'), [['pullquote', [text('- a - b ~~~ - c run on')]]])
+  assert.deepEqual(run('> - a\nrun on\n>   ~~~\n> - b\nrun on'), [['pullquote', [text('- a run on ~~~ - b run on')]]])
+  for (const unit of ['> - > - ', '> 1. a\n> 2.     b\n', '> - a\n>   ~~~\n']) {
+    const src = fill(unit)
+    const t = performance.now()
+    fromMarkdown(src, read())
+    assert.ok(performance.now() - t < 500, JSON.stringify(unit))
+  }
+  const deep = `${'> - '.repeat(20000)}a\n${'> '.repeat(20000)}b\n`
+  const t = performance.now()
+  fromMarkdown(deep, read())
+  assert.ok(performance.now() - t < 500, 'deep nesting')
+})
+
+test('a fence, heading or rule at the content column of an item four or more columns in still ends a quote before a lazy line', () => {
+  const run = (md: string) => fromMarkdown(md, read()).blocks.map((b) => [b.type, b.content])
+  assert.deepEqual(run('> 10. words\n>     ~~~\nOutside'), [
+    ['pullquote', [text('10. words ~~~')]],
+    ['paragraph', [text('Outside')]],
+  ])
+  for (const md of ['> 10. words\n>     # Heading\nOutside', '> 10. words\n>     ---\nOutside', '> 100. words\n>      ```\nOutside']) {
+    assert.deepEqual(run(md).at(-1), ['paragraph', [text('Outside')]], JSON.stringify(md))
+  }
+  assert.deepEqual(run('> 10. words\n>         more\nrun on'), [['pullquote', [text('10. words more run on')]]])
+})
+
+test('a quote nested in an item four or more columns in is found past that item\'s content column', () => {
+  const run = (md: string) => fromMarkdown(md, read()).blocks.map((b) => [b.type, b.content])
+  assert.deepEqual(run('> 10. > 10. words\n>     >     ~~~\nOutside'), [
+    ['pullquote', [text('10. > 10. words >     ~~~')]],
+    ['paragraph', [text('Outside')]],
+  ])
+  assert.deepEqual(run('> 10. > 10. words\n>     >         more\nrun on'), [['pullquote', [text('10. > 10. words >         more run on')]]])
+  assert.deepEqual(run('> - > - words\n>   >   ~~~\nOutside').at(-1), ['paragraph', [text('Outside')]])
+})
+
+test('a fence in a quote nested in an item four or more columns in stays open past that item\'s content column', () => {
+  const run = (md: string) => fromMarkdown(md, read()).blocks.map((b) => [b.type, b.content])
+  assert.deepEqual(run('> 10. > 10. words\n>     >     ~~~\n>     >     code\nOutside'), [
+    ['pullquote', [text('10. > 10. words >     ~~~ >     code')]],
+    ['paragraph', [text('Outside')]],
+  ])
+  assert.deepEqual(run('> 10. > 10. words\n>     >     ~~~\n>     >     code\n>     >     ~~~\n>     >     after\nOutside'), [
+    ['pullquote', [text('10. > 10. words >     ~~~ >     code >     ~~~ >     after Outside')]],
+  ])
+})
+
+test('lazy lines under thousands of open items cost no more than their own length', () => {
+  for (const src of [`${'> - '.repeat(20000)}a\n${'b\n'.repeat(20000)}`, `${'> - '.repeat(20000)}a\n${'> b\n'.repeat(20000)}`]) {
+    const ms = Math.min(
+      ...[1, 2, 3].map(() => {
+        const t = performance.now()
+        fromMarkdown(src, read())
+        return performance.now() - t
+      }),
+    )
+    assert.ok(ms < 200, `${JSON.stringify(src.slice(0, 8))} took ${ms.toFixed(0)} ms`)
+  }
+})
+
 test('marks whose search floor was paired away still parse in linear time', () => {
   const ms = (n: number) => {
     const src = '_a '.repeat(n) + '**a*b** '.repeat(n)
