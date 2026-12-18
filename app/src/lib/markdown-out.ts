@@ -1,12 +1,16 @@
-import {blockText, childrenOf, codeOf, contentOf, inlineText, itemContent, itemsOf, leafText, linkWords, nestedOf, type Block, type Inline, type Item, type Note, type Title} from './model.ts'
+import {blockText, childrenOf, codeOf, contentOf, inlineText, itemContent, itemsOf, leafText, linkId, linkWords, nestedOf, type Block, type Inline, type Item, type Note, type Title} from './model.ts'
 
 const MARKS: Record<string, [string, string]> = {strong: ['**', '**'], em: ['*', '*'], strikethrough: ['~~', '~~'], underline: ['<u>', '</u>']}
 
 const escape = (s: string) => s.replace(/[\\`*_[\]<>~]/g, '\\$&').replace(/\n/g, '\\\n')
 
-const LINE_START = /^(#{1,6}(?=\s|$)|[-+>=](?=\s|$)|-{3,}|>)/
+const LINE_START = /^(#{1,6}(?=\s|$)|[-+>=](?=\s|$)|-{2,}|={2,}|>)/
 
-const guardStart = (s: string) => (LINE_START.test(s) ? `\\${s}` : s.replace(/^(\d+)([.)])(?=\s|$)/, '$1\\$2'))
+const guardStart = (s: string) => {
+  const indent = s.slice(0, s.length - s.trimStart().length)
+  const rest = s.slice(indent.length)
+  return indent + (LINE_START.test(rest) ? `\\${rest}` : rest.replace(/^(\d+)([.)])(?=\s|$)/, '$1\\$2'))
+}
 
 function wrap(inner: string, [open, close]: [string, string]) {
   const core = inner.trim()
@@ -27,7 +31,7 @@ const dest = (href: string) => href.replace(/[\s()<>]/g, encodeURIComponent)
 
 function wikilink(x: Inline, title: Title) {
   const words = linkWords(x, title)
-  const target = title(x.docId) ?? x.target ?? words
+  const target = title(linkId(x.docId)) ?? x.target ?? words
   return words && words !== target ? `[[${target}|${words}]]` : `[[${target}]]`
 }
 

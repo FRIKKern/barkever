@@ -170,6 +170,29 @@ test('a line after a break that starts like a heading, list or number stays text
   assert.deepEqual(noIds(back.blocks[2].items), [{content: words}])
 })
 
+test('a link stored under a draft id goes out under its note’s current title and comes back linked', () => {
+  const drafted = note('d', 'Draft link', [{id: 'p', type: 'paragraph', content: [{type: 'wikilink', target: 'Pier', docId: 'drafts.pier', children: [text('Pier')]}]}])
+  const md = toMarkdown(drafted, {title})
+  assert.match(md, /^\[\[Pier walk\]\]$/m)
+  assert.deepEqual(fromMarkdown(md, read()).blocks[0].content, [{type: 'wikilink', target: 'Pier walk', docId: 'pier', children: [text('Pier walk')]}])
+})
+
+test('a line after a break that underlines like a heading or starts indented stays text in a paragraph, quote and list item', () => {
+  for (const words of ['Total\n===', 'Total\n==', 'Total\n--', 'Plan\n  # not a heading', 'Plan\n  - milk', 'Plan\n  ---', 'Plan\n   2. eggs', '  # not a heading either']) {
+    const odd = note('o', 'Odd', [
+      {id: 'p', type: 'paragraph', content: [text(words)]},
+      {id: 'q', type: 'blockquote', content: [text(words)]},
+      {id: 'l', type: 'list', items: [{content: [text(words)]}]},
+    ])
+    const kept = [text(words.replace(/^[ \t]+/gm, ''))]
+    const back = fromMarkdown(toMarkdown(odd, {title}), read())
+    assert.deepEqual(back.blocks.map((b) => b.type), ['paragraph', 'pullquote', 'list'], JSON.stringify(words))
+    assert.deepEqual(back.blocks[0].content, kept, JSON.stringify(words))
+    assert.deepEqual(back.blocks[1].content, kept, JSON.stringify(words))
+    assert.deepEqual(noIds(back.blocks[2].items), [{content: kept}], JSON.stringify(words))
+  }
+})
+
 test('an empty or untitled note goes out and comes back empty and untitled', () => {
   assert.equal(toMarkdown(note('e', '', []), {title}), '')
   const back = fromMarkdown('', read(''))
