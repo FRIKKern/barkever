@@ -6,9 +6,13 @@ export type Picked = {name: string; size: number; bytes: () => Promise<Uint8Arra
 export type Ready = {id: string; name: string; title: string; tags: string[]; blocks: Block[]}
 export type Skipped = {name: string; why: string}
 
+// Export names untitled notes Untitled.md, Untitled 2.md, Untitled 3.md (fileNames in markdown-out.ts) with no title
+// heading, so each of those names reads back as no title.
+const UNTITLED_NAME = new RegExp(`^${UNTITLED}(?: [1-9]\\d*)?$`)
+
 const stem = (name: string) => {
   const s = name.replace(/\.[^.]+$/, '').trim()
-  return s === UNTITLED ? '' : s
+  return UNTITLED_NAME.test(s) ? '' : s
 }
 
 // Composed, so a link typed with é finds a title stored with e + U+0301 (as macOS file names often are), and the other way round.

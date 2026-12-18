@@ -21,7 +21,7 @@ export const listOf = ({nb, tag, q, view}: Search): Search => ({nb, tag, q, ...(
 
 export const sameList = (a: Search, b: Search) => !a.n && a.nb === b.nb && a.tag === b.tag && a.q === b.q && (a.view === 'trash') === (b.view === 'trash')
 
-const tagKey = (t: string) => t.toLowerCase().normalize('NFC')
+export const tagKey = (t: string) => t.toLowerCase().normalize('NFC')
 
 export const sameTag = (a: string, b: string) => tagKey(a) === tagKey(b)
 
