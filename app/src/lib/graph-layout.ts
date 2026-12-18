@@ -72,7 +72,9 @@ export function wrapLabel(t: string, max: number, lines = 2): string[] {
     else (out.push(cur), (cur = w))
   }
   if (cur) out.push(cur)
-  const res = out.slice(0, lines).map((l) => (l.length > max ? `${cut(l, max - 1)}…` : l))
-  if (out.length > lines) res[lines - 1] = `${cut(res[lines - 1], max - 1)}…`
+  const end = (l: string) => `${cut(l, max - 1).trimEnd()}…`
+  const res = out.slice(0, lines).map((l) => (l.length > max ? end(l) : l))
+  // A last line that was already clipped keeps its one ellipsis; clipping it again could leave two after an emoji step-back.
+  if (out.length > lines && out[lines - 1].length <= max) res[lines - 1] = end(out[lines - 1])
   return res
 }

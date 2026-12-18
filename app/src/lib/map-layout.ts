@@ -1,6 +1,7 @@
 import {clip, LABEL, pickLabels, textWidth, type LabelBox, type Rect} from './labels.ts'
 import type {Links} from './links.ts'
 import {UNTITLED, type Library} from './model.ts'
+import {shelve, type Shelf} from './notebooks.ts'
 
 export const MAP = {dx: 156, dy: 64, padX: 24, padTop: 52, padBot: 34, gap: 56, r: 6, titlePx: 13}
 
@@ -12,11 +13,11 @@ export type NotesMap = {areas: Area[]; nodes: MapNode[]; at: Map<string, MapNode
 
 const byId = (a: {id: string}, b: {id: string}) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
-function areaName(notebook: string | null, names: Map<string, {name: string; parent: string | null}>): string {
-  const nb = notebook ? names.get(notebook) : undefined
-  if (!nb) return notebook ? 'Notebook' : 'No notebook'
-  const parent = nb.parent ? names.get(nb.parent) : undefined
-  return parent ? `${parent.name} › ${nb.name}` : nb.name
+// Named as the rest of the app names it: a deeper notebook under its top stack, and a parent loop broken as the list breaks it.
+function areaName(notebook: string | null, shelf: Shelf): string {
+  if (!notebook) return 'No notebook'
+  const path = shelf.path(notebook)
+  return path.length ? path.join(' › ') : 'Notebook'
 }
 
 function shelfPack(areas: Area[]): {W: number; H: number} {
@@ -53,14 +54,14 @@ function placeNotes(a: Area, cols: number, degree: Map<string, number>, title: (
 }
 
 export function layoutNotesMap({notes, notebooks}: Library, links: Links): NotesMap {
-  const names = new Map(notebooks.map((nb) => [nb.id, nb]))
+  const shelf = shelve(notebooks)
   const groups = new Map<string | null, string[]>()
   for (const n of [...notes].sort(byId)) groups.get(n.notebook)?.push(n.id) ?? groups.set(n.notebook, [n.id])
   const degree = new Map(notes.map((n) => [n.id, links.degree(n.id)]))
   const rank = (p: string, q: string) => degree.get(q)! - degree.get(p)! || (p < q ? -1 : 1)
   const shapes = [...groups].map(([notebook, ids]) => {
     const cols = Math.min(ids.length, Math.ceil(Math.sqrt((ids.length * MAP.dy * 2.5) / MAP.dx)))
-    const title = `${areaName(notebook, names)} ${ids.length}`
+    const title = `${areaName(notebook, shelf)} ${ids.length}`
     const inner = Math.max(cols * MAP.dx, textWidth(title, MAP.titlePx) + 4 * MAP.r)
     const area: Area = {id: notebook ?? '', notebook, title, notes: ids.sort(rank), x: 0, y: 0, w: inner + 2 * MAP.padX, h: MAP.padTop + (Math.ceil(ids.length / cols) - 1) * MAP.dy + MAP.padBot}
     return {area, cols}

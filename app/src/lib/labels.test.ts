@@ -20,3 +20,11 @@ test('a wrapped graph label never ends on half of an emoji', () => {
   }
   assert.deepEqual(wrapLabel('ab😀cd', 4), ['ab…'])
 })
+
+test('a wrapped graph label clipped at an emoji and cut short ends in one ellipsis', () => {
+  assert.deepEqual(wrapLabel('aaa ab😀cd x', 4), ['aaa', 'ab…'])
+  assert.deepEqual(wrapLabel('ab😀cd x y', 4, 1), ['ab…'])
+  assert.deepEqual(wrapLabel('abcdef x', 4, 1), ['abc…'])
+  assert.deepEqual(wrapLabel('abc de fg', 5, 1), ['abc…'])
+  for (let max = 2; max <= 8; max++) for (const l of wrapLabel('a😀😀😀😀 b😀😀😀😀 c😀😀😀😀 d', max)) assert.ok(!l.includes('……'), JSON.stringify(l))
+})
