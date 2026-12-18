@@ -57,11 +57,13 @@ function codeSpan(code: string) {
   return `${ticks}${pad}${s}${pad}${ticks}`
 }
 
-const dest = (href: string) => href.replace(/[\s()<>]/g, encodeURIComponent)
+// encodeURIComponent keeps ( and ), and an image line on import takes no bracket at all, so they go out as %28 and %29.
+const dest = (href: string) => href.replace(/[\s<>]/g, encodeURIComponent).replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29'))
 
 // Import reads a backslash before punctuation in a link address as an escape (markdown-inline.ts), so each backslash
-// in a link's address goes out doubled and comes back as one.
-const linkDest = (href: string) => dest(href).replace(/\\/g, '\\\\')
+// in a link's address goes out doubled and comes back as one. A ( or ) with no partner would end the link early or
+// leave it open, so each bracket goes out escaped and comes back as the bracket.
+const linkDest = (href: string) => href.replace(/[\\()]/g, '\\$&').replace(/[\s<>]/g, encodeURIComponent)
 
 // A title may hold | [ ] or a backslash, which import would read as the alias split, the end of the link or an escape,
 // so each is escaped as parseInline reads it back (wikiAt in markdown-inline.ts).

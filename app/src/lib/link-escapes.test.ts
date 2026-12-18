@@ -41,3 +41,19 @@ test('a link address holding backslashes comes back the same after export and im
     assert.deepEqual(fromMarkdown(md, read()).blocks[0].content, [link(href, 'go')], md)
   }
 })
+
+// An address may hold a ( or ) with no partner, which import would read as the end of the link or leave the link
+// open, so each bracket goes out escaped and the whole address, with nothing after it, comes back.
+test('a link address holding an unmatched bracket comes back the same after export and import', () => {
+  const note = (href: string): Note => ({id: 'n', title: 'T', notebook: null, tags: [], blocks: [{id: 'p', type: 'paragraph', content: [link(href, 'go'), text(' after')]}], links: [], updatedAt: '', rev: '', conflicts: [], gen: 0})
+  for (const href of ['https://example.com/q)', 'https://example.com/a)b', 'https://example.com/(a', 'https://example.com/)(', 'https://en.wikipedia.org/wiki/Boat_(ship)', 'https://example.com/a\\)b']) {
+    const md = toMarkdown(note(href), {title: titleIn(new Map())})
+    assert.deepEqual(fromMarkdown(md, read()).blocks[0].content, [link(href, 'go'), text(' after')], md)
+  }
+})
+
+test('an image address holding an unmatched bracket still goes out as an image', () => {
+  const note: Note = {id: 'n', title: 'T', notebook: null, tags: [], blocks: [{id: 'i', type: 'image', src: 'https://example.com/a)b.png'}], links: [], updatedAt: '', rev: '', conflicts: [], gen: 0}
+  const md = toMarkdown(note, {title: titleIn(new Map())})
+  assert.deepEqual(fromMarkdown(md, read()).blocks.map((b) => [b.type, (b as {src?: string}).src]), [['image', 'https://example.com/a%29b.png']], md)
+})
