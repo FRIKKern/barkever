@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {tagTally, visibleNotes, withOpenAt} from './scope.ts'
+import {sameTag, tagTally, visibleNotes, withOpenAt} from './scope.ts'
 import {shelve} from './notebooks.ts'
 import {when} from './when.ts'
 import type {Note} from './model.ts'
@@ -13,6 +13,14 @@ test('a tag matches in any case, and the list has one entry per tag, in its most
   const notes = [note('a', ['harbor']), note('b', ['Harbor']), note('c', ['harbor', 'Harbor']), note('d', ['tarn'])]
   assert.deepEqual(ids(visibleNotes(notes, {tag: 'HARBOR'}, shelf).notes).sort(), ['a', 'b', 'c'])
   assert.deepEqual(tagTally(notes), [['harbor', 3], ['tarn', 1]])
+})
+
+test('a tag spelled with composed or decomposed accents is one tag', () => {
+  const notes = [note('a', ['caf\u00e9']), note('b', ['caf\u00e9']), note('c', ['Cafe\u0301']), note('d', ['cafe'])]
+  assert.equal(sameTag('caf\u00e9', 'CAFE\u0301'), true)
+  assert.deepEqual(ids(visibleNotes(notes, {tag: 'CAF\u00c9'}, shelf).notes).sort(), ['a', 'b', 'c'])
+  assert.deepEqual(ids(visibleNotes(notes, {tag: 'cafe\u0301'}, shelf).notes).sort(), ['a', 'b', 'c'])
+  assert.deepEqual(tagTally(notes), [['caf\u00e9', 3], ['cafe', 1]])
 })
 
 test('an open note outside the window keeps its row as the window grows', () => {

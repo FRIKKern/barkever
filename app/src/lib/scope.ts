@@ -21,14 +21,16 @@ export const listOf = ({nb, tag, q, view}: Search): Search => ({nb, tag, q, ...(
 
 export const sameList = (a: Search, b: Search) => !a.n && a.nb === b.nb && a.tag === b.tag && a.q === b.q && (a.view === 'trash') === (b.view === 'trash')
 
-export const sameTag = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+const tagKey = (t: string) => t.toLowerCase().normalize('NFC')
+
+export const sameTag = (a: string, b: string) => tagKey(a) === tagKey(b)
 
 export function tagTally(notes: Note[]): [string, number][] {
   const tally = new Map<string, {notes: number; spellings: Map<string, number>}>()
   for (const n of notes) {
     const seen = new Set<string>()
     for (const t of n.tags) {
-      const key = t.toLowerCase()
+      const key = tagKey(t)
       const tag = tally.get(key) ?? {notes: 0, spellings: new Map()}
       tag.spellings.set(t, (tag.spellings.get(t) ?? 0) + 1)
       if (!seen.has(key)) tag.notes++
