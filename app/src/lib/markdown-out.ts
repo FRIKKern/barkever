@@ -59,6 +59,10 @@ function codeSpan(code: string) {
 
 const dest = (href: string) => href.replace(/[\s()<>]/g, encodeURIComponent)
 
+// Import reads a backslash before punctuation in a link address as an escape (markdown-inline.ts), so each backslash
+// in a link's address goes out doubled and comes back as one.
+const linkDest = (href: string) => dest(href).replace(/\\/g, '\\\\')
+
 // A title may hold | [ ] or a backslash, which import would read as the alias split, the end of the link or an escape,
 // so each is escaped as parseInline reads it back (wikiAt in markdown-inline.ts).
 const wikiWords = (s: string) => s.replace(/[\\|[\]]/g, '\\$&')
@@ -76,7 +80,7 @@ function one(x: Inline, title: Title): string {
   const words = own ? escape(own) : inlines(childrenOf(x), title)
   if (x.type === 'link') {
     const href = (x as {href?: unknown}).href
-    return typeof href === 'string' && href ? `[${words || escape(href)}](${dest(href)})` : words
+    return typeof href === 'string' && href ? `[${words || escape(href)}](${linkDest(href)})` : words
   }
   const mark = MARKS[x.type]
   return mark ? wrap(words, mark) : words

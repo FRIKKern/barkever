@@ -15,6 +15,11 @@ const WIKI_ESCAPED = /^[\\|[\]]$/
 
 export const unsafeHref = (href: string) => /^\s*(javascript|vbscript|data):/i.test(href)
 
+// In a link address, as in text, a backslash before ASCII punctuation keeps that character and is not part of the
+// address, so [guide](https://example.com/my\_guide) goes to my_guide and an escaped ) does not end the link.
+const escapedAt = (s: string, i: number) => s[i] === '\\' && PUNCT.test(s[i + 1] ?? '')
+const unescaped = (href: string) => href.replace(/\\([!-/:-@[-`{-~])/g, '$1')
+
 const text = (value: string): Inline => ({type: 'text', value})
 const isSpace = (c?: string) => !c || /\s/.test(c)
 const isPunct = (c?: string) => !!c && /[\p{P}\p{S}]/u.test(c)
@@ -190,17 +195,18 @@ export function parseInline(s: string, resolve: Resolve, depth = 0): Inline[] {
     const limit = Math.min(s.length, i + MAX_DEST)
     if (s[i] === '<') {
       let k = i + 1
-      while (k < limit && s[k] !== '>' && s[k] !== '\n') k++
-      return s[k] === '>' ? {href: s.slice(i + 1, k), next: k + 1} : null
+      while (k < limit && s[k] !== '>' && s[k] !== '\n') k += escapedAt(s, k) ? 2 : 1
+      return s[k] === '>' ? {href: unescaped(s.slice(i + 1, k)), next: k + 1} : null
     }
     let level = 0
     let j = i
     for (; j < limit; j++) {
       const c = s.charCodeAt(j)
-      if (c <= 32 || (c === 41 && level-- === 0)) break
-      if (c === 40 && ++level > MAX_PARENS) return null
+      if (escapedAt(s, j)) j++
+      else if (c <= 32 || (c === 41 && level-- === 0)) break
+      else if (c === 40 && ++level > MAX_PARENS) return null
     }
-    return j < limit || j === s.length ? {href: s.slice(i, j), next: j} : null
+    return j < limit || j === s.length ? {href: unescaped(s.slice(i, j)), next: j} : null
   }
 
   function linkAt(i: number) {
