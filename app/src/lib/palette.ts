@@ -29,7 +29,10 @@ const COMMANDS: Command[] = [
   {key: 'rail', label: 'Toggle rail', words: 'links backlinks graph side panel', act: 'rail'},
 ]
 
-const normalized = (title: string) => title.trim().toLowerCase().normalize('NFC').replace(/\s+/g, ' ')
+// Labels are typeset with a curly apostrophe (Today’s note) and keyboards type a straight one, so both read as one.
+const straight = (s: string) => s.replace(/[\u2018\u2019\u02bc]/g, "'")
+
+const normalized = (title: string) => straight(title.trim().toLowerCase().normalize('NFC').replace(/\s+/g, ' '))
 
 function fit(label: string, words: string, q: string, ts: string[]): number {
   const l = normalized(label)
@@ -82,7 +85,7 @@ function tags(a: Ask, q: string, ts: string[]): Pick[] {
 const best = (picks: Pick[], count: number) => picks.sort((x, y) => y.score - x.score).slice(0, count)
 
 export function rank(a: Ask): {picks: Pick[]; marks: string[]} {
-  const ts = terms(a.q)
+  const ts = terms(straight(a.q))
   if (!ts.length) return {picks: opening(a), marks: []}
   const q = ts.join(' ')
   const found = find(a.notes, a.q)

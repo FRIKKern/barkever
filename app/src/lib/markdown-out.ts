@@ -30,10 +30,14 @@ function codeSpan(s: string) {
 
 const dest = (href: string) => href.replace(/[\s()<>]/g, encodeURIComponent)
 
+// A title may hold | [ ] or a backslash, which import would read as the alias split, the end of the link or an escape,
+// so each is escaped as parseInline reads it back (wikiAt in markdown-inline.ts).
+const wikiWords = (s: string) => s.replace(/[\\|[\]]/g, '\\$&')
+
 function wikilink(x: Inline, title: Title) {
   const words = linkWords(x, title)
   const target = title(linkId(x.docId)) ?? x.target ?? words
-  return words && words !== target ? `[[${target}|${words}]]` : `[[${target}]]`
+  return words && words !== target ? `[[${wikiWords(target)}|${wikiWords(words)}]]` : `[[${wikiWords(target)}]]`
 }
 
 function one(x: Inline, title: Title): string {
