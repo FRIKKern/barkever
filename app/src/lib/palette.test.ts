@@ -111,6 +111,11 @@ test('a straight apostrophe finds a label typeset with a curly one, and the othe
   assert.equal(pick(ask("today's note"), 'today')?.score, pick(ask('today’s note'), 'today')?.score)
   const mums = shelve([{id: 'nb-m', name: 'Mum’s recipes', parent: null}])
   assert.equal(keys(ask("mum's", {shelf: mums}))[0], 'notebook:nb-m')
+  const birthday = note('mum', 'Mum\u2019s birthday', 'cake', '2026-10-01')
+  const gran = note('gran', "Gran's garden", 'roses', '2026-10-02')
+  assert.deepEqual(keys(ask("mum's birthday", {notes: [birthday, gran], shelf: shelve([]), tags: []})), ['note:mum', 'search'])
+  assert.equal(pick(ask("mum's birthday", {notes: [birthday], shelf: shelve([]), tags: []}), 'note:mum')?.score, 12)
+  assert.deepEqual(keys(ask('gran\u2019s', {notes: [birthday, gran], shelf: shelve([]), tags: []})), ['note:gran', 'search'])
 })
 
 test('a title that starts with # ranks first when typed in full, ahead of a title that starts with the words after it', () => {
