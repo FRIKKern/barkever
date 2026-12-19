@@ -152,19 +152,21 @@ function linkBare(nodes: Inline[]): Inline[] {
 }
 
 export function parseInline(s: string, resolve: Resolve, depth = 0): Inline[] {
-  const failedCode = new Set<number>()
+  // Where a run of n backticks first found no closing run of n after it. A run further on has fewer runs after it, so it
+  // finds none either; a run before it may still close, so a stray ` later in the line keeps `code` before it a code span.
+  const failedCode = new Map<number, number>()
   let noUnderline = false
 
   function codeAt(i: number) {
     const n = runAt(s, i, '`')
-    if (failedCode.has(n)) return null
+    if (i >= (failedCode.get(n) ?? Infinity)) return null
     for (let j = s.indexOf('`', i + n); j !== -1; j = s.indexOf('`', j + runAt(s, j, '`'))) {
       if (runAt(s, j, '`') !== n) continue
       const raw = s.slice(i + n, j).replace(/\n/g, ' ')
       const value = raw.length > 1 && raw.startsWith(' ') && raw.endsWith(' ') && raw.trim() ? raw.slice(1, -1) : raw
       return {value, next: j + n}
     }
-    failedCode.add(n)
+    failedCode.set(n, Math.min(i, failedCode.get(n) ?? Infinity))
     return null
   }
 
