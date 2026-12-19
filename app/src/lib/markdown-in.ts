@@ -416,11 +416,15 @@ const tagWords = (v: string) =>
     .map((t) => unquote(t).replace(/^#/, ''))
     .filter(Boolean)
 
+// YAML reads a bare ~ or null as no value (tags: null is what a script writes for a note with no tags); quoted, it is the word.
+const YAML_NULL = /^(?:~|null|Null|NULL)$/
+
 function frontTags(front: string): string[] {
   const rows = front.split('\n')
   const at = rows.findIndex((r) => /^tags\s*:/i.test(r))
   if (at === -1) return []
   const inline = rows[at].replace(/^tags\s*:/i, '').trim()
+  if (YAML_NULL.test(inline)) return []
   if (inline) return tagWords(inline)
   const out: string[] = []
   for (const r of rows.slice(at + 1)) {
