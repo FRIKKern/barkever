@@ -103,9 +103,14 @@ export function linkContext(blocks: Block[], target: string, title: Title): stri
   return b ? shownText(b, title) : ''
 }
 
+// A paragraph reads first and a list next, so a heading above them is skipped. A note whose words sit only in a
+// heading, quote or code block still shows them: No text yet would say the note is empty when it is not.
 export function snippet(n: Note, title: Title): string {
-  const b = n.blocks.find((b) => b.type === 'paragraph' && blockText(b).trim()) ?? n.blocks.map(asList).find((b) => b.type === 'list' && blockText(b).trim())
-  return b ? shownText(asList(b), title) : 'No text yet'
+  const blocks = n.blocks.map(asList)
+  const words = (b: Block) => !!blockText(b).trim()
+  const b = blocks.find((b) => b.type === 'paragraph' && words(b)) ?? blocks.find((b) => b.type === 'list' && words(b)) ?? blocks.find(words)
+  if (!b) return 'No text yet'
+  return b.type === 'code' ? codeOf(b).split('\n').find((l) => l.trim())!.trim() : shownText(b, title)
 }
 
 export function hitLine(n: Note, words: string[], title: Title): string | undefined {
