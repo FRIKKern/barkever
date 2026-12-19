@@ -28,3 +28,22 @@ test('a wrapped graph label clipped at an emoji and cut short ends in one ellips
   assert.deepEqual(wrapLabel('abc de fg', 5, 1), ['abc…'])
   for (let max = 2; max <= 8; max++) for (const l of wrapLabel('a😀😀😀😀 b😀😀😀😀 c😀😀😀😀 d', max)) assert.ok(!l.includes('……'), JSON.stringify(l))
 })
+
+test('a clipped label never ends inside a flag, a ZWJ emoji, a skin tone or an accented letter', () => {
+  const letters = (s: string) => [...new Intl.Segmenter(undefined, {granularity: 'grapheme'}).segment(s)].map((g) => g.segment)
+  const keepsLetters = (title: string, shown: string) => {
+    const kept = letters(shown.replace(/…$/, ''))
+    assert.deepEqual(kept, letters(title).slice(0, kept.length), `${JSON.stringify(shown)} breaks a character of ${JSON.stringify(title)}`)
+  }
+  const titles = ['Trip 🇳🇴🇸🇪', 'Mum 👩‍👧 day', 'Hi 👋🏽 there', 'Trip 🏔️🏔️ notes', 'Café au lait']
+  for (const title of titles) {
+    for (let max = 1; max <= title.length; max++) keepsLetters(title, clip(title, max))
+    for (let max = 2; max <= 8; max++) wrapLabel(title, max).forEach((l) => keepsLetters(title.slice(title.indexOf(l.replace(/…$/, ''))), l))
+  }
+  assert.equal(clip('Trip 🇳🇴🇸🇪', 12), 'Trip 🇳🇴…')
+  assert.equal(clip('Mum 👩‍👧 day', 8), 'Mum…')
+  assert.equal(clip('Hi 👋🏽 there', 6), 'Hi…')
+  assert.equal(clip('Café au lait', 5), 'Caf…')
+  assert.deepEqual(wrapLabel('🇳🇴🇸🇪🇩🇰', 7), ['🇳🇴…'])
+  assert.equal(clip('ab😀cd', 4), 'ab…')
+})
