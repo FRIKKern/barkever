@@ -56,14 +56,37 @@ const lastChar = (s: string) => Array.from(s.slice(-2)).at(-1)
 // Punctuation at the inner edge of a run needs a space or punctuation on its outer side for the run to open or close there.
 const flanks = (inside?: string, outside?: string) => !isPunct(inside) || !outside || space(outside) || isPunct(outside)
 
+// A run of * or ~ set right against another of the same character joins it, and Markdown judges the joined run by
+// the characters either side of it all: italic foo. then bold bar as *foo.***bar** has its *** between . and b, so the
+// italic cannot close, and bold foo then italic (bar) as **foo***(bar)* has it between o and (, so the italic cannot open.
+// So the character a run is judged by is the one past any run of its own character that the words before end with
+// (escape writes every * and ~ in words as \* and \~, so an unescaped one there is a mark's run) or after start with.
+function charBefore(s: string | undefined, c: string) {
+  if (!s) return undefined
+  let i = s.length
+  while (i > 0 && s[i - 1] === c) i--
+  if (i === s.length) return lastChar(s)
+  let k = i
+  while (k > 0 && s[k - 1] === '\\') k--
+  return (i - k) % 2 ? c : lastChar(s.slice(0, i))
+}
+
+function charAfter(s: string | undefined, c: string) {
+  if (!s) return undefined
+  let j = 0
+  while (s[j] === c) j++
+  return firstChar(s.slice(j))
+}
+
 // A mark goes round the words only, with spaces and line breaks at either end left outside, as a run of * or ~ next
 // to a space does not open or close, and a break's backslash would escape the closing run or keep the opening one shut.
+// before is what is written before the mark and after what is written after it.
 function wrap(inner: string, [open, close]: [string, string], tag?: string, {before, after}: Around = {}) {
   const from = wordsFrom(inner)
   const to = wordsTo(inner, from)
   if (from === to) return inner
   const words = inner.slice(from, to)
-  const runs = flanks(firstChar(words), from ? inner[from - 1] : before) && flanks(lastChar(words), to < inner.length ? inner[to] : after)
+  const runs = flanks(firstChar(words), from ? inner[from - 1] : charBefore(before, open[0])) && flanks(lastChar(words), to < inner.length ? inner[to] : charAfter(after, close.at(-1)!))
   const [o, c] = tag && !runs ? [`<${tag}>`, `</${tag}>`] : [open, close]
   return `${inner.slice(0, from)}${o}${words}${c}${inner.slice(to)}`
 }
@@ -149,9 +172,9 @@ function inlines(c: Inline[], title: Title): string {
   for (let i = pieces.length - 1, next: string | undefined; i >= 0; i--) {
     after[i] = next
     const {x, words, out} = pieces[i]
-    next = firstChar(out ?? wrap(words!, MARKS[x.type])) ?? next
+    next = (out ?? wrap(words!, MARKS[x.type])) || next
   }
-  return pieces.reduce((s, {x, words, out}, i) => beforeLink(s, out ?? wrap(words!, MARKS[x.type], TAGS[x.type], {before: lastChar(s), after: after[i]})), '')
+  return pieces.reduce((s, {x, words, out}, i) => beforeLink(s, out ?? wrap(words!, MARKS[x.type], TAGS[x.type], {before: s, after: after[i]})), '')
 }
 
 // A line break at the end of a block has nothing after it to break before, and Markdown reads a backslash that ends
