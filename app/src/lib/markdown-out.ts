@@ -3,7 +3,10 @@ import {blockText, childrenOf, codeOf, contentOf, inlineText, itemContent, items
 
 const MARKS: Record<string, [string, string]> = {strong: ['**', '**'], em: ['*', '*'], strikethrough: ['~~', '~~'], underline: ['<u>', '</u>']}
 
-const escape = (s: string) => s.replace(/[\\`*_[\]<>~]/g, '\\$&').replace(/\n/g, '\\\n')
+// Markdown ends a line at a carriage return as at a newline, and so does import, so a \r or \r\n (as text pasted from
+// Windows or old Mac files may hold) goes out as one line break too, not raw: raw, it would end a heading or the title
+// there and bring the rest back as a paragraph of its own.
+const escape = (s: string) => s.replace(/[\\`*_[\]<>~]/g, '\\$&').replace(/\r\n?|\n/g, '\\\n')
 
 // A leading `|` is escaped too, as import reads a line that starts with one as a table row and ends the paragraph there.
 const LINE_START = /^(#{1,6}(?=\s|$)|[-+>=](?=\s|$)|-{2,}|={2,}|>|\|)/
