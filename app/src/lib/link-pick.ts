@@ -20,8 +20,9 @@ export function linkCandidates(notes: Note[], from: string, query: string, noteb
       if (n.id === from) return []
       const title = titleMatch(n.title)
       if (!title || !ts.every((t) => title.includes(t))) return []
-      // q drops a leading #, so a title that starts with what was typed, # and all, is a prefix match too.
-      return [{n, rank: title === exact ? 0 : title.startsWith(q) || title.startsWith(exact) ? 1 : 2}]
+      // q drops a leading #, so a title that is what was typed but the # is typed whole too (as the palette ranks it), after
+      // one that holds the # itself, and a title that starts with what was typed, # and all, is a prefix match too.
+      return [{n, rank: title === exact ? 0 : title === q ? 1 : title.startsWith(q) || title.startsWith(exact) ? 2 : 3}]
     })
     .sort((a, b) => a.rank - b.rank || newest(a.n, b.n))
     .slice(0, PICKS)
