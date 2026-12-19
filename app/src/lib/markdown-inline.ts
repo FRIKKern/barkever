@@ -13,6 +13,9 @@ const MAX_PARENS = 8
 const BARE = /https?:\/\/[^\s<>\u3001-\u3003\u3008-\u301f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]+/g
 const OPAQUE = new Set(['link', 'wikilink', 'code'])
 const WIKI_ESCAPED = /^[\\|[\]]$/
+// Export writes underline as <u>, and bold, italic and strikethrough as tags where a run of * or ~ could not open or close.
+const HTML_MARKS: Record<string, string> = {u: 'underline', strong: 'strong', em: 'em', del: 'strikethrough'}
+const HTML_OPEN = /<(u|strong|em|del)>/y
 
 // A browser drops tabs and line breaks anywhere in an address and control characters before it, so java<tab>script: opens as script.
 export const unsafeHref = (href: string) => /^[\s\u0000-\u001f]*(javascript|vbscript|data):/i.test(href.replace(/[\t\n\r]/g, ''))
@@ -155,7 +158,8 @@ export function parseInline(s: string, resolve: Resolve, depth = 0): Inline[] {
   // Where a run of n backticks first found no closing run of n after it. A run further on has fewer runs after it, so it
   // finds none either; a run before it may still close, so a stray ` later in the line keeps `code` before it a code span.
   const failedCode = new Map<number, number>()
-  let noUnderline = false
+  // A tag with no closing tag after it has none after any later one either, so the search is not run again.
+  const unclosed = new Set<string>()
 
   function codeAt(i: number) {
     const n = runAt(s, i, '`')
@@ -288,14 +292,17 @@ export function parseInline(s: string, resolve: Resolve, depth = 0): Inline[] {
       i = link.next
       continue
     }
-    if (c === '<' && s.startsWith('<u>', i) && !noUnderline && depth < MAX_DEPTH) {
-      const k = s.indexOf('</u>', i + 3)
+    HTML_OPEN.lastIndex = i
+    const tag = c === '<' && depth < MAX_DEPTH ? HTML_OPEN.exec(s)?.[1] : undefined
+    if (tag && !unclosed.has(tag)) {
+      const inner = i + tag.length + 2
+      const k = s.indexOf(`</${tag}>`, inner)
       if (k !== -1) {
-        atoms([{type: 'underline', children: parseInline(s.slice(i + 3, k), resolve, depth + 1)}])
-        i = k + 4
+        atoms([{type: HTML_MARKS[tag], children: parseInline(s.slice(inner, k), resolve, depth + 1)}])
+        i = k + tag.length + 3
         continue
       }
-      noUnderline = true
+      unclosed.add(tag)
     }
     AUTOLINK.lastIndex = i
     const auto = c === '<' ? AUTOLINK.exec(s) : null
