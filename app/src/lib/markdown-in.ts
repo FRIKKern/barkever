@@ -70,7 +70,7 @@ function dropColumns(raw: string, n: number) {
 
 const blank = (l: string) => !l.trim()
 
-type Mark = {indent: number; col: number; ordered: boolean; start: number; task: boolean; checked: boolean; rest: string}
+type Mark = {indent: number; col: number; ordered: boolean; bullet: string; start: number; task: boolean; checked: boolean; rest: string}
 
 function itemOf(line: string): Mark | null {
   const m = ITEM.exec(line)
@@ -79,7 +79,7 @@ function itemOf(line: string): Mark | null {
   const ordered = /\d/.test(marker)
   const task = !ordered ? TASK.exec(body) : null
   const col = lead.length + marker.length + (gap.length > 4 || !body ? 1 : gap.length)
-  return {indent: lead.length, col, ordered, start: ordered ? parseInt(marker, 10) : 1, task: !!task, checked: !!task && task[1] !== ' ', rest: task ? task[2] : body}
+  return {indent: lead.length, col, ordered, bullet: marker.slice(-1), start: ordered ? parseInt(marker, 10) : 1, task: !!task, checked: !!task && task[1] !== ' ', rest: task ? task[2] : body}
 }
 
 const opensBlock = (l: string) => FENCE.test(l) || !!headingOf(l) || RULE.test(l) || QUOTE.test(l)
@@ -319,19 +319,22 @@ function item(lines: string[], raw: string[], i: number, m: Mark, ctx: Ctx) {
   return {it, next: j}
 }
 
+// A new bullet, or a new mark after the numbers (1. then 1)), starts a new list (CommonMark 5.3), so two lists in a row stay two.
+const sameList = (m: Mark | null, first: Mark): m is Mark => !!m && m.ordered === first.ordered && m.bullet === first.bullet && m.task === first.task && m.indent < first.col
+
 function list(lines: string[], raw: string[], i: number, first: Mark, ctx: Ctx) {
   const items: Item[] = []
   let j = i
   while (j < lines.length) {
     const m = itemOf(lines[j])
-    if (!m || m.ordered !== first.ordered || m.task !== first.task || m.indent >= first.col) break
+    if (!sameList(m, first)) break
     const {it, next} = item(lines, raw, j, m, ctx)
     items.push(it)
     j = next
     let k = j
     while (k < lines.length && blank(lines[k])) k++
     const after = k < lines.length ? itemOf(lines[k]) : null
-    if (after && after.ordered === first.ordered && after.task === first.task && after.indent < first.col) j = k
+    if (sameList(after, first)) j = k
   }
   const block: Block = {id: ctx.id(), type: 'list', ordered: first.ordered, ...(first.task && {task: true}), ...(first.ordered && first.start !== 1 && {start: first.start}), items}
   return {block, next: j}

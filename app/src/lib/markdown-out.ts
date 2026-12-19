@@ -138,10 +138,11 @@ const checked = (it: Item) => typeof it === 'object' && !Array.isArray(it) && it
 // the top repeats the last number rather than growing a tenth digit, which would read as words in the item before it.
 const MAX_NUMBER = 999_999_999
 
-function list(b: Block, title: Title): string[] {
+function list(b: Block, title: Title, other: boolean): string[] {
   const start = Number.isInteger(b.start) ? Math.min(Math.max(b.start!, 0), MAX_NUMBER) : 1
+  const bullet = other ? '*' : '-'
   return itemsOf(b).flatMap((it, i) => {
-    const marker = b.ordered ? `${Math.min(start + i, MAX_NUMBER)}. ` : b.task ? `- [${checked(it) ? 'x' : ' '}] ` : '- '
+    const marker = b.ordered ? `${Math.min(start + i, MAX_NUMBER)}${other ? ')' : '.'} ` : b.task ? `${bullet} [${checked(it) ? 'x' : ' '}] ` : `${bullet} `
     const pad = ' '.repeat(b.ordered ? marker.length : 2)
     const content = prose(itemContent(it), title)
     const [first, ...rest] = content.split('\n')
@@ -163,12 +164,12 @@ const asLines = (s: string) => (s.trim() ? s.split('\n') : [])
 // or a line break needs that # escaped as well.
 const headingWords = (s: string) => s.replace(/\\?\n/g, ' ').replace(/([^\\])#([ \t]*)$/, '$1\\#$2')
 
-function lines(b: Block, title: Title): string[] {
+function lines(b: Block, title: Title, other = false): string[] {
   if (b.type === 'heading') {
     const words = headingWords(prose(contentOf(b), title))
     return words.trim() ? [`${'#'.repeat(Math.min(6, Math.max(1, Number(b.level) || 1)))} ${words}`] : []
   }
-  if (b.type === 'list') return list(b, title)
+  if (b.type === 'list') return list(b, title, other)
   if (b.type === 'code') return fence(b)
   if (b.type === 'blockquote' || b.type === 'pullquote') return asLines(prose(contentOf(b), title)).map((l) => `> ${l}`)
   if (b.type === 'divider') return ['---']
@@ -180,12 +181,23 @@ function lines(b: Block, title: Title): string[] {
   return asLines(guardStart(escape(blockText(b))))
 }
 
-export const bodyMarkdown = (blocks: Block[], title: Title) =>
-  blocks
-    .map((b) => lines(b, title))
-    .filter((l) => l.length)
-    .map((l) => l.join('\n'))
-    .join('\n\n')
+const listKind = (b: Block) => (b.type !== 'list' ? null : b.ordered ? 'numbered' : b.task ? 'checklist' : 'bullet')
+
+// Import, as Markdown does, runs two lists of one kind into one, blank line or not, unless the second changes its bullet
+// or the mark after its numbers. So a list right after one of its kind goes out with the other mark: - then *, 1. then 1).
+export function bodyMarkdown(blocks: Block[], title: Title): string {
+  const out: string[] = []
+  let last: {kind: string | null; other: boolean} = {kind: null, other: false}
+  for (const b of blocks) {
+    const kind = listKind(b)
+    const other = !!kind && kind === last.kind && !last.other
+    const l = lines(b, title, other)
+    if (!l.length) continue
+    out.push(l.join('\n'))
+    last = {kind, other}
+  }
+  return out.join('\n\n')
+}
 
 function frontMatter(tags: string[], notebook?: string) {
   const rows = [...(tags.length ? [`tags: ${JSON.stringify(tags)}`] : []), ...(notebook ? [`notebook: ${JSON.stringify(notebook)}`] : [])]
