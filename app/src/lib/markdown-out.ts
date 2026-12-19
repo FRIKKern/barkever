@@ -1,3 +1,4 @@
+import {cut} from './labels.ts'
 import {blockText, childrenOf, codeOf, contentOf, inlineText, itemContent, itemsOf, leafText, linkId, linkWords, nestedOf, type Block, type Inline, type Item, type Note, type Title} from './model.ts'
 
 const MARKS: Record<string, [string, string]> = {strong: ['**', '**'], em: ['*', '*'], strikethrough: ['~~', '~~'], underline: ['<u>', '</u>']}
@@ -201,10 +202,13 @@ function safe(t: string, bytes: Uint8Array) {
     .replace(/\s*[/\\:*?"<>|\x00-\x1f\x7f]+\s*/g, ' - ')
     .replace(/[\uD800-\uDFFF]/gu, '\uFFFD')
     .replace(/^[\s.-]+|[\s-]+$/g, '')
+  // A cut never ends inside a character as it is drawn (cut in labels.ts): half a flag, an emoji without its skin tone or
+  // ZWJ partner, or a letter without its accent would name the file with another character. Only one character too long
+  // to fit whole is cut inside.
   const fit = (s: string) => {
     const stem = Array.from(s).slice(0, 100).join('')
     const {read} = utf8.encodeInto(stem, bytes)
-    return stem.slice(0, read).trim()
+    return (cut(s, read) || s.slice(0, read)).trim()
   }
   const stem = fit(tidy)
   return (DEVICE.test(stem) ? fit(`_${tidy}`) : stem) || 'Untitled'
