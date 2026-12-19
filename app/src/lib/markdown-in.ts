@@ -427,7 +427,9 @@ function frontTags(front: string): string[] {
   if (YAML_NULL.test(inline)) return []
   if (inline) return tagWords(inline)
   const out: string[] = []
+  // YAML lets a blank row or a comment row sit between the items, so a gap in a hand-edited list keeps the tags after it.
   for (const r of rows.slice(at + 1)) {
+    if (blank(r) || /^\s*#/.test(r)) continue
     const m = /^\s*-\s+(.*)$/.exec(r)
     if (!m) break
     out.push(...tagWords(m[1]))
