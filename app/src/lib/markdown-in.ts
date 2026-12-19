@@ -428,11 +428,13 @@ function frontTags(front: string): string[] {
   if (inline) return tagWords(inline)
   const out: string[] = []
   // YAML lets a blank row or a comment row sit between the items, so a gap in a hand-edited list keeps the tags after it.
+  // A bare - is an item with no value, as is - ~ or - null, so it holds no tag and the list goes on past it.
   for (const r of rows.slice(at + 1)) {
     if (blank(r) || /^\s*#/.test(r)) continue
-    const m = /^\s*-\s+(.*)$/.exec(r)
+    const m = /^\s*-(?:\s+(.*))?$/.exec(r)
     if (!m) break
-    out.push(...tagWords(m[1]))
+    const item = (m[1] ?? '').trim()
+    if (item && !YAML_NULL.test(item)) out.push(...tagWords(item))
   }
   return out
 }
