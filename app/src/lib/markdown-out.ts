@@ -196,11 +196,15 @@ function frontMatter(tags: string[], notebook?: string) {
 // and no title goes out as ***, which import only ever reads as a divider.
 const openingRule = (body: string) => body.replace(/^---(?=\n|$)/, '***')
 
+// Import reads a level-1 heading on the first line as the title, so a note with no title that opens with one would come
+// back titled by it, with the heading gone from its body. Underlined with ===, it reads as that heading and never as a title.
+const openingHeading = (body: string) => body.replace(/^# [ \t]*([^\n]*)/, '$1\n===')
+
 export function toMarkdown(n: Note, {title, notebook}: {title: Title; notebook?: string}): string {
   const front = frontMatter(n.tags, notebook)
   const heading = n.title.trim() ? `# ${headingWords(guardStart(escape(n.title.trim())))}` : ''
   const body = bodyMarkdown(n.blocks, title)
-  const parts = [front, heading, front || heading ? body : openingRule(body)].filter(Boolean)
+  const parts = [front, heading, heading ? body : openingHeading(front ? body : openingRule(body))].filter(Boolean)
   return parts.length ? `${parts.join('\n\n')}\n` : ''
 }
 
