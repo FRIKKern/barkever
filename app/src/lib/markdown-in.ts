@@ -430,11 +430,18 @@ const tagWords = (tags: string) => {
     .filter(Boolean)
 }
 
+// A plain value (one that opens with no quote or bracket) ends at a # that opens it or follows a space and has a space
+// or the line end after it, as YAML reads a comment: - rope # main is the tag rope, and tags: # see below leaves the
+// list under it. A # with a word right after it, as in rope, #tide, still marks a tag, and one inside a word, as C#, is the word.
+const PLAIN_COMMENT = /(?:^|[ \t]+)#(?:[ \t].*)?$/
+
+const uncommented = (v: string) => (/^["'[]/.test(v) ? v : v.replace(PLAIN_COMMENT, '').trim())
+
 function frontTags(front: string): string[] {
   const rows = front.split('\n')
   const at = rows.findIndex((r) => /^tags\s*:/i.test(r))
   if (at === -1) return []
-  const inline = rows[at].replace(/^tags\s*:/i, '').trim()
+  const inline = uncommented(rows[at].replace(/^tags\s*:/i, '').trim())
   if (YAML_NULL.test(inline)) return []
   if (inline) return tagWords(inline)
   const out: string[] = []
@@ -444,7 +451,7 @@ function frontTags(front: string): string[] {
     if (blank(r) || /^\s*#/.test(r)) continue
     const m = /^\s*-(?:\s+(.*))?$/.exec(r)
     if (!m) break
-    const item = (m[1] ?? '').trim()
+    const item = uncommented((m[1] ?? '').trim())
     if (item && !YAML_NULL.test(item)) out.push(...tagWords(item))
   }
   return out
