@@ -184,10 +184,15 @@ function prose(c: Inline[], title: Title) {
   return guardStart(s.slice(0, wordsTo(s))).replace(/(?<=\\\n)[^\n]*/g, guardStart)
 }
 
+// A backtick fence's line holds no other backtick (CommonMark 4.5), so a language holding one goes out on a ~~~ fence,
+// whose line may: after ```, the line would read as words and the closing ``` would open a code block taking in the rest
+// of the note. A space parts the tildes from the language, so one that starts with ~ is not read as part of the fence.
 function fence(b: Block) {
   const body = codeOf(b)
-  const ticks = '`'.repeat(Math.max(3, ...(body.match(/`{3,}/g) ?? []).map((r) => r.length + 1)))
-  return [`${ticks}${typeof b.lang === 'string' ? b.lang : ''}`, ...body.split('\n'), ticks]
+  const lang = typeof b.lang === 'string' ? b.lang : ''
+  const [mark, runs] = lang.includes('`') ? ['~', /~{3,}/g] : ['`', /`{3,}/g]
+  const ticks = mark.repeat(Math.max(3, ...(body.match(runs) ?? []).map((r) => r.length + 1)))
+  return [`${ticks}${mark === '~' ? ' ' : ''}${lang}`, ...body.split('\n'), ticks]
 }
 
 const checked = (it: Item) => typeof it === 'object' && !Array.isArray(it) && it.checked === true

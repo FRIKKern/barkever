@@ -20,7 +20,8 @@ export function sortFiles<F extends {name: string; size: number}>(files: F[]) {
 
 // A backtick fence's line holds no other backtick (CommonMark 4.5): ```a``b``` then words is a paragraph that opens with
 // code, as export writes code holding `` there, and reading it as a fence would turn the rest of the note into code.
-const FENCE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})[ \t]*([^`\s]*)/
+// A ~~~ fence's language may hold backticks, as export writes a language that holds one, so it is read whole.
+const FENCE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})[ \t]*(\S*)/
 const HEADING = /^ {0,3}(#{1,6})(?=[ \t]|$)/
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/
 const QUOTE = /^ {0,3}> ?/
