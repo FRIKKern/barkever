@@ -151,10 +151,15 @@ function wikilink(x: Inline, title: Title) {
 
 const STARS = new Set(['strong', 'em'])
 
+// Words inside strikethrough or underline sit between its runs of ~ or its tags, which start and end with punctuation
+// (~~, <del>, <u>), so a mark at either end of them is judged against that punctuation, not as if it opened the line:
+// bold *a* ~~*(b)*~~ as ***a* ~~*(b)*~~** has a * after ~~ that can close, and it would close the bold instead.
+const EDGES: Record<string, [string, string]> = {strikethrough: ['~~', '~~'], underline: ['<u>', '</u>']}
+
 function wordsOf(x: Inline, title: Title, shared = false): string {
   const own = leafText(x)
   if (own) return escape(own)
-  const words = inlines(childrenOf(x), title, shared)
+  const words = inlines(childrenOf(x), title, shared, EDGES[x.type])
   // escape writes every * in words as \*, so words that start with one start with a mark's run, which joins this one.
   return !shared && STARS.has(x.type) && words.startsWith('*', wordsFrom(words)) ? inlines(childrenOf(x), title, true) : words
 }
@@ -201,15 +206,15 @@ const beforeLink = (s: string, next: string) => (next.startsWith('[') && s.endsW
 // piece after one stands in for it as first written.
 type Piece = {x: Inline; words?: string; out?: string}
 
-function inlines(c: Inline[], title: Title, shared = false): string {
+function inlines(c: Inline[], title: Title, shared = false, [lead, trail]: [string?, string?] = []): string {
   const pieces: Piece[] = joined(c).map((x): Piece => (Object.hasOwn(TAGS, x.type) ? {x, words: wordsOf(x, title, shared)} : {x, out: one(x, title, shared)}))
   const after: (string | undefined)[] = []
-  for (let i = pieces.length - 1, next: string | undefined; i >= 0; i--) {
+  for (let i = pieces.length - 1, next = trail; i >= 0; i--) {
     after[i] = next
     const {x, words, out} = pieces[i]
     next = (out ?? wrap(words!, MARKS[x.type])) || next
   }
-  return pieces.reduce((s, {x, words, out}, i) => beforeLink(s, out ?? wrap(words!, MARKS[x.type], TAGS[x.type], {before: s, after: after[i], shared})), '')
+  return pieces.reduce((s, {x, words, out}, i) => beforeLink(s, out ?? wrap(words!, MARKS[x.type], TAGS[x.type], {before: (lead ?? '') + s, after: after[i], shared})), '')
 }
 
 // A line break at the end of a block has nothing after it to break before, and Markdown reads a backslash that ends
