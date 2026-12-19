@@ -390,10 +390,14 @@ const unquote = (v: string) => {
   return /^'.*'$/.test(t) ? t.slice(1, -1).replace(/''/g, "'") : t
 }
 
+// YAML reads a bare ~ or null as no value (tags: null is what a script writes for a note with no tags); quoted, it is the word.
+const YAML_NULL = /^(?:~|null|Null|NULL)$/
+
+// A [ ] list, like a block list, may hold an item with no value: JSON.stringify writes a hole or an undefined tag as null.
 function jsonList(v: string): string[] | null {
   try {
     const list: unknown = JSON.parse(v)
-    return Array.isArray(list) ? list.map(String) : null
+    return Array.isArray(list) ? list.filter((t) => t !== null).map(String) : null
   } catch {
     return null
   }
@@ -411,13 +415,14 @@ function quotedString(v: string): string | null {
   }
 }
 
-const tagWords = (v: string) =>
-  (jsonList(v) ?? (quotedString(v) ?? v.replace(/^\[|\]$/g, '')).split(','))
+// Inside [ ], a bare ~ or null item is no tag, so tags: [rope, null] is rope alone. Unbracketed, tags: null, rope is one
+// string, so null there is still a word.
+const tagWords = (v: string) => {
+  const flow = /^\[.*\]$/.test(v)
+  return (jsonList(v) ?? (quotedString(v) ?? v.replace(/^\[|\]$/g, '')).split(',').filter((t) => !(flow && YAML_NULL.test(t.trim()))))
     .map((t) => unquote(t).replace(/^#/, ''))
     .filter(Boolean)
-
-// YAML reads a bare ~ or null as no value (tags: null is what a script writes for a note with no tags); quoted, it is the word.
-const YAML_NULL = /^(?:~|null|Null|NULL)$/
+}
 
 function frontTags(front: string): string[] {
   const rows = front.split('\n')
