@@ -48,7 +48,8 @@ function wordsTo(s: string, from = 0) {
   }
 }
 
-type Around = {before?: string; after?: string}
+// shared: the words sit inside bold or italic whose run of * opened together with the other mark's, as *** (wordsOf).
+type Around = {before?: string; after?: string; shared?: boolean}
 
 const isPunct = (c?: string) => !!c && /[\p{P}\p{S}]/u.test(c)
 const firstChar = (s: string) => (s ? String.fromCodePoint(s.codePointAt(0)!) : undefined)
@@ -78,15 +79,22 @@ function charAfter(s: string | undefined, c: string) {
   return firstChar(s.slice(j))
 }
 
+// Bold that opens with italic (or italic with bold) opens with one run of ***, and once the inner mark has closed, the
+// rest of that run is still open. Markdown pairs a closing run with the nearest open one whose length suits it, so a run
+// of * set inside a word, which can close as well as open, closes that rest instead of opening its own mark: bold
+// *a* b*c* as ***a* b*c*** comes back as italic in italic with ** left over. There such a mark goes out as its tag.
+const closes = (inside?: string, outside?: string) => !!outside && !space(outside) && (!isPunct(outside) || space(inside) || isPunct(inside))
+
 // A mark goes round the words only, with spaces and line breaks at either end left outside, as a run of * or ~ next
 // to a space does not open or close, and a break's backslash would escape the closing run or keep the opening one shut.
 // before is what is written before the mark and after what is written after it.
-function wrap(inner: string, [open, close]: [string, string], tag?: string, {before, after}: Around = {}) {
+function wrap(inner: string, [open, close]: [string, string], tag?: string, {before, after, shared}: Around = {}) {
   const from = wordsFrom(inner)
   const to = wordsTo(inner, from)
   if (from === to) return inner
   const words = inner.slice(from, to)
-  const runs = flanks(firstChar(words), from ? inner[from - 1] : charBefore(before, open[0])) && flanks(lastChar(words), to < inner.length ? inner[to] : charAfter(after, close.at(-1)!))
+  const outside = from ? inner[from - 1] : charBefore(before, open[0])
+  const runs = flanks(firstChar(words), outside) && flanks(lastChar(words), to < inner.length ? inner[to] : charAfter(after, close.at(-1)!)) && !(shared && open[0] === '*' && closes(firstChar(words), outside))
   const [o, c] = tag && !runs ? [`<${tag}>`, `</${tag}>`] : [open, close]
   return `${inner.slice(0, from)}${o}${words}${c}${inner.slice(to)}`
 }
@@ -119,15 +127,20 @@ function wikilink(x: Inline, title: Title) {
   return words && words !== target ? `[[${wikiWords(target)}|${wikiWords(words)}]]` : `[[${wikiWords(target)}]]`
 }
 
-function wordsOf(x: Inline, title: Title): string {
+const STARS = new Set(['strong', 'em'])
+
+function wordsOf(x: Inline, title: Title, shared = false): string {
   const own = leafText(x)
-  return own ? escape(own) : inlines(childrenOf(x), title)
+  if (own) return escape(own)
+  const words = inlines(childrenOf(x), title, shared)
+  // escape writes every * in words as \*, so words that start with one start with a mark's run, which joins this one.
+  return !shared && STARS.has(x.type) && words.startsWith('*', wordsFrom(words)) ? inlines(childrenOf(x), title, true) : words
 }
 
-function one(x: Inline, title: Title): string {
+function one(x: Inline, title: Title, shared = false): string {
   if (x.type === 'wikilink') return wikilink(x, title)
   if (x.type === 'code') return codeSpan(codeText(x))
-  const words = wordsOf(x, title)
+  const words = wordsOf(x, title, shared)
   if (x.type === 'link') {
     const href = (x as {href?: unknown}).href
     return typeof href === 'string' && href ? `[${words || escape(href)}](${linkDest(href)})` : words
@@ -166,15 +179,15 @@ const beforeLink = (s: string, next: string) => (next.startsWith('[') && s.endsW
 // piece after one stands in for it as first written.
 type Piece = {x: Inline; words?: string; out?: string}
 
-function inlines(c: Inline[], title: Title): string {
-  const pieces: Piece[] = joined(c).map((x): Piece => (Object.hasOwn(TAGS, x.type) ? {x, words: wordsOf(x, title)} : {x, out: one(x, title)}))
+function inlines(c: Inline[], title: Title, shared = false): string {
+  const pieces: Piece[] = joined(c).map((x): Piece => (Object.hasOwn(TAGS, x.type) ? {x, words: wordsOf(x, title, shared)} : {x, out: one(x, title, shared)}))
   const after: (string | undefined)[] = []
   for (let i = pieces.length - 1, next: string | undefined; i >= 0; i--) {
     after[i] = next
     const {x, words, out} = pieces[i]
     next = (out ?? wrap(words!, MARKS[x.type])) || next
   }
-  return pieces.reduce((s, {x, words, out}, i) => beforeLink(s, out ?? wrap(words!, MARKS[x.type], TAGS[x.type], {before: s, after: after[i]})), '')
+  return pieces.reduce((s, {x, words, out}, i) => beforeLink(s, out ?? wrap(words!, MARKS[x.type], TAGS[x.type], {before: s, after: after[i], shared})), '')
 }
 
 // A line break at the end of a block has nothing after it to break before, and Markdown reads a backslash that ends
