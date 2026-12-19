@@ -9,7 +9,8 @@ const TITLE_END = /(?:\s+(?:"[^"\n]{0,512}"|'[^'\n]{0,512}'))?\s*\)/y
 const MAX_DEST = 2048
 const MAX_DEPTH = 16
 const MAX_PARENS = 8
-const BARE = /https?:\/\/[^\s<>]+/g
+// Chinese and Japanese set no space round an address, and no address holds a full-width mark, so one ends it.
+const BARE = /https?:\/\/[^\s<>\u3001-\u3003\u3008-\u301f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]+/g
 const OPAQUE = new Set(['link', 'wikilink', 'code'])
 const WIKI_ESCAPED = /^[\\|[\]]$/
 
