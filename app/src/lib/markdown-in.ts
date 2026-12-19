@@ -431,9 +431,9 @@ const COMMENTED = /^(\[.*?\]|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')[ \t]+#.*$/
 const tagWords = (tags: string) => {
   const v = /^\[.*\]$/.test(tags) || quotedString(tags) !== null ? tags : tags.replace(COMMENTED, '$1')
   const flow = /^\[.*\]$/.test(v)
-  return (jsonList(v) ?? (quotedString(v) ?? v.replace(/^\[|\]$/g, '')).split(',').filter((t) => !(flow && YAML_NULL.test(t.trim()))))
-    .map((t) => unquote(t).replace(/^#/, ''))
-    .filter(Boolean)
+  // A JSON list, as export writes, hands back each tag already read, so a tag held in quotes keeps them: unquoted again, "draft" would come back draft.
+  const words = jsonList(v)?.map((t) => t.trim()) ?? (quotedString(v) ?? v.replace(/^\[|\]$/g, '')).split(',').filter((t) => !(flow && YAML_NULL.test(t.trim()))).map(unquote)
+  return words.map((t) => t.replace(/^#/, '')).filter(Boolean)
 }
 
 // A plain value (one that opens with no quote or bracket) ends at a # that opens it or follows a space and has a space
