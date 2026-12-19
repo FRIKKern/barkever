@@ -18,9 +18,10 @@ export function typeHeld(held: string) {
 }
 
 // The bullet is optional: the Tasks board tells people to start a line with [ ] and a space (summary in board.ts).
-const TASK = /^\s*(?:[-*+]\s+)?\[([ xX])\]\s+(\S.*)$/
-const BULLET = /^\s*[-*+]\s+(\S.*)$/
-const NUMBER = /^\s*(\d{1,9})[.)]\s+(\S.*)$/
+// Lines are split at \n only, so a line can still hold a U+2028 some Mac apps paste as a break: s lets . read past it.
+const TASK = /^\s*(?:[-*+]\s+)?\[([ xX])\]\s+(\S.*)$/s
+const BULLET = /^\s*[-*+]\s+(\S.*)$/s
+const NUMBER = /^\s*(\d{1,9})[.)]\s+(\S.*)$/s
 
 type Line = {text: string; kind?: 'task' | 'bullet' | 'ordered'; start?: number; checked?: boolean}
 
