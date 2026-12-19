@@ -18,7 +18,8 @@ const stem = (name: string) => {
 
 // Composed, so a link typed with é finds a title stored with e + U+0301 (as macOS file names often are), and the other way round.
 // Straightened as search, the palette and the link picker read titles, so [[Mum's birthday]] finds Mum’s birthday.
-const key = (title: string) => straight(title.trim().toLowerCase().normalize('NFC'))
+// Each run of spaces, tabs or no-break spaces is one space, as the link picker reads it, so [[Boat plan]] finds Boat  plan.
+const key = (title: string) => straight(title.trim().replace(/\s+/g, ' ').toLowerCase().normalize('NFC'))
 
 export async function readImport(files: Picked[], notes: Note[], newId: () => string): Promise<{ready: Ready[]; skip: Skipped[]}> {
   const {take, skip} = sortFiles(files)
