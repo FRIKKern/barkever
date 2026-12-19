@@ -106,7 +106,7 @@ function emphasis(first: Delim | null) {
   }
 }
 
-const TRAILING_MARK = /[.,;:!?"'\u201d\u2019]/
+const TRAILING_MARK = /[.,;:!?"'\u201c\u201d\u2018\u2019\u00bb\u203a\u2026]/
 
 function trimUrl(url: string) {
   for (;;) {
