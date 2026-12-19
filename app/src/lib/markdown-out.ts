@@ -109,7 +109,12 @@ function joined(c: Inline[]): Inline[] {
   return out
 }
 
-const inlines = (c: Inline[], title: Title) => joined(c).map((x) => one(x, title)).join('')
+// Markdown reads a ! right before [words](address) as an image, and some apps read ![[title]] as an embed, so words
+// that end in ! just before a link would come back without it (or as a picture). Escape never writes a !, so one that
+// ends the words before a link is always bare and goes out escaped.
+const beforeLink = (s: string, next: string) => (next.startsWith('[') && s.endsWith('!') ? `${s.slice(0, -1)}\\!${next}` : s + next)
+
+const inlines = (c: Inline[], title: Title) => joined(c).map((x) => one(x, title)).reduce(beforeLink, '')
 
 // A line break at the end of a block has nothing after it to break before, and Markdown reads a backslash that ends
 // a paragraph as a backslash, so trailing breaks and spaces are left off.
