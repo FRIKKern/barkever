@@ -442,11 +442,20 @@ const PLAIN_COMMENT = /(?:^|[ \t]+)#(?:[ \t].*)?$/
 
 const uncommented = (v: string) => (/^["'[]/.test(v) ? v : v.replace(PLAIN_COMMENT, '').trim())
 
+// YAML reads a [ ] list that runs on over the indented rows under it as one list, as Prettier wraps a long one
+// (tags:, then [ on the row under it) and a hand edit may break one after a comma, so those rows join it.
+function flowRows(rows: string[], at: number, inline: string): string {
+  let i = at + 1
+  let v = !inline && /^[ \t]+\[/.test(rows[i] ?? '') ? rows[i++].trim() : inline
+  while (v.startsWith('[') && !/\][ \t]*(?:#.*)?$/.test(v) && /^[ \t]+\S/.test(rows[i] ?? '')) v += ` ${rows[i++].trim()}`
+  return v
+}
+
 function frontTags(front: string): string[] {
   const rows = front.split('\n')
   const at = rows.findIndex((r) => /^tags\s*:/i.test(r))
   if (at === -1) return []
-  const inline = uncommented(rows[at].replace(/^tags\s*:/i, '').trim())
+  const inline = flowRows(rows, at, uncommented(rows[at].replace(/^tags\s*:/i, '').trim()))
   if (YAML_NULL.test(inline)) return []
   if (inline) return tagWords(inline)
   const out: string[] = []
