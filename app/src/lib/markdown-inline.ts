@@ -113,10 +113,15 @@ function emphasis(first: Delim | null) {
 
 const TRAILING_MARK = /[.,;:!?"'\u201c\u201d\u2018\u2019\u00bb\u203a\u2026]/
 
+// A closing bracket with no partner in the address is the end of the words round it, as in (see https://example.com),
+// [https://example.com] or {https://example.com}, so it stays text; one that closes a bracket in the address stays in.
+const OPENER: Record<string, string> = {')': '(', ']': '[', '}': '{'}
+
 function trimUrl(url: string) {
   for (;;) {
     const last = url[url.length - 1]
-    const unbalanced = last === ')' && url.split('(').length < url.split(')').length
+    const open = OPENER[last]
+    const unbalanced = !!open && url.split(open).length < url.split(last).length
     if (!TRAILING_MARK.test(last) && !unbalanced) return url
     url = url.slice(0, -1)
   }
