@@ -85,6 +85,25 @@ function charAfter(s: string | undefined, c: string) {
 // *a* b*c* as ***a* b*c*** comes back as italic in italic with ** left over. There such a mark goes out as its tag.
 const closes = (inside?: string, outside?: string) => !!outside && !space(outside) && (!isPunct(outside) || space(inside) || isPunct(inside))
 
+// How many * a mark's run of * stands in once it joins the runs either side of it. escape writes every * in words as \*,
+// so an unescaped * at an edge belongs to a mark's run.
+const leadingStars = (s = '') => s.length - s.replace(/^\*+/, '').length
+
+function trailingStars(s = '') {
+  let i = s.length
+  while (i > 0 && s[i - 1] === '*') i--
+  let k = i
+  while (k > 0 && s[k - 1] === '\\') k--
+  return s.length - i - ((i - k) % 2)
+}
+
+// Markdown pairs an opening run with a closing one only if their lengths do not add to a multiple of three, unless both
+// are, wherever either run could open as well as close (the rule third reads in markdown-inline.ts). A mark's own runs
+// never break it, but joined with the run of the mark before or after it they can: bold a. then italic that opens with
+// bold (b and goes on with c goes out as **a.*****(b**c*, whose run of five cannot pair with the closing *, so the italic
+// comes back as words with stars in them. Where the joined runs would break it, the mark goes out as its tag.
+const thirds = (open: number, close: number) => (open + close) % 3 === 0 && (open % 3 !== 0 || close % 3 !== 0)
+
 // A mark goes round the words only, with spaces and line breaks at either end left outside, as a run of * or ~ next
 // to a space does not open or close, and a break's backslash would escape the closing run or keep the opening one shut.
 // before is what is written before the mark and after what is written after it.
@@ -94,7 +113,10 @@ function wrap(inner: string, [open, close]: [string, string], tag?: string, {bef
   if (from === to) return inner
   const words = inner.slice(from, to)
   const outside = from ? inner[from - 1] : charBefore(before, open[0])
-  const runs = flanks(firstChar(words), outside) && flanks(lastChar(words), to < inner.length ? inner[to] : charAfter(after, close.at(-1)!)) && !(shared && open[0] === '*' && closes(firstChar(words), outside))
+  const joinedBefore = from ? 0 : trailingStars(before)
+  const joinedAfter = to < inner.length ? 0 : leadingStars(after)
+  const thirdsBreak = open[0] === '*' && joinedBefore + joinedAfter > 0 && thirds(joinedBefore + open.length + leadingStars(words), trailingStars(words) + close.length + joinedAfter)
+  const runs = flanks(firstChar(words), outside) && flanks(lastChar(words), to < inner.length ? inner[to] : charAfter(after, close.at(-1)!)) && !(shared && open[0] === '*' && closes(firstChar(words), outside)) && !thirdsBreak
   const [o, c] = tag && !runs ? [`<${tag}>`, `</${tag}>`] : [open, close]
   return `${inner.slice(0, from)}${o}${words}${c}${inner.slice(to)}`
 }
