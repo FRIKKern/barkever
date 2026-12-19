@@ -1,3 +1,4 @@
+import {cut} from './labels.ts'
 import {blockText, type Note} from './model.ts'
 import {find, newest} from './search.ts'
 import type {EditReply, EditRequest} from './ai-edit.ts'
@@ -40,10 +41,10 @@ export function pickNotes(notes: Note[], question: string): Note[] {
     .map((h) => h.n)
 }
 
+// The cap ends before a character the cut would split as it is drawn, not only before half a surrogate pair:
+// half a flag reads as a lone letter, an emoji cut from its skin tone or ZWJ partner as another emoji, a letter without its accent.
 export function asked(n: Note): AskNote {
-  const text = noteText(n)
-  const cut = (text.codePointAt(NOTE_CHARS - 1) ?? 0) > 0xffff ? NOTE_CHARS - 1 : NOTE_CHARS
-  return {id: n.id, title: n.title, text: text.slice(0, cut)}
+  return {id: n.id, title: n.title, text: cut(noteText(n), NOTE_CHARS)}
 }
 
 export type Part = {cite: number} | {text: string}
