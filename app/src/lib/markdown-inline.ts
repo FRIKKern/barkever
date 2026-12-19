@@ -14,7 +14,8 @@ const BARE = /https?:\/\/[^\s<>\u3001-\u3003\u3008-\u301f\uff01-\uff0f\uff1a-\uf
 const OPAQUE = new Set(['link', 'wikilink', 'code'])
 const WIKI_ESCAPED = /^[\\|[\]]$/
 
-export const unsafeHref = (href: string) => /^\s*(javascript|vbscript|data):/i.test(href)
+// A browser drops tabs and line breaks anywhere in an address and control characters before it, so java<tab>script: opens as script.
+export const unsafeHref = (href: string) => /^[\s\u0000-\u001f]*(javascript|vbscript|data):/i.test(href.replace(/[\t\n\r]/g, ''))
 
 // In a link address, as in text, a backslash before ASCII punctuation keeps that character and is not part of the
 // address, so [guide](https://example.com/my\_guide) goes to my_guide and an escaped ) does not end the link.
