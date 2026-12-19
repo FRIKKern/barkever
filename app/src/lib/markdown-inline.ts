@@ -24,6 +24,11 @@ const text = (value: string): Inline => ({type: 'text', value})
 const isSpace = (c?: string) => !c || /\s/.test(c)
 const isPunct = (c?: string) => !!c && /[\p{P}\p{S}]/u.test(c)
 
+// A delimiter run is judged by the whole characters on either side, so an emoji outside the Basic Multilingual Plane
+// (🚀, 🎉) counts as the symbol it is, as ✅ does, and not as half a surrogate pair that is neither space nor punctuation.
+const charAt = (s: string, i: number) => (i < s.length ? String.fromCodePoint(s.codePointAt(i)!) : undefined)
+const charBefore = (s: string, i: number) => (i > 1 && /[\uDC00-\uDFFF]/.test(s[i - 1]) && /[\uD800-\uDBFF]/.test(s[i - 2]) ? s.slice(i - 2, i) : s[i - 1])
+
 type Cell = {node: Inline | null; raw: string; prev: Cell | null; next: Cell | null; delim?: Delim}
 type Delim = {ch: string; n: number; run: number; at: number; open: boolean; close: boolean; cell: Cell; below: Delim | null; above: Delim | null}
 
@@ -296,8 +301,8 @@ export function parseInline(s: string, resolve: Resolve, depth = 0): Inline[] {
       i += n || 1
       continue
     }
-    const before = s[i - 1]
-    const after = s[i + n]
+    const before = charBefore(s, i)
+    const after = charAt(s, i + n)
     const left = !isSpace(after) && (!isPunct(after) || isSpace(before) || isPunct(before))
     const right = !isSpace(before) && (!isPunct(before) || isSpace(after) || isPunct(after))
     flush()
