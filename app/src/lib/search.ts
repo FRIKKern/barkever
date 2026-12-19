@@ -146,8 +146,10 @@ function matcher(term: string) {
     if (!loose.has(n)) return 0
     return near.some((w) => e.titleWords.has(w)) ? TYPO_TITLE : TYPO
   }
+  // Accents and apostrophes vary apart, so a word stored decomposed and typeset with a curly apostrophe is marked too.
   const decomposed = term.normalize('NFD')
-  return {score, marks: [term, ...(decomposed === term ? [] : [decomposed]), ...curled(term), ...near]}
+  const spellings = decomposed === term ? [term] : [term, decomposed]
+  return {score, marks: [...spellings, ...spellings.flatMap(curled), ...near]}
 }
 
 export function find(notes: Note[], q: string): Found {
