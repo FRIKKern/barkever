@@ -21,3 +21,11 @@ test('a bare web address in quotes becomes a link without the closing quote', ()
 test('a quote mark inside a bare web address stays in the link', () => {
   assert.deepEqual(content("go to https://example.com/it's/here now"), [text('go to '), link("https://example.com/it's/here"), text(' now')])
 })
+
+// Norwegian and French close a quote with », German with “ or ‘, and an address can end a sentence that trails off.
+test('a bare web address in guillemets, German quotes or before an ellipsis links without the closing mark', () => {
+  assert.deepEqual(content('Les «https://example.com/guide» først.'), [text('Les «'), link('https://example.com/guide'), text('» først.')])
+  assert.deepEqual(content('le ‹https://example.com/a› ici'), [text('le ‹'), link('https://example.com/a'), text('› ici')])
+  assert.deepEqual(content('Siehe „https://example.com/a“ und ‚https://example.com/b‘.'), [text('Siehe „'), link('https://example.com/a'), text('“ und ‚'), link('https://example.com/b'), text('‘.')])
+  assert.deepEqual(content('More at https://example.com/docs…'), [text('More at '), link('https://example.com/docs'), text('…')])
+})
