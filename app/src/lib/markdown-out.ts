@@ -3,6 +3,12 @@ import {blockText, childrenOf, codeOf, contentOf, inlineText, itemContent, items
 
 const MARKS: Record<string, [string, string]> = {strong: ['**', '**'], em: ['*', '*'], strikethrough: ['~~', '~~'], underline: ['<u>', '</u>']}
 
+// A run of * or ~ opens only where the words it starts do not begin with punctuation or it follows a space or punctuation,
+// and closes the same way at the other end, as import reads it (markdown-inline.ts). So bold “「重要」” inside Chinese text,
+// italic “(bar)” right after foo or bold “Note:” right before x would come back as words with the stars in them. Where
+// the run cannot open or close, the mark goes out as the HTML tag Markdown readers know, as underline already does.
+const TAGS: Record<string, string> = {strong: 'strong', em: 'em', strikethrough: 'del'}
+
 // Markdown ends a line at a carriage return as at a newline, and so does import, so a \r or \r\n (as text pasted from
 // Windows or old Mac files may hold) goes out as one line break too, not raw: raw, it would end a heading or the title
 // there and bring the rest back as a paragraph of its own.
@@ -42,13 +48,24 @@ function wordsTo(s: string, from = 0) {
   }
 }
 
+type Around = {before?: string; after?: string}
+
+const isPunct = (c?: string) => !!c && /[\p{P}\p{S}]/u.test(c)
+const firstChar = (s: string) => (s ? String.fromCodePoint(s.codePointAt(0)!) : undefined)
+const lastChar = (s: string) => Array.from(s.slice(-2)).at(-1)
+// Punctuation at the inner edge of a run needs a space or punctuation on its outer side for the run to open or close there.
+const flanks = (inside?: string, outside?: string) => !isPunct(inside) || !outside || space(outside) || isPunct(outside)
+
 // A mark goes round the words only, with spaces and line breaks at either end left outside, as a run of * or ~ next
 // to a space does not open or close, and a break's backslash would escape the closing run or keep the opening one shut.
-function wrap(inner: string, [open, close]: [string, string]) {
+function wrap(inner: string, [open, close]: [string, string], tag?: string, {before, after}: Around = {}) {
   const from = wordsFrom(inner)
   const to = wordsTo(inner, from)
   if (from === to) return inner
-  return `${inner.slice(0, from)}${open}${inner.slice(from, to)}${close}${inner.slice(to)}`
+  const words = inner.slice(from, to)
+  const runs = flanks(firstChar(words), from ? inner[from - 1] : before) && flanks(lastChar(words), to < inner.length ? inner[to] : after)
+  const [o, c] = tag && !runs ? [`<${tag}>`, `</${tag}>`] : [open, close]
+  return `${inner.slice(0, from)}${o}${words}${c}${inner.slice(to)}`
 }
 
 // Import reads a line break in a code span as a space, and a newline here would end the line, so a code span that went
@@ -79,11 +96,15 @@ function wikilink(x: Inline, title: Title) {
   return words && words !== target ? `[[${wikiWords(target)}|${wikiWords(words)}]]` : `[[${wikiWords(target)}]]`
 }
 
+function wordsOf(x: Inline, title: Title): string {
+  const own = leafText(x)
+  return own ? escape(own) : inlines(childrenOf(x), title)
+}
+
 function one(x: Inline, title: Title): string {
   if (x.type === 'wikilink') return wikilink(x, title)
   if (x.type === 'code') return codeSpan(codeText(x))
-  const own = leafText(x)
-  const words = own ? escape(own) : inlines(childrenOf(x), title)
+  const words = wordsOf(x, title)
   if (x.type === 'link') {
     const href = (x as {href?: unknown}).href
     return typeof href === 'string' && href ? `[${words || escape(href)}](${linkDest(href)})` : words
@@ -117,7 +138,21 @@ function joined(c: Inline[]): Inline[] {
 // ends the words before a link is always bare and goes out escaped.
 const beforeLink = (s: string, next: string) => (next.startsWith('[') && s.endsWith('!') ? `${s.slice(0, -1)}\\!${next}` : s + next)
 
-const inlines = (c: Inline[], title: Title) => joined(c).map((x) => one(x, title)).reduce(beforeLink, '')
+// Whether a run of * or ~ opens and closes depends on the characters either side, so bold, italic and strikethrough are
+// written once the words before them are. Written as a run or as a tag, a mark starts with a space or punctuation, so the
+// piece after one stands in for it as first written.
+type Piece = {x: Inline; words?: string; out?: string}
+
+function inlines(c: Inline[], title: Title): string {
+  const pieces: Piece[] = joined(c).map((x): Piece => (Object.hasOwn(TAGS, x.type) ? {x, words: wordsOf(x, title)} : {x, out: one(x, title)}))
+  const after: (string | undefined)[] = []
+  for (let i = pieces.length - 1, next: string | undefined; i >= 0; i--) {
+    after[i] = next
+    const {x, words, out} = pieces[i]
+    next = firstChar(out ?? wrap(words!, MARKS[x.type])) ?? next
+  }
+  return pieces.reduce((s, {x, words, out}, i) => beforeLink(s, out ?? wrap(words!, MARKS[x.type], TAGS[x.type], {before: lastChar(s), after: after[i]})), '')
+}
 
 // A line break at the end of a block has nothing after it to break before, and Markdown reads a backslash that ends
 // a paragraph as a backslash, so trailing breaks and spaces are left off.
