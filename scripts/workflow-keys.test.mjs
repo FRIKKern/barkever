@@ -241,15 +241,15 @@ const e2eReaders = (files) =>
   }).sort();
 const fromMain = (github) => Function("github", `return ${GATE.slice(3, -2).replaceAll("==", "===")}`)(github);
 
-test("only ci's e2e, j10 and the mac-bridge workflow's mac-bridge jobs name an e2e credential, and they reach them through the e2e environment", () => {
+test("only ci's e2e, j10 and the mac-bridge workflow's mac-bridge jobs name an e2e credential, and they reach them through the environment the gate names", () => {
   assert.deepEqual(e2eReaders(here.files), ["ci.yml e2e", "j10.yml j10", "mac-bridge.yml mac-bridge"]);
   const ci = load(here.files["ci.yml"]);
   const { "e2e-gate": gate, e2e } = ci.jobs;
-  assert.equal(e2e.environment, "e2e");
+  assert.equal(e2e.environment, "${{ needs.e2e-gate.outputs.environment }}");
   assert.equal(e2e.needs, "e2e-gate");
   assert.equal(e2e.if, "needs.e2e-gate.outputs.run == 'true'");
   assert.deepEqual(e2e.permissions, { contents: "read" });
-  assert.deepEqual(e2e.concurrency, { group: "e2e-main", "cancel-in-progress": false });
+  assert.deepEqual(e2e.concurrency, { group: "${{ github.event.pull_request.number && format('e2e-pr-{0}', github.event.pull_request.number) || 'e2e-main' }}", "cancel-in-progress": false });
   assert.deepEqual(ci.concurrency, { group: "ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}", "cancel-in-progress": "${{ github.ref != 'refs/heads/main' }}" });
   assert.doesNotMatch(here.files["ci.yml"], /ref_name/);
   assert.deepEqual(e2e.env, { BARKPARK_URL: "https://guerrilla.barkpark.cloud", BARKPARK_WORKSPACE: "barkever-test", BARKPARK_PROJECT: "default" });
@@ -258,20 +258,74 @@ test("only ci's e2e, j10 and the mac-bridge workflow's mac-bridge jobs name an e
   assert.equal(JSON.stringify(gate).includes("secrets"), false);
 });
 
-test("no pull request reaches e2e: the gate opens only for main in this repo, and ci has no trigger that runs a PR on main's ref", () => {
+const PR_GATE = "${{ vars.E2E_ON_PRS == 'true' && github.repository == 'FRIKKern/barkever' && github.event.pull_request.head.repo.full_name == 'FRIKKern/barkever' }}";
+const fromPr = (vars, github) => Function("vars", "github", `return ${PR_GATE.slice(3, -2).replaceAll("==", "===").replaceAll("github.event.pull_request.head", "github.event?.pull_request?.head")}`)(vars, github);
+
+function gate(changes, env) {
+  const dir = mkdtempSync(join(tmpdir(), "e2e-gate-"));
+  try {
+    const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-C", dir, ...args], { stdio: "pipe" });
+    git("init", "-q");
+    git("commit", "-q", "--allow-empty", "-m", "base");
+    for (const path of changes) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true });
+      writeFileSync(join(dir, path), "x");
+    }
+    git("add", "-A");
+    git("commit", "-q", "--allow-empty", "-m", "pr");
+    const [output, summary] = [join(dir, ".out"), join(dir, ".summary")];
+    writeFileSync(output, "");
+    writeFileSync(summary, "");
+    const [step] = load(here.files["ci.yml"]).jobs["e2e-gate"].steps.filter((s) => s.id === "gate");
+    const r = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run], { cwd: dir, env: { PATH: process.env.PATH, REF: "refs/pull/7/merge", GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary, ...env }, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return { out: readFileSync(output, "utf8"), summary: readFileSync(summary, "utf8") };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a pull request reaches e2e only from this repo, only once vars.E2E_ON_PRS is true, and only in the e2e-pr environment; main keeps the e2e environment", () => {
   const ci = load(here.files["ci.yml"]);
   assert.deepEqual(Object.keys(ci.on), ["push", "pull_request", "workflow_dispatch", "schedule"]);
+  assert.equal(ci.on.pull_request, null, "a plain pull_request trigger: forks get no secrets, and pull_request_target never appears");
   assert.deepEqual(ci.on.push, { branches: ["main", "staging"] });
   assert.deepEqual(ci.on.schedule, [{ cron: "17 2 * * *" }]);
-  const [step] = ci.jobs["e2e-gate"].steps;
+  const steps = ci.jobs["e2e-gate"].steps;
+  const step = steps.find((s) => s.id === "gate");
+  assert.equal(steps.indexOf(step), steps.length - 1);
+  assert.deepEqual(steps[0].with, { "fetch-depth": 2, "persist-credentials": false });
   assert.equal(ci.jobs["e2e-gate"].outputs.run, `\${{ steps.${step.id}.outputs.run }}`);
+  assert.equal(ci.jobs["e2e-gate"].outputs.environment, `\${{ steps.${step.id}.outputs.environment }}`);
   assert.equal(step.env.FROM_MAIN, GATE);
-  assert.equal(step.run.split("run=true").length, 2);
-  assert.match(step.run, /^if \[\[ "\$FROM_MAIN" == true \]\]; then\n {2}echo "run=true" >> "\$GITHUB_OUTPUT"\nelse\n {2}echo "e2e skipped: [^"]*" \| tee -a "\$GITHUB_STEP_SUMMARY"\nfi\n$/);
+  assert.equal(step.env.FROM_PR, PR_GATE);
+  assert.equal(step.run.split("run=true").length, 3);
+  assert.deepEqual([...step.run.matchAll(/environment=([\w-]+)/g)].map((m) => m[1]), ["e2e", "e2e-pr"]);
   const repository = "FRIKKern/barkever";
   assert.equal(fromMain({ repository, ref: "refs/heads/main" }), true);
   for (const github of [{ repository, ref: "refs/pull/12/merge" }, { repository, ref: "refs/heads/staging" }, { repository, ref: "refs/tags/v1.0.0" }, { repository: "someone/barkever", ref: "refs/heads/main" }])
     assert.equal(fromMain(github), false, JSON.stringify(github));
+  const pr = (full_name) => ({ repository, ref: "refs/pull/12/merge", event: { pull_request: { head: { repo: { full_name } } } } });
+  assert.equal(fromPr({ E2E_ON_PRS: "true" }, pr(repository)), true);
+  assert.equal(fromPr({ E2E_ON_PRS: "true" }, pr("someone/barkever")), false, "a fork's pull request never reaches e2e-pr");
+  assert.equal(fromPr({ E2E_ON_PRS: "true" }, { ...pr("someone/barkever"), repository: "someone/barkever" }), false, "a fork's own CI never opens the gate");
+  assert.equal(fromPr({}, pr(repository)), false, "off until the variable is set");
+  assert.equal(fromPr({ E2E_ON_PRS: "true" }, { repository, ref: "refs/heads/staging", event: {} }), false, "a push is not a pull request");
+});
+
+test("the gate's own script: main gets e2e, a pull request that touches the app gets e2e-pr, docs-only and mac-only pull requests skip with a summary line", () => {
+  const runs = (out) => [/run=true/.test(out), out.match(/environment=(.*)/)?.[1]];
+  assert.deepEqual(runs(gate([], { FROM_MAIN: "true", FROM_PR: "false" }).out), [true, "e2e"]);
+  for (const changes of [["app/src/lib/model.ts"], ["pnpm-lock.yaml"], ["contracts/barkpark/note.json"], ["mac/src/ai/model-test-network.cjs"], ["docs/x.md", ".github/workflows/ci.yml"], ["scripts/no-browser.mjs"]])
+    assert.deepEqual(runs(gate(changes, { FROM_MAIN: "false", FROM_PR: "true" }).out), [true, "e2e-pr"], changes.join(" "));
+  for (const changes of [["docs/x.md"], ["README.md", "app/README.md"], ["mac/src/main.ts"], ["spikes/a.ts", "reference/b.txt"]]) {
+    const r = gate(changes, { FROM_MAIN: "false", FROM_PR: "true" });
+    assert.deepEqual(runs(r.out), [false, undefined], changes.join(" "));
+    assert.match(r.summary, /^e2e skipped: this pull request changes only /);
+  }
+  const off = gate(["app/src/lib/model.ts"], { FROM_MAIN: "false", FROM_PR: "false" });
+  assert.deepEqual(runs(off.out), [false, undefined]);
+  assert.match(off.summary, /^e2e skipped: .*this run is on refs\/pull\/7\/merge$/m);
 });
 
 test("e2e fails on a missing secret, names a unique dataset, refuses unless production is refused, then deletes the dataset whatever happened", () => {
