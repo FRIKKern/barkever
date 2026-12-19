@@ -152,6 +152,11 @@ function list(b: Block, title: Title): string[] {
   })
 }
 
+// Import reads an image from its own line only, so a line break in alt text (pasted from another app, or as a \r or \r\n
+// from Windows or old Mac files) would split it there and bring the image back as a link. A break, with the spaces
+// and any blank lines round it, goes out as one space, as in a heading or a code span.
+const altText = (alt: unknown) => escape(typeof alt === 'string' ? alt.replace(/\s*[\r\n]\s*/g, ' ') : '')
+
 const asLines = (s: string) => (s.trim() ? s.split('\n') : [])
 
 // Import trims a heading line before it looks for a closing # run, so a heading that ends in # and then spaces
@@ -169,7 +174,7 @@ function lines(b: Block, title: Title): string[] {
   if (b.type === 'divider') return ['---']
   if (b.type === 'image') {
     const {src, alt} = b as {src?: unknown; alt?: unknown}
-    return typeof src === 'string' && src ? [`![${escape(typeof alt === 'string' ? alt : '')}](${dest(src)})`] : []
+    return typeof src === 'string' && src ? [`![${altText(alt)}](${dest(src)})`] : []
   }
   if (b.type === 'paragraph') return asLines(prose(contentOf(b), title))
   return asLines(guardStart(escape(blockText(b))))
