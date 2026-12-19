@@ -17,7 +17,7 @@ const NOTES_SHOWN = 8
 const PLACES_SHOWN = 5
 const RECENTS_SHOWN = 5
 const KIND_ORDER: Record<Kind, number> = {command: 0, notebook: 1, tag: 2, note: 3}
-const WORD = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu
+const IN_WORD = /[\p{L}\p{N}\p{M}]$/u
 
 type Command = {key: string; label: string; words: string; to?: Search; act?: Act}
 const COMMANDS: Command[] = [
@@ -31,12 +31,17 @@ const COMMANDS: Command[] = [
 
 const normalized = (title: string) => straight(title.trim().toLowerCase().normalize('NFC').replace(/\s+/g, ' '))
 
+const startsAWord = (text: string, t: string) => {
+  for (let i = text.indexOf(t); i >= 0; i = text.indexOf(t, i + 1)) if (!IN_WORD.test(text.slice(Math.max(0, i - 2), i))) return true
+  return false
+}
+
 function fit(label: string, words: string, qs: string[], ts: string[]): number {
   const l = normalized(label)
   if (qs.includes(l)) return EXACT
   if (qs.some((q) => l.startsWith(q))) return PREFIX
-  const ws = `${l} ${words}`.match(WORD) ?? []
-  return ts.every((t) => ws.some((w) => w.startsWith(t))) ? WORDS : 0
+  const text = `${l} ${words}`
+  return ts.every((t) => startsAWord(text, t)) ? WORDS : 0
 }
 
 function tier(n: Note, qs: string[], ts: string[]): number {
