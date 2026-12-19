@@ -417,7 +417,13 @@ function quotedString(v: string): string | null {
 
 // Inside [ ], a bare ~ or null item is no tag, so tags: [rope, null] is rope alone. Unbracketed, tags: null, rope is one
 // string, so null there is still a word.
-const tagWords = (v: string) => {
+// YAML ends a value at a # after a space, so a comment after a closed [ ] list or quoted string is no part of the tags:
+// tags: [rope, tide] # from Obsidian is rope and tide. A value that is one list or string whole, as ["a] #b"], has no
+// comment, and unclosed, as in tags: rope, #tide, a # still marks a tag.
+const COMMENTED = /^(\[.*?\]|"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')[ \t]+#.*$/
+
+const tagWords = (tags: string) => {
+  const v = /^\[.*\]$/.test(tags) || quotedString(tags) !== null ? tags : tags.replace(COMMENTED, '$1')
   const flow = /^\[.*\]$/.test(v)
   return (jsonList(v) ?? (quotedString(v) ?? v.replace(/^\[|\]$/g, '')).split(',').filter((t) => !(flow && YAML_NULL.test(t.trim()))))
     .map((t) => unquote(t).replace(/^#/, ''))
