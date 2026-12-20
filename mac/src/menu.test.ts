@@ -108,7 +108,7 @@ test('the app menu checks for updates and offers a restart only once a build is 
     const submenu = setMenu.mock.calls.at(-1)?.arguments[0].find((item) => item.role === 'appMenu')?.submenu
     assert(Array.isArray(submenu))
     const action = submenu[1]
-    return {label: action.label, enabled: action.enabled, click: () => Reflect.apply(action.click!, null, [])}
+    return {label: action.label, enabled: action.enabled, status: submenu[2].label, click: () => Reflect.apply(action.click!, null, [])}
   }
   const disabled = render({status: 'disabled'})
   assert.equal(disabled.label, 'Check for Updates…')
@@ -119,6 +119,10 @@ test('the app menu checks for updates and offers a restart only once a build is 
   idle.click()
   assert.equal(check.mock.callCount(), 1)
   assert.equal(install.mock.callCount(), 0)
+  assert.equal(render({status: 'error', reason: 'transfer'}).enabled, true)
+  const timeout = render({status: 'error', reason: 'restart-required'})
+  assert.equal(timeout.enabled, false)
+  assert.equal(timeout.status, 'Update timed out. Quit and reopen Barkever to try again.')
   const ready = render({status: 'ready', version: '1.2.0'})
   assert.equal(ready.label, 'Restart to Update to 1.2.0…')
   ready.click()

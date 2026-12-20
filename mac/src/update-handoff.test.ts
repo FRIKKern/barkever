@@ -43,7 +43,7 @@ function fixtureIdentity(archives: Buffer[]) {
 
 type Swap = (path: string, older: Buffer, t: TestContext) => void
 
-async function handoff(t: TestContext, swap?: Swap | 'early success', reason: 'integrity' | 'transfer' = 'integrity') {
+async function handoff(t: TestContext, swap?: Swap | 'early success', reason: 'integrity' | 'transfer' | 'restart-required' = 'integrity') {
   const root = mkdtempSync(join(tmpdir(), 'barkever-handoff-'))
   t.after(() => rmSync(root, {recursive: true, force: true}))
   const temp = join(root, 'downloads')
@@ -61,7 +61,7 @@ async function handoff(t: TestContext, swap?: Swap | 'early success', reason: 'i
   const feed = 'https://updates.example.invalid/update.json'
   const sha256 = hash('sha256', original)
   const localFetch = globalThis.fetch
-  t.mock.method(globalThis, 'fetch', async (url: URL) => url.href === feed
+  const remote = t.mock.method(globalThis, 'fetch', async (url: URL) => url.href === feed
     ? Response.json({version, url: './Barkever.zip', sha256})
     : new Response(new Uint8Array(original)))
 
@@ -104,6 +104,12 @@ async function handoff(t: TestContext, swap?: Swap | 'early success', reason: 'i
   const result = await updater.check()
   assert.ok(transfer, 'the real ZIP and plist checks must pass before substitution')
   await transfer
+  if (reason === 'restart-required') {
+    native.emit('update-downloaded')
+    const retries = [await updater.check(), await updater.check()]
+    assert.equal(remote.mock.callCount(), 2, 'only the original manifest and ZIP should be requested')
+    for (const retry of retries) assert.deepEqual(retry, {status: 'error', reason})
+  }
   updater.install()
   assert.deepEqual(readdirSync(temp), [])
   if (swap) {
@@ -138,6 +144,15 @@ function afterFirstBlock(change: (path: string, older: Buffer, response: ServerR
     t.after(() => assert.ok(changed))
   }
 }
+
+test('a timeout during ZIP transfer blocks further downloads and installation until relaunch', async (t) => {
+  const timers = t.mock.method(globalThis, 'setTimeout')
+  await handoff(t, afterFirstBlock(() => {
+    const expire = timers.mock.calls.find((call) => call.arguments[1] === 120_000)?.arguments[0]
+    assert.ok(typeof expire === 'function')
+    expire()
+  }), 'restart-required')
+})
 
 const swaps: Record<string, Swap> = {
   'rename an older signed same-size ZIP over Barkever.zip': (path, older) => {
