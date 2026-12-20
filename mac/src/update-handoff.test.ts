@@ -1,25 +1,44 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {hash} from 'node:crypto'
+import {generateKeyPairSync, hash, sign, verify} from 'node:crypto'
 import {EventEmitter} from 'node:events'
 import {appendFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
 import {ServerResponse} from 'node:http'
+import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test, type TestContext} from 'node:test'
 import {squirrelInstaller} from './update-install.ts'
 import {createUpdater} from './updater.ts'
 
+const require = createRequire(import.meta.url)
+const plist = require('plist')
+const semver = require('semver')
+const {Open} = require('unzipper')
+const file = 'Barkever.app/Contents/Info.plist'
+const bundle = 'no.guerrilla.barkever'
+const team = 'TESTTEAM01'
+
 function archive(cwd: string, version: string) {
-  const file = 'Barkever.app/Contents/Info.plist'
   mkdirSync(join(cwd, 'Barkever.app/Contents'), {recursive: true})
-  writeFileSync(join(cwd, file), `<plist version="1.0"><dict>
-    <key>CFBundleIdentifier</key><string>no.guerrilla.barkever</string>
-    <key>CFBundleShortVersionString</key><string>${version}</string>
-  </dict></plist>`)
+  writeFileSync(join(cwd, file), plist.build({
+    CFBundleIdentifier: bundle, CFBundleShortVersionString: version, FixtureTeam: team,
+  }))
   const data = 'Barkever.app/Contents/data'
   writeFileSync(join(cwd, data), Buffer.alloc(2 * 1024 * 1024))
   return execFileSync('/usr/bin/zip', ['-X0q', '-', file, data], {cwd, maxBuffer: 4 * 1024 * 1024})
+}
+
+function fixtureIdentity(archives: Buffer[]) {
+  const {publicKey, privateKey} = generateKeyPairSync('ed25519')
+  const signatures = archives.map((zip) => sign(null, zip, privateKey))
+  return async (zip: Buffer) => {
+    if (!signatures.some((signature) => verify(null, zip, publicKey, signature))) return undefined
+    const entries = await Open.buffer(zip)
+    const info = entries.files.find((entry: {path: string}) => entry.path === file)
+    const identity = plist.parse((await info.buffer()).toString())
+    if (identity.CFBundleIdentifier === bundle && identity.FixtureTeam === team) return identity.CFBundleShortVersionString
+  }
 }
 
 type Swap = (path: string, older: Buffer, t: TestContext) => void
@@ -29,11 +48,16 @@ async function handoff(t: TestContext, swap?: Swap | 'early success') {
   t.after(() => rmSync(root, {recursive: true, force: true}))
   const temp = join(root, 'downloads')
   mkdirSync(temp)
+  const current = '1.1.0'
   const version = '1.2.0'
   const original = archive(root, version)
   const older = archive(root, '1.0.0')
   assert.equal(original.length, older.length)
-  assert.notDeepEqual(original, older)
+  const signedVersion = fixtureIdentity([original, older])
+  assert.equal(await signedVersion(original), version)
+  const downgrade = await signedVersion(older)
+  assert.equal(downgrade, '1.0.0')
+  assert.ok(semver.lt(downgrade, current))
   const feed = 'https://updates.example.invalid/update.json'
   const sha256 = hash('sha256', original)
   const localFetch = globalThis.fetch
@@ -44,12 +68,14 @@ async function handoff(t: TestContext, swap?: Swap | 'early success') {
   let endpoint = ''
   let transfer: Promise<void> | undefined
   let received: Buffer | undefined
+  let receivedVersion: string | undefined
   const native = Object.assign(new EventEmitter(), {
     setFeedURL({url}: {url: string}) { endpoint = url },
     checkForUpdates() {
       transfer = (async () => {
         assert.equal(new URL(endpoint).hostname, '127.0.0.1')
         const entry = await (await localFetch(endpoint)).json()
+        assert.equal(entry.sha256, sha256)
         assert.equal(entry.size, original.length)
         assert.equal(entry.url, `${endpoint}/Barkever.zip`)
         if (swap === 'early success') {
@@ -64,14 +90,15 @@ async function handoff(t: TestContext, swap?: Swap | 'early success') {
         } catch {
           received = undefined
         }
-        native.emit(received ? 'update-downloaded' : 'error')
+        receivedVersion = received && await signedVersion(received)
+        native.emit(receivedVersion ? 'update-downloaded' : 'error')
       })()
       void transfer.catch(() => native.emit('error'))
     },
     quitAndInstall: t.mock.fn(),
   })
   const updater = createUpdater({
-    platform: 'darwin', signed: true, packaged: true, testMode: false, version: '1.1.0',
+    platform: 'darwin', signed: true, packaged: true, testMode: false, version: current,
     feed, temp, installer: squirrelInstaller(native),
   })
   const result = await updater.check()
@@ -80,12 +107,15 @@ async function handoff(t: TestContext, swap?: Swap | 'early success') {
   updater.install()
   assert.deepEqual(readdirSync(temp), [])
   if (swap) {
+    const state = result.status === 'error' ? result.reason : result.status
+    t.diagnostic(`current=${current} offered=${version} signedZIP=${receivedVersion ?? 'none'} result=${state} restarts=${native.quitAndInstall.mock.callCount()}`)
     assert.deepEqual(result, {status: 'error', reason: 'integrity'})
-    assert.equal(received, undefined)
+    assert.equal(received?.length, undefined)
     assert.equal(native.quitAndInstall.mock.callCount(), 0)
   } else {
     assert.deepEqual(result, {status: 'ready', version})
-    assert.deepEqual(received, original)
+    assert.equal(receivedVersion, version)
+    assert.ok(received?.equals(original))
     assert.equal(native.quitAndInstall.mock.callCount(), 1)
   }
 }
@@ -94,7 +124,7 @@ test('the loopback client receives the complete verified ZIP across multiple blo
 test('a native success event without a ZIP transfer cannot enable restart', async (t) => handoff(t, 'early success'))
 
 const swaps: Record<string, Swap> = {
-  'rename an older same-size ZIP over the checked path': (path, older) => {
+  'rename an older signed same-size ZIP over Barkever.zip': (path, older) => {
     writeFileSync(path + '.other', older)
     renameSync(path + '.other', path)
   },
