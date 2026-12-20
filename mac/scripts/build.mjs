@@ -51,7 +51,10 @@ try {
     extraResources: [{from: 'runtime/node_modules', to: 'node_modules'}],
     artifactName: 'Barkever-${version}-${arch}.${ext}',
     ...sign.config,
-    mac: {target: ['dmg'], category: 'public.app-category.productivity', ...sign.config.mac},
+    mac: {
+      target: ['dmg'], category: 'public.app-category.productivity', ...sign.config.mac,
+      extendInfo: {ElectronSquirrelPreventDowngrades: true},
+    },
     dmg: {sign: false, writeUpdateInfo: !sign.notaryArgs},
   }
   const configFile = join(work, 'builder.json')

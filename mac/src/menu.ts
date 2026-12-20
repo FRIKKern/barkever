@@ -19,11 +19,13 @@ export function newNote(open: () => BrowserWindow) {
 
 const updateErrors: Record<Extract<UpdateState, {status: 'error'}>['reason'], string> = {
   version: 'Barkever’s version is invalid',
+  'version-format': 'This version format prevents automatic updates. Install the DMG manually.',
   transport: 'Update address is insecure or invalid',
   feed: 'Could not reach the update feed',
   manifest: 'The update feed is invalid',
   download: 'Could not download the update',
   integrity: 'The download failed its integrity check',
+  transfer: 'Could not transfer the update to the installer',
   installer: 'Could not prepare or install the update',
 }
 

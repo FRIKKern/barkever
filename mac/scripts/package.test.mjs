@@ -396,7 +396,8 @@ function packagingCli(t, identity = '-', buildArgs = [], buildEnv = {}) {
       if (cmd.endsWith('/electron-builder')) {
         const env = options?.env ?? process.env
         if (env.GITHUB_BASE_REF && !isEnvTrue(env.CSC_FOR_PULL_REQUEST)) process.env.MOCK_UNSIGNED_APP = '1'
-        const {directories: {output}, extraResources} = JSON.parse(readFileSync(args.at(-1), 'utf8'))
+        const {directories: {output}, extraResources, mac} = JSON.parse(readFileSync(args.at(-1), 'utf8'))
+        assert.equal(mac.extendInfo?.ElectronSquirrelPreventDowngrades, true)
         assert.deepEqual(extraResources, [{from: 'runtime/node_modules', to: 'node_modules'}])
         const stage = args[args.indexOf('--projectDir') + 1]
         assert.equal(JSON.parse(readFileSync(join(stage, 'runtime/node_modules/fixture/package.json'), 'utf8')).version, '1.0.0')
