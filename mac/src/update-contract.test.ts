@@ -35,7 +35,6 @@ type Offer = {
   wrongKey: boolean
   wrongTeam: boolean
   wrongBundle: boolean
-  swap: boolean
   wrongPlist?: boolean
   wrongHash?: boolean
 }
@@ -81,7 +80,7 @@ async function designatedRequirement(zip: Buffer) {
   return identity.FixtureTeam === team && identity.CFBundleIdentifier === bundle
 }
 
-type Fault = 'skip signature' | 'swap at install' | 'ignore digest' | 'accept all' | 'reject all'
+type Fault = 'skip signature' | 'swap at install' | 'accept all' | 'reject all'
 type Selection = (current: string, target: string) => boolean
 
 function fixture(t: TestContext) {
@@ -90,13 +89,10 @@ function fixture(t: TestContext) {
   const localFetch = globalThis.fetch
   const remote = t.mock.method(globalThis, 'fetch')
   return async (offer: Offer, fault?: Fault | Selection) => {
-    const {current, target, swap} = offer
+    const {current, target} = offer
     const payload = offer.wrongPlist ? {...offer, target: current} : offer
     const original = zip(payload)
-    const replacement = zip(payload, 'B')
-    assert.equal(original.length, replacement.length)
-    assert.notDeepEqual(original, replacement)
-    const sha256 = digest(offer.wrongHash ? replacement : original)
+    const sha256 = digest(offer.wrongHash ? zip(payload, 'B') : original)
     const url = `./Barkever-${target}-${process.arch}.zip`
     const requests: string[] = []
     remote.mock.mockImplementation(async (request) => {
@@ -106,6 +102,7 @@ function fixture(t: TestContext) {
     })
 
     let endpoint = ''
+    let loopbackJSON = ''
     let failure: unknown
     let staged: Buffer | undefined
     let installed: Buffer | undefined
@@ -116,19 +113,12 @@ function fixture(t: TestContext) {
         void (async () => {
           assert.equal(new URL(endpoint).hostname, '127.0.0.1')
           const manifest = await localFetch(endpoint)
-          const json = await manifest.text()
-          const entry = JSON.parse(json)
-          assert.deepEqual(entry, yaml.load(json, {schema: yaml.JSON_SCHEMA}))
-          assert.deepEqual(entry, {url: `${endpoint}/Barkever.zip`, name: target, sha256, size: original.length})
-          if (swap) {
-            const [folder] = readdirSync(temp)
-            writeFileSync(join(temp, folder, 'Barkever.zip'), replacement)
-          }
-          const bytes = Buffer.from(await (await localFetch(entry.url)).arrayBuffer())
-          assert.deepEqual(bytes, swap ? replacement : original)
-          const intact = bytes.length === entry.size && (fault === 'ignore digest' || digest(bytes) === entry.sha256)
+          loopbackJSON = await manifest.text()
+          const {url} = JSON.parse(loopbackJSON)
+          assert.equal(url, `${endpoint}/Barkever.zip`)
+          const bytes = Buffer.from(await (await localFetch(url)).arrayBuffer())
           const signed = fault === 'skip signature' || await designatedRequirement(bytes)
-          if (fault === 'reject all' || (fault !== 'accept all' && !(intact && signed))) {
+          if (fault === 'reject all' || (fault !== 'accept all' && !signed)) {
             native.emit('error')
             return
           }
@@ -141,7 +131,7 @@ function fixture(t: TestContext) {
       },
       quitAndInstall() {
         restarts++
-        installed = fault === 'swap at install' ? replacement : staged
+        installed = fault === 'swap at install' ? zip(payload, 'B') : staged
       },
     })
     let version = current
@@ -150,13 +140,18 @@ function fixture(t: TestContext) {
     const updater = createUpdater({...options, temp, version, installer: squirrelInstaller(native)})
     const state = await updater.check()
     if (failure) throw failure
+    if (loopbackJSON) {
+      const entry = JSON.parse(loopbackJSON)
+      assert.deepEqual(entry, yaml.load(loopbackJSON, {schema: yaml.JSON_SCHEMA}))
+      assert.equal(entry.name, target)
+    }
     assert.equal(restarts, 0)
     updater.install()
     updater.install()
     assert.deepEqual(readdirSync(temp), [])
     const newer = semver.gt(target, current)
     const handedOff = newer && !offer.wrongHash && !offer.wrongPlist
-    const accepted = handedOff && offer.signature === 'valid' && !offer.wrongKey && !offer.wrongTeam && !offer.wrongBundle && !swap
+    const accepted = handedOff && offer.signature === 'valid' && !offer.wrongKey && !offer.wrongTeam && !offer.wrongBundle
     const expectedState = !newer ? {status: 'current'} : accepted ? {status: 'ready', version: target}
       : {status: 'error', reason: offer.wrongHash ? 'integrity' : 'installer'}
     const actual = {
@@ -178,31 +173,33 @@ function fixture(t: TestContext) {
 
 const good: Offer = {
   current: '1.9.0', target: '1.10.0', signature: 'valid',
-  wrongKey: false, wrongTeam: false, wrongBundle: false, swap: false,
+  wrongKey: false, wrongTeam: false, wrongBundle: false,
 }
 
-test('latest JSON → newer SemVer → ZIP hash and plist → native digest and signing identity → restart with those bytes only', async (t) => {
+test('latest JSON → newer SemVer → ZIP hash and plist → modeled signing identity → restart', async (t) => {
   t.diagnostic('For a packaged Developer ID build, Squirrel.Mac must accept the same team and bundle ID before restart.')
   t.diagnostic('Ed25519 models the Squirrel.Mac signature boundary only. No Sparkle appcast or embedded EdDSA key.')
+  t.diagnostic('Local ZIP replacement after the plist check is outside this guarantee. Squirrel.Mac 8d80880 ignores sha256 and size.')
   t.diagnostic('No real codesign, notarization, Gatekeeper, external network, release, ShipIt installation or relaunch.')
   const run = fixture(t)
   const versions = ['1.9.0', '1.10.0-rc.1', '1.10.0']
   const flags = [false, true]
   let cases = 0
+  let handedOff = 0
   let installed = 0
   for (const current of versions)
     for (const target of versions)
       for (const signature of ['valid', 'invalid', 'missing'] as const)
         for (const wrongKey of flags)
           for (const wrongTeam of flags)
-            for (const wrongBundle of flags)
-              for (const swap of flags) {
-                cases++
-                const result = await run({current, target, signature, wrongKey, wrongTeam, wrongBundle, swap})
-                result.verify()
-                installed += result.actual.restarts
-              }
-  assert.deepEqual({cases, installed}, {cases: 432, installed: 3})
+            for (const wrongBundle of flags) {
+              cases++
+              const result = await run({current, target, signature, wrongKey, wrongTeam, wrongBundle})
+              result.verify()
+              if (result.actual.native) handedOff++
+              installed += result.actual.restarts
+            }
+  assert.deepEqual({cases, handedOff, installed}, {cases: 216, handedOff: 72, installed: 3})
 })
 
 test('a bad digest or a signed ZIP with the wrong plist version stops before Squirrel', async (t) => {
@@ -219,7 +216,6 @@ test('the same contract rejects planted faults in isolated fixtures', async (t) 
     ['skip signature', 'skip signature', {signature: 'invalid'}],
     ['allow downgrade', (current, target) => target !== current, {current: '1.0.1', target: '1.0.0'}],
     ['verify A, install B', 'swap at install', {}],
-    ['ignore digest', 'ignore digest', {swap: true}],
     ['accept all', 'accept all', {current: '1.10.1', signature: 'missing'}],
     ['reject all', 'reject all', {}],
     ['constant version', (current) => semver.gt('1.0.0', current), {current: '1.0.0', target: '1.0.1'}],
