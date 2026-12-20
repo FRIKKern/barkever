@@ -27,6 +27,7 @@ async function bundle(electron, app, id, version, config) {
   const plist = join(app, PLIST)
   for (const [key, value] of Object.entries({CFBundleIdentifier: id, CFBundleExecutable: 'Barkever', CFBundleShortVersionString: version, CFBundleVersion: version}))
     runApple('/usr/libexec/PlistBuddy', ['-c', `Set :${key} ${value}`, plist])
+  runApple('/usr/bin/plutil', ['-replace', 'ElectronSquirrelPreventDowngrades', '-bool', 'true', plist])
   const resources = join(app, 'Contents/Resources/app')
   await mkdir(resources)
   await Promise.all([

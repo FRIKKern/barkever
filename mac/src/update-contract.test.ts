@@ -81,6 +81,10 @@ async function designatedRequirement(zip: Buffer) {
   return identity.FixtureTeam === team && identity.CFBundleIdentifier === bundle
 }
 
+function squirrelVersions(current: string, target: string) {
+  return [current, target].every((version) => /^\d+\.\d+\.\d+$/.test(version))
+}
+
 type Fault = 'skip signature' | 'swap at install' | 'accept all' | 'reject all'
 type Selection = (current: string, target: string) => boolean
 
@@ -91,6 +95,7 @@ function fixture(t: TestContext) {
   const remote = t.mock.method(globalThis, 'fetch')
   return async (offer: Offer, fault?: Fault | Selection) => {
     const {current, target} = offer
+    const running = {CFBundleShortVersionString: current, ElectronSquirrelPreventDowngrades: true}
     const payload = offer.wrongPlist ? {...offer, target: current} : offer
     const original = zip(payload)
     const sha256 = digest(offer.wrongHash ? zip(payload, 'B') : original)
@@ -122,6 +127,10 @@ function fixture(t: TestContext) {
             return
           }
           const bytes = Buffer.from(await (await localFetch(url)).arrayBuffer())
+          if (running.ElectronSquirrelPreventDowngrades && !squirrelVersions(running.CFBundleShortVersionString, payload.target)) {
+            native.emit('error')
+            return
+          }
           const signed = fault === 'skip signature' || await designatedRequirement(bytes)
           if (fault === 'reject all' || (fault !== 'accept all' && !signed)) {
             native.emit('error')
@@ -155,9 +164,11 @@ function fixture(t: TestContext) {
     updater.install()
     assert.deepEqual(readdirSync(temp), [])
     const newer = semver.gt(target, current)
-    const handedOff = newer && !offer.wrongHash && !offer.wrongPlist
+    const supported = squirrelVersions(current, target)
+    const handedOff = newer && supported && !offer.wrongHash && !offer.wrongPlist
     const accepted = handedOff && !offer.missingTransfer && offer.signature === 'valid' && !offer.wrongKey && !offer.wrongTeam && !offer.wrongBundle
     const expectedState = !newer ? {status: 'current'} : accepted ? {status: 'ready', version: target}
+      : !supported ? {status: 'error', reason: 'version-format'}
       : {status: 'error', reason: offer.wrongHash ? 'integrity' : offer.missingTransfer ? 'transfer' : 'installer'}
     const actual = {
       state, requests, native: Boolean(endpoint), restarts,
@@ -165,7 +176,7 @@ function fixture(t: TestContext) {
     }
     const expected = {
       state: expectedState,
-      requests: newer ? [feed, new URL(url, feed).href] : [feed],
+      requests: newer && supported ? [feed, new URL(url, feed).href] : [feed],
       native: handedOff,
       restarts: Number(accepted),
       staged: accepted ? sha256 : undefined,
@@ -181,7 +192,8 @@ const good: Offer = {
   wrongKey: false, wrongTeam: false, wrongBundle: false,
 }
 
-test('latest JSON → newer SemVer → ZIP hash and plist → modeled signing identity → restart', async (t) => {
+test('latest JSON → newer SemVer → Squirrel version format → ZIP hash and plist → modeled signing identity → restart', async (t) => {
+  t.diagnostic('ElectronSquirrelPreventDowngrades requires N.N.N for both the running and the downloaded bundle.')
   t.diagnostic('For a packaged Developer ID build, Squirrel.Mac must accept the same team and bundle ID before restart.')
   t.diagnostic('Ed25519 models the Squirrel.Mac signature boundary only. No Sparkle appcast or embedded EdDSA key.')
   t.diagnostic('Barkever verifies the ZIP during handoff. Squirrel checks downgrades at download only. A ShipIt cache swap after update-downloaded is outside this guarantee.')
@@ -204,7 +216,17 @@ test('latest JSON → newer SemVer → ZIP hash and plist → modeled signing id
               if (result.actual.native) handedOff++
               installed += result.actual.restarts
             }
-  assert.deepEqual({cases, handedOff, installed}, {cases: 216, handedOff: 72, installed: 3})
+  assert.deepEqual({cases, handedOff, installed}, {cases: 216, handedOff: 24, installed: 1})
+})
+
+test('modeled Squirrel rejects a signed RC to stable update even if the app misses the running RC', async (t) => {
+  const run = fixture(t)
+  const {actual, verify} = await run({...good, current: '1.10.0-rc.1'}, () => true)
+  assert.throws(verify, assert.AssertionError)
+  assert.equal(actual.native, true)
+  assert.deepEqual(actual.state, {status: 'error', reason: 'installer'})
+  assert.equal(actual.staged, undefined)
+  assert.equal(actual.restarts, 0)
 })
 
 test('digest, plist and missing ZIP transfer failures have distinct reasons and block restart', async (t) => {
@@ -275,9 +297,11 @@ test('generated feed versions agree with node-semver on their common strict SemV
     const updater = createUpdater({...options, temp, installer, version: current})
     const valid = semver.valid(target) !== null
     const newer = valid && semver.gt(target, current)
-    const expected = newer ? {status: 'ready', version: target} : valid ? {status: 'current'} : {status: 'error', reason: 'manifest'}
+    const eligible = newer && squirrelVersions(current, target)
+    const expected = !valid ? {status: 'error', reason: 'manifest'} : !newer ? {status: 'current'}
+      : eligible ? {status: 'ready', version: target} : {status: 'error', reason: 'version-format'}
     assert.deepEqual({result: await updater.check(), requests, stages}, {
-      result: expected, requests: newer ? [feed, new URL('./Barkever.zip', feed).href] : [feed], stages: newer ? [target] : [],
+      result: expected, requests: eligible ? [feed, new URL('./Barkever.zip', feed).href] : [feed], stages: eligible ? [target] : [],
     }, `seed=${seed} ${current} → ${target}`)
   }
   await compare('1.9.0', '1.10.0')

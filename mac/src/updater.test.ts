@@ -90,10 +90,33 @@ test('SemVer precedence rejects older and equal releases before requesting their
   }
 })
 
-test('a stable build supersedes its own prerelease', async (t) => {
-  const {options, stage} = await fixture(t)
-  assert.deepEqual(await createUpdater({...options, version: '1.10.0-rc.4+build.2'}).check(), {status: 'ready', version: release.version})
-  assert.equal(stage.mock.callCount(), 1)
+test('unsupported Squirrel versions consistently require a DMG without downloading the ZIP', async (t) => {
+  for (const [current, target] of [
+    ['1.10.0-rc.1', '1.10.0'], ['1.9.0', '1.10.0-rc.1'],
+    ['1.9.0+build.1', '1.10.0'], ['1.9.0', '1.10.0+build.2'],
+  ]) {
+    await t.test(`${current} → ${target}`, async (t) => {
+      let version = target
+      const {options, requests, stage, restart, temp} = await fixture(t, (req, res) => {
+        res.end(req.url === '/Barkever.zip' ? archive : JSON.stringify({...release, version}))
+      })
+      const updater = createUpdater({...options, version: current})
+      for (let i = 0; i < 2; i++) {
+        assert.deepEqual(await updater.check(), {status: 'error', reason: 'version-format'})
+        updater.install()
+      }
+      assert.deepEqual(requests, ['/update.json', '/update.json'])
+      assert.equal(stage.mock.callCount(), 0)
+      assert.equal(restart.mock.callCount(), 0)
+      assert.deepEqual(await readdir(temp), [])
+      if (current === options.version) {
+        version = release.version
+        assert.deepEqual(await updater.check(), {status: 'ready', version})
+        assert.deepEqual(requests.slice(2), ['/update.json', '/Barkever.zip'])
+        assert.equal(stage.mock.callCount(), 1)
+      }
+    })
+  }
 })
 
 test('malformed feeds and invalid versions fail with a bounded, fixed error', async (t) => {

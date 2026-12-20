@@ -114,6 +114,8 @@ The app reads `releases/latest/download/update-<arch>.json`, checks the ZIP's SH
 
 Barkever checks the ZIP’s size and SHA-256 again as it serves the verified bytes to Squirrel. A mismatch (`integrity`) or an incomplete handoff (`transfer`) blocks restart. With `ElectronSquirrelPreventDowngrades` set to `true` in the app’s Info.plist, Squirrel also checks for downgrades at download time. That check does not cover replacement of the staged app in the ShipIt cache after `update-downloaded`.
 
+With the downgrade guard enabled, Squirrel requires both the running version and the update version to be exactly `N.N.N`. Automatic updates cannot move to or from prereleases such as `1.2.3-rc.1` or versions with build metadata such as `1.2.3+build.2`. Even `1.2.3-rc.1` → `1.2.3` requires a manual DMG install. Barkever checks both versions before requesting the ZIP and directs users to install the DMG manually.
+
 ## Verify a build by hand
 
 ```

@@ -4,7 +4,7 @@ import {mkdtemp, rename, rm} from 'node:fs/promises'
 import {join} from 'node:path'
 import {pipeline} from 'node:stream/promises'
 
-type Failure = 'version' | 'transport' | 'feed' | 'manifest' | 'download' | 'integrity' | 'transfer' | 'installer'
+type Failure = 'version' | 'version-format' | 'transport' | 'feed' | 'manifest' | 'download' | 'integrity' | 'transfer' | 'installer'
 
 export type UpdateState =
   | {status: 'disabled' | 'idle' | 'checking' | 'current' | 'installing'}
@@ -160,7 +160,9 @@ export function createUpdater(options: Options) {
       }
       phase = 'manifest'
       const release = await manifest(response)
-      if (!newer(parseVersion(release.version, 'manifest'), current)) return report({status: 'current'})
+      const target = parseVersion(release.version, 'manifest')
+      if (!newer(target, current)) return report({status: 'current'})
+      if (options.version !== current.core.join('.') || release.version !== target.core.join('.')) throw new UpdateError('version-format')
       const artifact = resourceUrl(release.url, feed.protocol === 'http:', feed)
       phase = 'download'
       directory = await mkdtemp(join(options.temp, 'barkever-update-'))
