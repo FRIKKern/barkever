@@ -4,7 +4,7 @@ import {mkdtemp, rename, rm} from 'node:fs/promises'
 import {join} from 'node:path'
 import {pipeline} from 'node:stream/promises'
 
-type Failure = 'version' | 'version-format' | 'transport' | 'feed' | 'manifest' | 'download' | 'integrity' | 'transfer' | 'installer'
+type Failure = 'version' | 'version-format' | 'transport' | 'feed' | 'manifest' | 'download' | 'integrity' | 'transfer' | 'installer' | 'restart-required'
 
 export type UpdateState =
   | {status: 'disabled' | 'idle' | 'checking' | 'current' | 'installing'}
@@ -185,6 +185,7 @@ export function createUpdater(options: Options) {
     get state() { return state },
     check() {
       if (!enabled || state.status === 'ready' || state.status === 'installing') return Promise.resolve(state)
+      if (state.status === 'error' && state.reason === 'restart-required') return Promise.resolve(state)
       pending ??= Promise.resolve().then(check).finally(() => { pending = undefined })
       return pending
     },

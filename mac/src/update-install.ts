@@ -73,7 +73,7 @@ async function* verifiedBytes(archive: string, sha256: string, size: number) {
 
 export function squirrelInstaller(native: NativeUpdater, verify = verifyArchive): UpdateInstaller {
   let onError: ((cause?: UpdateError) => void) | undefined
-  let timedOut = false
+  let timeout: UpdateError | undefined
   native.on('error', () => onError?.())
 
   function stageFrom(url: string, transfer: Transfer) {
@@ -99,8 +99,8 @@ export function squirrelInstaller(native: NativeUpdater, verify = verifyArchive)
         reject(new UpdateError(transfer.delivery && !transfer.complete ? 'transfer' : 'installer'))
       }
       const deadline = setTimeout(() => {
-        timedOut = true
-        failed()
+        timeout = new UpdateError('restart-required')
+        failed(timeout)
       }, 120_000).unref()
       onError = failed
       native.once('update-downloaded', ready)
@@ -116,7 +116,7 @@ export function squirrelInstaller(native: NativeUpdater, verify = verifyArchive)
 
   return {
     async stage(archive, version, sha256, size) {
-      if (timedOut) throw new Error('Native updater timed out')
+      if (timeout) throw timeout
       await verify(archive, version)
       const transfer: Transfer = {complete: false}
       const route = `/${randomUUID()}`

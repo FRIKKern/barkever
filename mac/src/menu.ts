@@ -27,6 +27,7 @@ const updateErrors: Record<Extract<UpdateState, {status: 'error'}>['reason'], st
   integrity: 'The download failed its integrity check',
   transfer: 'Could not transfer the update to the installer',
   installer: 'Could not prepare or install the update',
+  'restart-required': 'Update timed out. Quit and reopen Barkever to try again.',
 }
 
 export function installMenu(open: () => BrowserWindow, updates: ReturnType<typeof createUpdater>) {
@@ -41,7 +42,8 @@ export function installMenu(open: () => BrowserWindow, updates: ReturnType<typeo
     idle: '',
     ready: '',
   }[state.status]
-  const enabled = state.status !== 'disabled' && state.status !== 'checking' && state.status !== 'installing'
+  const enabled = state.status !== 'disabled' && state.status !== 'checking' && state.status !== 'installing' &&
+    !(state.status === 'error' && state.reason === 'restart-required')
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       {role: 'appMenu', submenu: [
