@@ -1,13 +1,13 @@
 import {execFile} from 'node:child_process'
-import {randomUUID} from 'node:crypto'
+import {createHash, hash, randomUUID} from 'node:crypto'
 import {once} from 'node:events'
-import {createReadStream} from 'node:fs'
-import {stat, writeFile} from 'node:fs/promises'
+import {constants} from 'node:fs'
+import {open, writeFile} from 'node:fs/promises'
 import {createServer} from 'node:http'
 import {dirname, join} from 'node:path'
 import {pipeline} from 'node:stream/promises'
 import {promisify} from 'node:util'
-import type {UpdateInstaller} from './updater.ts'
+import {UpdateError, type UpdateInstaller} from './updater.ts'
 
 type StageEvent = 'update-downloaded' | 'update-not-available'
 type NativeUpdater = Pick<Electron.AutoUpdater, 'setFeedURL' | 'checkForUpdates' | 'quitAndInstall'> & {
@@ -39,12 +39,42 @@ async function verifyArchive(archive: string, version: string) {
   if (found !== version) throw new Error('Update archive version does not match its manifest')
 }
 
+async function* verifiedBytes(archive: string, sha256: string, size: number) {
+  const file = await open(archive, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    const stat = await file.stat()
+    if (!stat.isFile() || stat.size !== size) throw new UpdateError('integrity')
+    const blockSize = 1024 * 1024
+    const read = async (offset: number) => {
+      const block = Buffer.allocUnsafe(Math.min(blockSize, size - offset))
+      const {bytesRead} = await file.read(block, 0, block.length, offset)
+      if (bytesRead !== block.length) throw new UpdateError('integrity')
+      return block
+    }
+    const digest = createHash('sha256')
+    const blocks: string[] = []
+    for (let offset = 0; offset < size; offset += blockSize) {
+      const block = await read(offset)
+      digest.update(block)
+      blocks.push(hash('sha256', block))
+    }
+    if (digest.digest('hex') !== sha256) throw new UpdateError('integrity')
+    for (const [index, expected] of blocks.entries()) {
+      const block = await read(index * blockSize)
+      if (hash('sha256', block) !== expected) throw new UpdateError('integrity')
+      yield block
+    }
+  } finally {
+    await file.close()
+  }
+}
+
 export function squirrelInstaller(native: NativeUpdater, verify = verifyArchive): UpdateInstaller {
-  let onError: (() => void) | undefined
+  let onError: ((cause?: UpdateError) => void) | undefined
   let timedOut = false
   native.on('error', () => onError?.())
 
-  function stageFrom(url: string) {
+  function stageFrom(url: string, delivered: () => Promise<boolean> | undefined) {
     return new Promise<void>((resolve, reject) => {
       let settled = false
       const cleanup = () => {
@@ -54,8 +84,17 @@ export function squirrelInstaller(native: NativeUpdater, verify = verifyArchive)
         native.removeListener('update-downloaded', ready)
         native.removeListener('update-not-available', failed)
       }
-      const ready = () => { cleanup(); resolve() }
-      const failed = () => { cleanup(); reject(new Error('Native updater could not stage the update')) }
+      const ready = async () => {
+        if (!await delivered()) return failed(new UpdateError('integrity'))
+        if (settled) return
+        cleanup()
+        resolve()
+      }
+      const failed = (cause?: UpdateError) => {
+        if (settled) return
+        cleanup()
+        reject(cause instanceof UpdateError ? cause : new Error('Native updater could not stage the update'))
+      }
       const deadline = setTimeout(() => {
         timedOut = true
         failed()
@@ -73,10 +112,10 @@ export function squirrelInstaller(native: NativeUpdater, verify = verifyArchive)
   }
 
   return {
-    async stage(archive, version, sha256) {
+    async stage(archive, version, sha256, size) {
       if (timedOut) throw new Error('Native updater timed out')
       await verify(archive, version)
-      const {size} = await stat(archive)
+      let transfer: Promise<boolean> | undefined
       const route = `/${randomUUID()}`
       const zip = `${route}/Barkever.zip`
       let host: string
@@ -87,9 +126,14 @@ export function squirrelInstaller(native: NativeUpdater, verify = verifyArchive)
           res.setHeader('Content-Type', 'application/json')
           return res.end(JSON.stringify({url: `http://${host}${zip}`, name: version, sha256, size}))
         }
-        if (req.url !== zip) return res.writeHead(404).end()
-        res.writeHead(200, {'Content-Type': 'application/zip', 'Content-Length': size})
-        void pipeline(createReadStream(archive), res).catch(() => {})
+        if (req.url !== zip || transfer) return res.writeHead(404).end()
+        const failed = onError
+        res.setHeader('Content-Type', 'application/zip')
+        res.setHeader('Content-Length', size)
+        transfer = pipeline(verifiedBytes(archive, sha256, size), res).then(() => true, () => {
+          failed?.(new UpdateError('integrity'))
+          return false
+        })
       })
       try {
         server.listen(0, '127.0.0.1')
@@ -97,7 +141,7 @@ export function squirrelInstaller(native: NativeUpdater, verify = verifyArchive)
         const address = server.address()
         if (!address || typeof address === 'string') throw new Error('Missing native updater address')
         host = `127.0.0.1:${address.port}`
-        await stageFrom(`http://${host}${route}`)
+        await stageFrom(`http://${host}${route}`, () => transfer)
       } finally {
         await new Promise<void>((resolve) => {
           server.close(() => resolve())
