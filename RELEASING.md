@@ -112,6 +112,8 @@ Such a build must only ever be a **draft** or a **prerelease**: never published 
 
 The app reads `releases/latest/download/update-<arch>.json`, checks the ZIP's SHA-256, then hands it to Electron's `autoUpdater` (Squirrel.Mac/ShipIt). Squirrel.Mac installs an update only when the new bundle's code signature satisfies the running app's designated requirement: the same Developer ID team and bundle id. The app turns updates off unless it carries a Developer ID signature itself. So the signing above is what makes updates verifiable, and no Sparkle EdDSA key is needed. The feed needs no change: `build.mjs --release` already writes the stapled ZIP and its manifest. The latest release must carry both.
 
+Barkever checks the ZIP’s size and SHA-256 again as it serves the verified bytes to Squirrel. A mismatch (`integrity`) or an incomplete handoff (`transfer`) blocks restart. With `ElectronSquirrelPreventDowngrades` set to `true` in the app’s Info.plist, Squirrel also checks for downgrades at download time. That check does not cover replacement of the staged app in the ShipIt cache after `update-downloaded`.
+
 ## Verify a build by hand
 
 ```

@@ -37,6 +37,7 @@ type Offer = {
   wrongBundle: boolean
   wrongPlist?: boolean
   wrongHash?: boolean
+  missingTransfer?: boolean
 }
 
 function directory(t: TestContext) {
@@ -116,6 +117,10 @@ function fixture(t: TestContext) {
           loopbackJSON = await manifest.text()
           const {url} = JSON.parse(loopbackJSON)
           assert.equal(url, `${endpoint}/Barkever.zip`)
+          if (offer.missingTransfer) {
+            native.emit('update-downloaded')
+            return
+          }
           const bytes = Buffer.from(await (await localFetch(url)).arrayBuffer())
           const signed = fault === 'skip signature' || await designatedRequirement(bytes)
           if (fault === 'reject all' || (fault !== 'accept all' && !signed)) {
@@ -151,9 +156,9 @@ function fixture(t: TestContext) {
     assert.deepEqual(readdirSync(temp), [])
     const newer = semver.gt(target, current)
     const handedOff = newer && !offer.wrongHash && !offer.wrongPlist
-    const accepted = handedOff && offer.signature === 'valid' && !offer.wrongKey && !offer.wrongTeam && !offer.wrongBundle
+    const accepted = handedOff && !offer.missingTransfer && offer.signature === 'valid' && !offer.wrongKey && !offer.wrongTeam && !offer.wrongBundle
     const expectedState = !newer ? {status: 'current'} : accepted ? {status: 'ready', version: target}
-      : {status: 'error', reason: offer.wrongHash ? 'integrity' : 'installer'}
+      : {status: 'error', reason: offer.wrongHash ? 'integrity' : offer.missingTransfer ? 'transfer' : 'installer'}
     const actual = {
       state, requests, native: Boolean(endpoint), restarts,
       staged: staged && digest(staged), installed: installed && digest(installed),
@@ -179,7 +184,7 @@ const good: Offer = {
 test('latest JSON → newer SemVer → ZIP hash and plist → modeled signing identity → restart', async (t) => {
   t.diagnostic('For a packaged Developer ID build, Squirrel.Mac must accept the same team and bundle ID before restart.')
   t.diagnostic('Ed25519 models the Squirrel.Mac signature boundary only. No Sparkle appcast or embedded EdDSA key.')
-  t.diagnostic('Local ZIP replacement after the plist check is outside this guarantee. Squirrel.Mac 8d80880 ignores sha256 and size.')
+  t.diagnostic('Barkever verifies the ZIP during handoff. Squirrel checks downgrades at download only. A ShipIt cache swap after update-downloaded is outside this guarantee.')
   t.diagnostic('No real codesign, notarization, Gatekeeper, external network, release, ShipIt installation or relaunch.')
   const run = fixture(t)
   const versions = ['1.9.0', '1.10.0-rc.1', '1.10.0']
@@ -202,9 +207,9 @@ test('latest JSON → newer SemVer → ZIP hash and plist → modeled signing id
   assert.deepEqual({cases, handedOff, installed}, {cases: 216, handedOff: 72, installed: 3})
 })
 
-test('a bad digest or a signed ZIP with the wrong plist version stops before Squirrel', async (t) => {
+test('digest, plist and missing ZIP transfer failures have distinct reasons and block restart', async (t) => {
   const run = fixture(t)
-  for (const fault of [{wrongHash: true}, {wrongPlist: true}]) {
+  for (const fault of [{wrongHash: true}, {wrongPlist: true}, {missingTransfer: true}]) {
     const result = await run({...good, ...fault})
     result.verify()
   }

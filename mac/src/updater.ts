@@ -4,7 +4,7 @@ import {mkdtemp, rename, rm} from 'node:fs/promises'
 import {join} from 'node:path'
 import {pipeline} from 'node:stream/promises'
 
-type Failure = 'version' | 'transport' | 'feed' | 'manifest' | 'download' | 'integrity' | 'installer'
+type Failure = 'version' | 'transport' | 'feed' | 'manifest' | 'download' | 'integrity' | 'transfer' | 'installer'
 
 export type UpdateState =
   | {status: 'disabled' | 'idle' | 'checking' | 'current' | 'installing'}

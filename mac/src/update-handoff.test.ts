@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {generateKeyPairSync, hash, sign, verify} from 'node:crypto'
 import {EventEmitter} from 'node:events'
-import {appendFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync} from 'node:fs'
+import {appendFileSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync} from 'node:fs'
 import {ServerResponse} from 'node:http'
 import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
@@ -43,7 +43,7 @@ function fixtureIdentity(archives: Buffer[]) {
 
 type Swap = (path: string, older: Buffer, t: TestContext) => void
 
-async function handoff(t: TestContext, swap?: Swap | 'early success') {
+async function handoff(t: TestContext, swap?: Swap | 'early success', reason: 'integrity' | 'transfer' = 'integrity') {
   const root = mkdtempSync(join(tmpdir(), 'barkever-handoff-'))
   t.after(() => rmSync(root, {recursive: true, force: true}))
   const temp = join(root, 'downloads')
@@ -109,7 +109,7 @@ async function handoff(t: TestContext, swap?: Swap | 'early success') {
   if (swap) {
     const state = result.status === 'error' ? result.reason : result.status
     t.diagnostic(`current=${current} offered=${version} signedZIP=${receivedVersion ?? 'none'} result=${state} restarts=${native.quitAndInstall.mock.callCount()}`)
-    assert.deepEqual(result, {status: 'error', reason: 'integrity'})
+    assert.deepEqual(result, {status: 'error', reason})
     assert.equal(received?.length, undefined)
     assert.equal(native.quitAndInstall.mock.callCount(), 0)
   } else {
@@ -121,7 +121,23 @@ async function handoff(t: TestContext, swap?: Swap | 'early success') {
 }
 
 test('the loopback client receives the complete verified ZIP across multiple blocks', async (t) => handoff(t))
-test('a native success event without a ZIP transfer cannot enable restart', async (t) => handoff(t, 'early success'))
+test('a native success event without a ZIP transfer cannot enable restart', async (t) => handoff(t, 'early success', 'transfer'))
+
+function afterFirstBlock(change: (path: string, older: Buffer, response: ServerResponse) => void): Swap {
+  return (path, older, t) => {
+    const write = ServerResponse.prototype.write
+    let changed = false
+    t.mock.method(ServerResponse.prototype, 'write', function (this: ServerResponse, ...args: Parameters<typeof write>) {
+      const result = Reflect.apply(write, this, args)
+      if (!changed && this.getHeader('Content-Type') === 'application/zip') {
+        changed = true
+        change(path, older, this)
+      }
+      return result
+    })
+    t.after(() => assert.ok(changed))
+  }
+}
 
 const swaps: Record<string, Swap> = {
   'rename an older signed same-size ZIP over Barkever.zip': (path, older) => {
@@ -130,19 +146,13 @@ const swaps: Record<string, Swap> = {
   },
   'overwrite the same inode with an older same-size ZIP': (path, older) => writeFileSync(path, older),
   'append a byte beyond the verified length': (path) => appendFileSync(path, Buffer.of(0)),
-  'overwrite later blocks after the first verified block is sent': (path, older, t) => {
-    const write = ServerResponse.prototype.write
-    let changed = false
-    t.mock.method(ServerResponse.prototype, 'write', function (this: ServerResponse, ...args: Parameters<typeof write>) {
-      const result = Reflect.apply(write, this, args)
-      if (!changed && this.getHeader('Content-Type') === 'application/zip') {
-        changed = true
-        writeFileSync(path, older)
-      }
-      return result
-    })
-    t.after(() => assert.ok(changed))
-  },
+  'overwrite later blocks after the first verified block is sent': afterFirstBlock((path, older) => writeFileSync(path, older)),
+}
+
+const interruptions: Record<string, Swap> = {
+  'truncate the file during streaming': afterFirstBlock((path) => truncateSync(path)),
+  'break the connection during streaming': afterFirstBlock((_path, _older, response) => response.destroy()),
+  'lose the file before opening it': (path) => renameSync(path, path + '.other'),
   'replace the checked path with a symlink to the original bytes': (path) => {
     renameSync(path, path + '.other')
     symlinkSync(path + '.other', path)
@@ -151,3 +161,6 @@ const swaps: Record<string, Swap> = {
 
 for (const [name, swap] of Object.entries(swaps))
   test(`no restart after plist verification if we ${name}`, async (t) => handoff(t, swap))
+
+for (const [name, swap] of Object.entries(interruptions))
+  test(`no restart after plist verification if we ${name}`, async (t) => handoff(t, swap, 'transfer'))

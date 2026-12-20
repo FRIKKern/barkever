@@ -24,6 +24,7 @@ const updateErrors: Record<Extract<UpdateState, {status: 'error'}>['reason'], st
   manifest: 'The update feed is invalid',
   download: 'Could not download the update',
   integrity: 'The download failed its integrity check',
+  transfer: 'Could not transfer the update to the installer',
   installer: 'Could not prepare or install the update',
 }
 
