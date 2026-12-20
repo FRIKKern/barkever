@@ -12,7 +12,7 @@ export type UpdateState =
   | {status: 'error'; reason: Failure}
 
 export type UpdateInstaller = {
-  stage: (archive: string, version: string, sha256: string) => Promise<void>
+  stage: (archive: string, version: string, sha256: string, size: number) => Promise<void>
   restart: (onError: () => void) => void
 }
 
@@ -29,7 +29,7 @@ type Options = {
   report?: (state: UpdateState) => void
 }
 
-class UpdateError extends Error {
+export class UpdateError extends Error {
   readonly reason: Failure
 
   constructor(reason: Failure) {
@@ -118,15 +118,18 @@ async function saveArchive(url: URL, path: string, expected: string) {
     await response.body?.cancel()
     throw new UpdateError('download')
   }
+  let size = 0
   const hash = createHash('sha256')
   const chunks = responseBytes(response, 1024 ** 3)
   await pipeline(chunks, async function* (input) {
     for await (const chunk of input) {
+      size += chunk.byteLength
       hash.update(chunk)
       yield chunk
     }
   }, createWriteStream(path, {flags: 'wx', mode: 0o600}))
   if (hash.digest('hex') !== expected) throw new UpdateError('integrity')
+  return size
 }
 
 export function createUpdater(options: Options) {
@@ -163,10 +166,10 @@ export function createUpdater(options: Options) {
       directory = await mkdtemp(join(options.temp, 'barkever-update-'))
       const partial = join(directory, 'download.part')
       const archive = join(directory, 'Barkever.zip')
-      await saveArchive(artifact, partial, release.sha256)
+      const size = await saveArchive(artifact, partial, release.sha256)
       await rename(partial, archive)
       phase = 'installer'
-      await installer.stage(archive, release.version, release.sha256)
+      await installer.stage(archive, release.version, release.sha256, size)
       result = {status: 'ready', version: release.version}
     } catch (error) {
       result = {status: 'error', reason: error instanceof UpdateError ? error.reason : phase}
