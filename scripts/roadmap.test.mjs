@@ -56,16 +56,20 @@ test("the real ROADMAP table parses: P0 to P7 in order, and every After names a 
 });
 
 test("the roadmap accounts for all five P7 ideas and records why Entire was dropped", () => {
-  const triage = new Map(readP7Triage(file("docs/ROADMAP.md")));
-  assert.deepEqual([...triage.keys()], ["Semantic search", "Meeting notes", "MCP server", "Entire gates and CI", "Reminders"]);
-  assert.match(triage.get("Entire gates and CI"), /GitHub checks/);
+  const triage = readP7Triage(file("docs/ROADMAP.md"));
+  assert.deepEqual(triage.map(([item]) => item), ["Semantic search", "Meeting notes", "MCP server", "Entire gates and CI", "Reminders"]);
+  assert.match(new Map(triage).get("Entire gates and CI"), /GitHub checks/);
 });
 
-test("each real P7 row has words for a reason or one task id, never both", () => {
+test("each real P7 row has a reason or its own task id, never both", () => {
+  const tasks = new Set();
   for (const [item, reason, task = ""] of readP7Triage(file("docs/ROADMAP.md"))) {
     const dropped = /[\p{L}\p{N}]/u.test(reason);
     assert.equal(dropped, task === "", item);
-    if (!dropped) assert.match(task, /^`task-[0-9a-f]+`$/, item);
+    if (dropped) continue;
+    assert.match(task, /^`task-[0-9a-f]+`$/, item);
+    assert.ok(!tasks.has(task), `${item} reuses ${task}`);
+    tasks.add(task);
   }
 });
 
