@@ -84,6 +84,31 @@ test('sync stops before any request when a selector can escape the Barkever scop
   assert.equal(calls.callCount(), 0)
 })
 
+test('only the exact barkever/default target syncs: case, padding and look-alike spellings stop before any request', async (t) => {
+  const calls = backend(t)
+  const outside = /Set BARKPARK_WORKSPACE to barkever and BARKPARK_PROJECT to default/
+  const spellings = {
+    BARKPARK_WORKSPACE: ['Guerrilla', 'GUERRILLA', ' guerrilla', 'guerrilla\n', ' ', 'Barkever', 'BARKEVER', ' barkever', 'barkever\t', 'bark\u0435ver', 'barkever-test', 'barkever/../guerrilla'],
+    BARKPARK_PROJECT: ['Guerrilla', 'GUERRILLA', ' guerrilla', 'Default', 'DEFAULT', ' default', 'default\n', 'guerrilla/../default'],
+  }
+  for (const [key, values] of Object.entries(spellings)) {
+    for (const value of values) {
+      process.env = {BARKPARK_URL: origin, [key]: value}
+      await assert.rejects(mutate([{create: note}]), outside, `${key}=${JSON.stringify(value)}`)
+    }
+  }
+  const e2e = {BARKPARK_URL: origin, BARKEVER_E2E: '1', BARKPARK_WORKSPACE: 'barkever-test', BARKPARK_PROJECT: 'default', BARKPARK_DATASET: 'e2e-20261221000000-111'}
+  for (const scope of [{BARKPARK_WORKSPACE: 'guerrilla'}, {BARKPARK_WORKSPACE: 'Barkever-Test'}, {BARKPARK_WORKSPACE: ' barkever-test'}, {BARKPARK_WORKSPACE: undefined}, {BARKPARK_PROJECT: 'Default'}, {BARKPARK_PROJECT: undefined}]) {
+    process.env = {...e2e, ...scope}
+    await assert.rejects(mutate([{create: note}]), /barkever-test\/default/, JSON.stringify(scope))
+  }
+  for (const flag of ['true', ' 1', 'yes']) {
+    process.env = {...e2e, BARKEVER_E2E: flag}
+    await assert.rejects(mutate([{create: note}]), outside, `BARKEVER_E2E=${JSON.stringify(flag)}`)
+  }
+  assert.equal(calls.callCount(), 0)
+})
+
 test('Barkpark transport refuses task creates and paths out of the scoped API before fetch', (t) => {
   const calls = backend(t)
   const init = {method: 'POST', body: JSON.stringify({title: 'Pack the tent'})}

@@ -46,7 +46,7 @@ The type check alone keeps a line off the board, even if the bp board's workspac
 | `scripts/seed-fixtures.mjs` (dev) | fixture `note` and `notebook` | `barkparkConfig` with no workspace, so `barkever` |
 | `scripts/roadmap.mjs` (repo tooling) | nothing in Barkpark. `bp task get` only reads | — |
 
-`app/src/server/board-target.test.ts` plants a guerrilla board in a fake `~/.config/bp`, `~/.config/barkpark` and `BP_*`. It creates and ticks a checklist against a fake Barkpark on a free local port, and every request names `/w/barkever/p/default`. A guerrilla `BARKPARK_WORKSPACE`, `BARKPARK_PROJECT`, URL path or dataset is refused before the server sees a request.
+`app/src/server/board-target.test.ts` plants a guerrilla board in a fake `~/.config/bp`, `~/.config/barkpark` and `BP_*`. It creates and ticks a checklist against a fake Barkpark on a free local port, and every request names `/w/barkever/p/default`. A guerrilla `BARKPARK_WORKSPACE`, `BARKPARK_PROJECT`, URL path or dataset is refused before the server sees a request. `app/src/server/task-isolation.test.ts` and `mac/src/mac.test.ts` hold the exact match: `Guerrilla`, `GUERRILLA`, padded, blank and look-alike spellings of either name stop sync before any fetch, also after the Mac app trims them, and so does an E2E flag other than `1`.
 
 **Limits.** The fake board models only the predicates these fixtures touch: type, workspace and project, across every dataset. It leaves out twin collapse, drafts and the other filters. Its patch handler only merges `set`: it doesn't apply `unset` or check `ifRevisionID`. It can't catch a Barkpark regression; Barkpark's own tests cover `do_index`.
 
