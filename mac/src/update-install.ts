@@ -9,7 +9,7 @@ import {pipeline} from 'node:stream/promises'
 import {promisify} from 'node:util'
 import {UpdateError, type UpdateInstaller} from './updater.ts'
 
-type Transfer = {delivery?: Promise<boolean>; complete: boolean}
+type Transfer = {delivery?: Promise<boolean>}
 type StageEvent = 'update-downloaded' | 'update-not-available'
 type NativeUpdater = Pick<Electron.AutoUpdater, 'setFeedURL' | 'checkForUpdates' | 'quitAndInstall'> & {
   on(event: 'error', listener: () => void): void
@@ -79,6 +79,7 @@ export function squirrelInstaller(native: NativeUpdater, verify = verifyArchive)
   function stageFrom(url: string, transfer: Transfer) {
     return new Promise<void>((resolve, reject) => {
       let settled = false
+      let nativeRejected = false
       const cleanup = () => {
         settled = true
         clearTimeout(deadline)
@@ -88,15 +89,19 @@ export function squirrelInstaller(native: NativeUpdater, verify = verifyArchive)
       }
       const ready = async () => {
         if (!await transfer.delivery) return failed(new UpdateError('transfer'))
-        if (settled) return
+        if (settled || nativeRejected) return
         cleanup()
         resolve()
       }
-      const failed = (cause?: UpdateError) => {
+      const failed = async (cause?: UpdateError) => {
+        if (!(cause instanceof UpdateError)) {
+          nativeRejected = true
+          if (transfer.delivery) await transfer.delivery
+          cause = new UpdateError('installer')
+        }
         if (settled) return
         cleanup()
-        if (cause instanceof UpdateError) return reject(cause)
-        reject(new UpdateError(transfer.delivery && !transfer.complete ? 'transfer' : 'installer'))
+        reject(cause)
       }
       const deadline = setTimeout(() => {
         timeout = new UpdateError('restart-required')
@@ -118,7 +123,7 @@ export function squirrelInstaller(native: NativeUpdater, verify = verifyArchive)
     async stage(archive, version, sha256, size) {
       if (timeout) throw timeout
       await verify(archive, version)
-      const transfer: Transfer = {complete: false}
+      const transfer: Transfer = {}
       const route = `/${randomUUID()}`
       const zip = `${route}/Barkever.zip`
       let host: string
@@ -133,10 +138,7 @@ export function squirrelInstaller(native: NativeUpdater, verify = verifyArchive)
         const failed = onError
         res.setHeader('Content-Type', 'application/zip')
         res.setHeader('Content-Length', size)
-        transfer.delivery = pipeline(verifiedBytes(archive, sha256, size), res).then(() => {
-          transfer.complete = true
-          return true
-        }, (error) => {
+        transfer.delivery = pipeline(verifiedBytes(archive, sha256, size), res).then(() => true, (error) => {
           failed?.(error instanceof UpdateError ? error : new UpdateError('transfer'))
           return false
         })
