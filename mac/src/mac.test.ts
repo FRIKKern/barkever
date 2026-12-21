@@ -288,6 +288,15 @@ test('the Mac server refuses to sync with the guerrilla workspace', () => {
   assert.throws(() => barkparkConfig(env), /barkever/)
 })
 
+test('the Mac server refuses guerrilla in any case or padding after it trims the target', () => {
+  for (const key of ['BARKPARK_WORKSPACE', 'BARKPARK_PROJECT'] as const) {
+    for (const value of ['Guerrilla', 'GUERRILLA', ' guerrilla ', '\tguerrilla\n', '  ']) {
+      const env = serverEnv({[key]: value}, 's'.repeat(43), '/usr/bin')
+      assert.throws(() => barkparkConfig(env), /Set BARKPARK_WORKSPACE to barkever and BARKPARK_PROJECT to default/, `${key}=${JSON.stringify(value)}`)
+    }
+  }
+})
+
 test('bp settings in the Mac app’s environment never reach the server or its AI children', () => {
   const bp = {BP_WORKSPACE: 'guerrilla', BP_PROJECT: 'guerrilla', BP_BOARD: 'guerrilla', BP_TOKEN: 'fixture-bp-credential', BARKPARK_BOARD: 'guerrilla', XDG_CONFIG_HOME: '/fixture/.config'}
   const env = serverEnv({...bp, HOME: '/fixture'}, 's'.repeat(43), '/usr/bin')
