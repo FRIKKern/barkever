@@ -62,7 +62,9 @@ test('the fake refuses a call that carries an API key', async () => {
 test('the fake credential check accepts plain mentions and lookalikes', () => {
   assert.equal(credentialRefusal(['api-key', `sk-learn-${'a'.repeat(35)}`], {}), undefined)
   const lookalikes = ['--sort-key', 'name', '--primary-key=id', '--max-tokens=5', '--token-budget', '5', '--secretary', '--monkey=1',
-    JSON.stringify({keyboardLayout: 'nb', apiKeyboard: 1, tokenizer: 'x'})]
+    JSON.stringify({keyboardLayout: 'nb', apiKeyboard: 1, tokenizer: 'x'}),
+    '-c', 'forced_login_method="chatgpt"', '-c', 'preferred_auth_method="chatgpt"', '--settings', JSON.stringify({forceLoginMethod: 'claudeai'}),
+    '--env', 'production', '--order=SORT_KEY', 'KEYBOARD_LAYOUT', '--environment-key-hint']
   assert.equal(credentialRefusal(lookalikes, {SORT_KEY: 'name', BARKPARK_TOKEN: 'fixture', CODEX_HOME: '/h', CLAUDE_CONFIG_DIR: '/c'}), undefined)
 })
 
@@ -122,6 +124,14 @@ for (const cli of ['claude', 'codex'] as const) {
       [`--OPEN_AI_KEY=${secret}`],
       ['--access-token', secret],
       [`--accessToken=${secret}`],
+      ['--secret', secret],
+      ['-c', `model_providers.custom.env_key="${openaiKey}"`],
+      ['--env-key', 'ACME_MODEL'],
+      ['--from-env', openaiKey],
+      ['--config', JSON.stringify({keySource: 'GEMINI_API_KEY'})],
+      ['-c', 'preferred_auth_method="apikey"'],
+      ['-c', 'forced_login_method="api"'],
+      ['--settings', JSON.stringify({forceLoginMethod: 'console'})],
     ]
     const refusals = [
       ...names.map((name) => ({label: name, args: [], extra: {[name]: secret}, reason: `the environment carries ${name}`})),
