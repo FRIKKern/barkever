@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {EventEmitter, once} from 'node:events'
 import {mkdtemp, readFile, readdir, rm} from 'node:fs/promises'
-import {createServer, type RequestListener} from 'node:http'
+import {createServer, ServerResponse, type RequestListener} from 'node:http'
 import {tmpdir} from 'node:os'
 import {basename, dirname, join} from 'node:path'
 import {test, type TestContext} from 'node:test'
@@ -285,4 +285,30 @@ test('the native installer reads only the verified local archive and stages it b
   assert.equal(native.quitAndInstall.mock.callCount(), 0)
   updater.install()
   assert.equal(native.quitAndInstall.mock.callCount(), 1)
+})
+
+test('a native rejection after the last ZIP write but before response finish is an installer failure', async (t) => {
+  const {options} = await fixture(t)
+  let feed: string
+  let download: Promise<ArrayBuffer> | undefined
+  const native = Object.assign(new EventEmitter(), {
+    setFeedURL: ({url}: {url: string}) => { feed = url },
+    checkForUpdates() {
+      download = fetch(`${feed}/Barkever.zip`).then((response) => response.arrayBuffer())
+      void download.catch(() => native.emit('error'))
+    },
+    quitAndInstall: t.mock.fn(),
+  })
+  const end = ServerResponse.prototype.end
+  t.mock.method(ServerResponse.prototype, 'end', function (this: ServerResponse, ...args: Parameters<typeof end>) {
+    if (this.getHeader('Content-Type') === 'application/zip') native.emit('error')
+    return Reflect.apply(end, this, args)
+  })
+  const installer = squirrelInstaller(native, async () => {})
+  const updater = createUpdater({...options, installer})
+  assert.deepEqual(await updater.check(), {status: 'error', reason: 'installer'})
+  assert.ok(download)
+  assert.deepEqual(Buffer.from(await download), archive)
+  updater.install()
+  assert.equal(native.quitAndInstall.mock.callCount(), 0)
 })
