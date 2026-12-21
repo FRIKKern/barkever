@@ -34,6 +34,9 @@ const isDone = (task) => task.lifecycle_status === "done";
 const isMilestone = (task) => /^P\d /.test(task.title);
 const itemKey = (title) => title.trim().toLowerCase();
 const filedStatuses = new Set(["open", "in_progress", "blocked", "done"]);
+// A drop reason needs words. A lone dash or other mark is a blank cell.
+const hasWords = (text = "") => /[\p{L}\p{N}]/u.test(text);
+const taskCell = (cell = "") => cell.replace(/^`([^`]*)`$/, "$1").trim();
 
 function unresolvedP7(title, children, triage) {
   const listed = title?.match(/^P7 Later:\s*(.+)$/)?.[1].split(",").map((item) => item.trim()) ?? [];
@@ -43,15 +46,18 @@ function unresolvedP7(title, children, triage) {
   const items = new Map([...listed, ...triage.map(([item]) => item)].map((item) => [itemKey(item), item]));
   return [...items].flatMap(([key, item]) => {
     const rows = triage.filter(([name]) => itemKey(name) === key);
-    const reason = rows[0]?.[1]?.trim();
+    const [, said = "", named = ""] = rows[0] ?? [];
+    const reason = hasWords(said);
+    const cell = taskCell(named);
     const tasks = children.filter((task) => isLive(task) && itemKey(task.title) === key);
-    if (rows.length > 1 || tasks.length > 1 || (reason && tasks.length)) {
+    if (rows.length > 1 || tasks.length > 1 || (reason && (tasks.length || cell))) {
       return [`Keep one outcome for “${item}”.`];
     }
     const [task] = tasks;
     const filed = task && filedStatuses.has(task.lifecycle_status) && /^task-[0-9a-f]+$/.test(task.doc_id) &&
       children.filter((child) => child.doc_id === task.doc_id).length === 1;
-    return reason || filed ? [] : [`File “${item}” as its own child task or record a drop reason.`];
+    if (!reason && !filed) return [`File “${item}” as its own child task or record a drop reason.`];
+    return cell && cell !== task?.doc_id ? [`Make the Task cell for “${item}” name ${task.doc_id}.`] : [];
   });
 }
 

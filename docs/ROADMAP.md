@@ -39,6 +39,6 @@ npm run roadmap:publish    # lead, on a clean main that holds all of staging, no
 | Entire gates and CI | Barkever moved to GitHub. GitHub checks now cover every push. [0036](decisions/0036-leave-entire-for-github.md), [0040](decisions/0040-github-checks-every-push.md) | |
 | Reminders | | `task-48c2e4ee97338c0f` |
 
-Items without a drop reason need one child task each, with the item name as its title. [P7 on Barkpark](https://github.com/FRIKKern/barkpark/issues/24658)
+Items without a drop reason need one child task each, with the item name as its title. A drop reason needs words, not just a dash. A filled Task cell names that child task; a dropped item leaves it blank. [P7 on Barkpark](https://github.com/FRIKKern/barkpark/issues/24658)
 
 [![The journeys and how far each one is](img/journeys.svg)](../JOURNEYS.md)

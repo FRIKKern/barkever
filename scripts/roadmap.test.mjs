@@ -61,6 +61,14 @@ test("the roadmap accounts for all five P7 ideas and records why Entire was drop
   assert.match(triage.get("Entire gates and CI"), /GitHub checks/);
 });
 
+test("each real P7 row has words for a reason or one task id, never both", () => {
+  for (const [item, reason, task = ""] of readP7Triage(file("docs/ROADMAP.md"))) {
+    const dropped = /[\p{L}\p{N}]/u.test(reason);
+    assert.equal(dropped, task === "", item);
+    if (!dropped) assert.match(task, /^`task-[0-9a-f]+`$/, item);
+  }
+});
+
 test("the real JOURNEYS table parses to ten rows and keeps the first clause of each rule", () => {
   const rows = readJourneys(file("JOURNEYS.md"));
   assert.equal(rows.length, 10);
@@ -161,6 +169,58 @@ test("P7 checks ideas from its Barkpark title and the roadmap table", () => {
     { p7Triage: [["Old review tool", "GitHub checks replaced it."], ["Extra idea", ""]] },
     { title: "P7 Later:" },
   ]) assert.equal(wantedIssues(p7Model(input)).at(-1).state, "open");
+});
+
+const p7State = (input) => wantedIssues(p7Model(input)).at(-1).state;
+const reasoned = (reason, cell) => [["Old review tool", reason, ...(cell === undefined ? [] : [cell])]];
+
+test("P7 reads a drop reason of only a dash or other marks as blank", () => {
+  for (const reason of ["—", "-", "–", "…", "?", "**", "``"]) {
+    assert.equal(p7State({ p7Triage: reasoned(reason) }), "open", reason);
+    assert.deepEqual(p7Model({ p7Triage: reasoned(reason) }).p7Pending, ["File “Old review tool” as its own child task or record a drop reason."], reason);
+    assert.equal(p7State({ p7Triage: reasoned(reason), children: [...filed, later("Old review tool", "task-a4")] }), "closed", reason);
+  }
+  for (const reason of ["Out of scope for 2.", "0036"]) assert.equal(p7State({ p7Triage: reasoned(reason) }), "closed", reason);
+});
+
+test("P7 holds the Task cell to the one filed child task", () => {
+  const cells = (meeting, review = ["GitHub checks replaced it."]) => [["Meeting starter", "", meeting], ["Old review tool", ...review]];
+  for (const cell of ["`task-a3`", "task-a3", ""]) assert.equal(p7State({ p7Triage: cells(cell) }), "closed", cell);
+  const wrong = p7Model({ p7Triage: cells("`task-a9`") });
+  assert.equal(wantedIssues(wrong).at(-1).state, "open");
+  assert.deepEqual(wrong.p7Pending, ["Make the Task cell for “Meeting starter” name task-a3."]);
+  const both = p7Model({ p7Triage: cells("", ["GitHub checks replaced it.", "`task-a4`"]) });
+  assert.equal(wantedIssues(both).at(-1).state, "open");
+  assert.deepEqual(both.p7Pending, ["Keep one outcome for “Old review tool”."]);
+  const unfiled = p7Model({ p7Triage: cells("`task-a3`"), children: filed.slice(0, 1) });
+  assert.deepEqual(unfiled.p7Pending, ["File “Meeting starter” as its own child task or record a drop reason."]);
+});
+
+test("P7 ignores a cancelled retry or a cancelled task for a dropped idea", () => {
+  for (const children of [
+    [...filed, later("Meeting starter", "task-a5", "cancelled")],
+    [...filed, later("Old review tool", "task-a6", "cancelled")],
+    [filed[0], later("Meeting starter", "task-a5", "cancelled"), filed[1]],
+  ]) assert.equal(p7State({ children }), "closed", JSON.stringify(children));
+});
+
+test("P7 refuses a child task with an unknown status or a malformed id, and trims its title", () => {
+  for (const bad of [later("Meeting starter", "task-a3", "draft"), { title: "Meeting starter", doc_id: "task-a3" }, later("Meeting starter", "task-a3g"), later("Meeting starter", "task-a3\n")]) {
+    assert.equal(p7State({ children: [filed[0], bad] }), "open", JSON.stringify(bad));
+  }
+  assert.equal(p7State({ children: [filed[0], later("  Meeting starter \t", "task-a3")] }), "closed");
+});
+
+test("P7 refuses a Barkpark title with a blank or repeated idea", () => {
+  for (const title of [
+    "P7 Later: find related notes, , meeting starter, old review tool",
+    "P7 Later: find related notes, meeting starter, old review tool,",
+    "P7 Later: find related notes, meeting starter, old review tool, Meeting Starter",
+  ]) {
+    const p7 = p7Model({ title });
+    assert.equal(wantedIssues(p7).at(-1).state, "open", title);
+    assert.deepEqual(p7.p7Pending, ["Check the item list in the Barkpark task title."], title);
+  }
 });
 
 test("a stamp with no evidence is not a sign-off", () => {
