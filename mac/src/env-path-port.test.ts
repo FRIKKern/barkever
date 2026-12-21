@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
 import {once} from 'node:events'
-import fs, {linkSync, readFileSync, readdirSync, writeFileSync} from 'node:fs'
+import fs, {linkSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs'
 import {syncBuiltinESMExports} from 'node:module'
 import {dirname, join} from 'node:path'
 import {test} from 'node:test'
 import {Worker} from 'node:worker_threads'
 import {barkparkConfig} from '../../app/src/server/config.ts'
 import {testDir} from './ai/fakes.ts'
+import {childEnv, findTool} from './ai/provider.ts'
 import {installPort, savedPort} from './port.ts'
 import {serverEnv} from './server-env.ts'
-import {loginShellPath, mergePath, pathFromShell} from './shell-path.ts'
+import {knownPath, loginShellPath, mergePath, pathFromShell} from './shell-path.ts'
 
 test('two first calls agree on one port and later calls reuse it', async () => {
   const file = join(testDir('barkever-port-'), 'port')
@@ -132,6 +134,22 @@ test('a port file holds a decimal port above 1024', () => {
   }
   writeFileSync(file, ' 65535\n')
   assert.equal(savedPort(file), 65535)
+})
+
+test('CLI wrappers can use system tools before the login shell responds when PATH is missing', () => {
+  const home = testDir('barkever-home-')
+  const bin = join(home, '.local', 'bin')
+  mkdirSync(bin, {recursive: true})
+  const wrapper = join(bin, 'barkever-probe')
+  writeFileSync(wrapper, '#!/usr/bin/env sh\ndirname "$0"\n', {mode: 0o700})
+
+  for (const PATH of [undefined, '', '  ', '::']) {
+    const env = {HOME: home, PATH}
+    const path = knownPath(env)
+    assert.equal(findTool('barkever-probe', path), wrapper)
+    assert.equal(execFileSync(wrapper, {env: childEnv(env, path), encoding: 'utf8'}).trim(), bin)
+  }
+  assert.equal(knownPath({HOME: home, PATH: '/custom/bin'}), `/custom/bin:${bin}:/opt/homebrew/bin:/usr/local/bin`)
 })
 
 test('the shell can print banners around a PATH with spaces, quotes and non-ASCII characters', async () => {

@@ -4,6 +4,7 @@ import {accountHome} from './account-home.ts'
 
 const MARK = '__BARKEVER_PATH__'
 const FRAME = `\0${MARK}\0`
+const FINDER_PATH = '/usr/bin:/bin:/usr/sbin:/sbin'
 const KNOWN = ['/opt/homebrew/bin', '/usr/local/bin']
 const MAX_OUTPUT = 1024 * 1024
 
@@ -28,9 +29,10 @@ export function mergePath(...paths: (string | undefined)[]): string {
   return [...new Set(paths.flatMap((p) => p?.split(':') ?? []).filter(Boolean))].join(':')
 }
 
-export function knownPath() {
-  const home = accountHome(process.env.HOME)
-  return mergePath(process.env.PATH, home && join(home, '.local', 'bin'), ...KNOWN)
+export function knownPath(env: NodeJS.ProcessEnv = process.env) {
+  const home = accountHome(env.HOME)
+  const path = env.PATH?.split(':').some((dir) => dir.trim()) ? env.PATH : FINDER_PATH
+  return mergePath(path, home && join(home, '.local', 'bin'), ...KNOWN)
 }
 
 export function loginShellPath(shell = process.env.SHELL || '/bin/zsh', timeout = 5000): Promise<string | undefined> {
