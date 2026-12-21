@@ -42,11 +42,11 @@ const SCHEMA = {
 
 export const prompt = ({question, notes}: AskRequest) => `Question: ${question}\n\n<notes>\n${notes.map((n) => JSON.stringify(n)).join('\n')}\n</notes>`
 
-export const squash = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase()
+export const squash = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase().normalize('NFC')
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-const wholeWords = (quote: string) => new RegExp(`(?<![\\p{L}\\p{N}])${escape(quote)}(?![\\p{L}\\p{N}])`, 'u')
+const wholeWords = (quote: string) => new RegExp(`(?<![\\p{L}\\p{N}\\p{M}])${escape(quote)}(?![\\p{L}\\p{N}\\p{M}])`, 'u')
 
 const isAnswer = (d: Answer) =>
   typeof d?.found === 'boolean' && typeof d.answer === 'string' && Array.isArray(d.citations) && d.citations.every((c) => typeof c?.id === 'string' && typeof c.quote === 'string')
