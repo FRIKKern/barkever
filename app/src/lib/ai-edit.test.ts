@@ -17,6 +17,12 @@ test('AI Edit sends only the selected plain blocks, in note order, and never a b
   assert.deepEqual(editable(sitemap.blocks, ['fx-note-01-l']), [])
 })
 
+test('a block with bold, a code span or a link mark is never sent, so a rewrite cannot strip its formatting', () => {
+  const marked = (id: string, marks: unknown[]) => ({id, type: 'paragraph', content: [{type: 'text', value: 'Ship '}, {type: 'text', value: 'today', marks}]}) as unknown as Block
+  const blocks = [marked('bold', ['strong']), marked('code', ['code']), marked('link', [{type: 'link', href: 'https://example.com/'}]), marked('bare', []), para('plain')]
+  assert.deepEqual(editable(blocks, blocks.map((b) => b.id)), [{id: 'bare', text: 'Ship today'}, {id: 'plain', text: 'plain'}])
+})
+
 test('the request carries the note as its one source', () => {
   const req = editRequest(kickoff, 'Tighten this', editable(kickoff.blocks, ['fx-note-00-p1']))
   assert.deepEqual(req.note, {id: 'fx-note-00', title: 'Harbor redesign: kickoff'})

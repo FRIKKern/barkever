@@ -1,6 +1,6 @@
 import {validate, type ValidationError} from 'portable-doc/packages/validate/index.js'
 import {asked, type AskNote, type Citation} from './ask.ts'
-import {contentOf, inlineText, type Block, type Note} from './model.ts'
+import {contentOf, inlineText, type Block, type Inline, type Note} from './model.ts'
 
 export type EditBlock = {id: string; text: string}
 export type EditRequest = {instruction: string; note: {id: string; title: string}; blocks: EditBlock[]; notes: AskNote[]}
@@ -8,7 +8,10 @@ export type Change = {block: string; after: string}
 export type Edited = {changes: Change[]; citations: Citation[]; provider: string; model: string; tokens: number; costUsd: number | null; read: number}
 export type EditReply = Edited | {error: string}
 
-const plain = (b: Block) => (b.type === 'paragraph' || b.type === 'heading') && contentOf(b).every((x) => x.type === 'text')
+// A rewrite comes back as one bare text run, so text with a mark (bold, code, a link) would lose it.
+const unmarked = ({marks}: Inline & {marks?: unknown}) => marks == null || (Array.isArray(marks) && !marks.length)
+
+const plain = (b: Block) => (b.type === 'paragraph' || b.type === 'heading') && contentOf(b).every((x) => x.type === 'text' && unmarked(x))
 
 export const textOf = (b: Block) => inlineText(contentOf(b))
 
