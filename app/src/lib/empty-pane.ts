@@ -15,6 +15,7 @@ const ARRIVING: Record<Reach, string> = {
   online: 'Notes from Barkpark are still arriving.',
   offline: 'Notes from Barkpark will arrive when this device is online.',
   unreachable: 'Notes from Barkpark will arrive once Barkpark answers.',
+  refused: 'This account doesn’t have access to the notes in Barkpark, so none can arrive.',
 }
 
 export function emptyPane({s, shelf, shown, trash, canNew, settled, reach, keys = true}: Here): EmptyPane {

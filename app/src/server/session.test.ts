@@ -9,7 +9,7 @@ const hooks = registerHooks({
   resolve: (specifier, context, next) => next(/^\.\/[a-z-]+$/.test(specifier) ? `${specifier}.ts` : specifier, context),
   load(url, context, next) {
     const loaded = next(url, context)
-    return url.endsWith('/server/session.ts') ? {...loaded, source: String(loaded.source).replaceAll('import.meta.env.DEV', 'false')} : loaded
+    return url.endsWith('/server/session.ts') ? {...loaded, source: String(loaded.source).replaceAll(/import\.meta\.env\.(DEV|PROD)/g, 'false')} : loaded
   },
 })
 const {COOKIE, currentReplica, movedFrom, movedOrStale, signOut, UPSTREAM_ABORT_MS, whoAmI} = await import('./session.ts')

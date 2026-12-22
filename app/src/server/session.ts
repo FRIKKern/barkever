@@ -9,6 +9,8 @@ import {requireProductionDenial} from './e2e-isolation.ts'
 import {appTokenStatus, CALL_MS, cancel, poll, revoke, start, type Polled, type Started} from './browser-sign-in.ts'
 
 export const COOKIE = 'bk_session'
+export const ENDED = 'bk_ended'
+const ENDED_S = 600
 const MAX_AGE = 60 * 60 * 24 * 30
 
 // `gen` is the signed-out list generation the session was sealed in (signed-out.ts); only the list's current generation
@@ -97,6 +99,10 @@ export async function movedOrStale(replica: unknown): Promise<Moved | undefined>
   return movedFrom(replica)
 }
 
+// A cookie that no longer opens a session ended without a sign-out: a sign-out deletes it. When Barkpark refuses the
+// token, whoAmI deletes the cookie and leaves ENDED for the sign-in page to read.
+export const signInEnded = () => !readSession() && (getCookie(ENDED) === '1' || !!getCookie(COOKIE))
+
 export async function whoAmI(): Promise<Me> {
   setResponseHeader('cache-control', 'private, no-store')
   if (sharedToken()) return {email: null, replica: await replicaOf(null)}
@@ -104,6 +110,7 @@ export async function whoAmI(): Promise<Me> {
   if (!s) return null
   const status = await (s.kind === 'app' ? appTokenStatus(s.token) : auth('/me', {headers: {authorization: `Bearer ${s.token}`}}).then((res) => res.status)).catch(() => undefined)
   if (status !== 401) return {email: s.email, replica: await replicaOf(s.email)}
+  setCookie(ENDED, '1', {httpOnly: true, sameSite: 'lax', secure: import.meta.env.PROD, path: '/', maxAge: ENDED_S})
   deleteCookie(COOKIE, {path: '/'})
   return null
 }
@@ -150,6 +157,7 @@ function keep(s: Omit<Session, 'exp'>) {
   const gen = signedOut().generation()
   const session: Session = {...s, exp: Math.floor(Date.now() / 1000) + MAX_AGE, gen}
   setCookie(COOKIE, seal(session, sessionSecret()), {httpOnly: true, sameSite: 'lax', secure: import.meta.env.PROD, path: '/', maxAge: MAX_AGE})
+  if (getCookie(ENDED)) dropCookie(ENDED, {path: '/'})
 }
 
 export const startInBrowser = (): Promise<Started> => start()

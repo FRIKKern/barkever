@@ -17,8 +17,8 @@ type Step =
 const SHOW_SIGNED_IN_MS = 1200
 const LOCAL_SERVER_DOWN = {state: 'stopped', why: 'offline', message: 'Barkever lost its own connection. Try again.'} as const
 
-export function BrowserSignIn({browser, onIn, onEmail, ready}: {browser: Browser; onIn: () => void; onEmail: () => void; ready: boolean}) {
-  const [step, setStep] = useState<Step>({view: 'choose'})
+export function BrowserSignIn({browser, onIn, onEmail, ready, note}: {browser: Browser; onIn: () => void; onEmail: () => void; ready: boolean; note?: string}) {
+  const [step, setStep] = useState<Step>({view: 'choose', message: note})
   const waitingFor = useRef<string | undefined>(undefined)
   const here = useRef(false)
   waitingFor.current = step.view === 'waiting' ? step.flow : undefined

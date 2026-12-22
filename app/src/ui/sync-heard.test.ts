@@ -99,3 +99,17 @@ test('Shell mounts the region in both layouts, and the banner no longer speaks o
   const banner = shell.slice(shell.indexOf('className="offline"'), shell.indexOf('className="offline"') + 120)
   assert.doesNotMatch(banner, /role=|aria-live/)
 })
+
+test('losing access says so, and never that Barkpark cannot be reached', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host as unknown as HTMLElement)
+  await act(async () => reached(true))
+  await act(async () => root.render(createElement(SyncHeard, {wait: WAIT})))
+  await act(async () => {
+    reached('refused')
+    await new Promise((done) => setTimeout(done, WAIT * 3))
+  })
+  assert.equal(host.textContent, HEARD.refused)
+  await act(async () => (reached(true), root.unmount()))
+})

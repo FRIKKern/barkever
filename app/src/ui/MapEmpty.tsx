@@ -11,6 +11,7 @@ export const AWAY: Record<Reach, string | null> = {
   online: null,
   offline: 'This device is offline, so notes from Barkpark can’t arrive yet.',
   unreachable: 'Barkpark isn’t answering, so notes from it can’t arrive yet.',
+  refused: 'This account doesn’t have access to the notes in Barkpark, so none can arrive.',
 }
 export const WHY = 'map-none-why'
 

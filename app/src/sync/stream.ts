@@ -63,6 +63,11 @@ export function openStream(since: number | null, replica: string, onFrame: (f: F
     stop('closed')
     accountMoved(moved((e as MessageEvent<string>).data))
   })
+  es.addEventListener('refused', () => {
+    if (ended) return
+    reached('refused')
+    close()
+  })
   es.addEventListener('overloaded', close)
   es.onerror = () => {
     if (ended) return

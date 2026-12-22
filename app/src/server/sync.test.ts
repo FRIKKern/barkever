@@ -103,3 +103,19 @@ test('a stream asked for with another account’s replica key never opens Barkpa
   assert.equal(calls.callCount(), 1)
   assert.equal(new Headers(calls.calls[0].arguments[1]?.headers).get('last-event-id'), '10')
 })
+
+for (const status of [403, 404]) {
+  test(`Barkpark refusing the stream with ${status} is told apart from Barkpark not answering`, async (t) => {
+    backend(t, new Response('no', {status}))
+    const refused = await listen(null, 'fixture-replica', new AbortController().signal)
+    assert.equal(refused.status, 200)
+    assert.equal(refused.headers.get('content-type'), 'text/event-stream')
+    assert.equal(await refused.text(), 'event: refused\ndata: {}\n\n')
+  })
+}
+
+test('any other failed stream keeps its status', async (t) => {
+  const statuses = [401, 429, 500, 503]
+  backend(t, ...statuses.map((status) => new Response('no', {status})))
+  for (const status of statuses) assert.equal((await listen(null, 'fixture-replica', new AbortController().signal)).status, status)
+})

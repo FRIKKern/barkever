@@ -167,5 +167,9 @@ export async function listen(since: string | null, replica: string | null, signa
   const headers: Record<string, string> = {accept: 'text/event-stream'}
   if (since && /^\d+$/.test(since)) headers['last-event-id'] = since
   const up = await bpFetch(`/v1/data/listen/${dataset()}`, {headers, signal})
+  if (up.status === 403 || up.status === 404) {
+    void up.body?.cancel()
+    return new Response('event: refused\ndata: {}\n\n', {headers: STREAM_HEADERS})
+  }
   return new Response(up.body, {status: up.status, headers: STREAM_HEADERS})
 }
