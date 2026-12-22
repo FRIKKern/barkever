@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { barkparkConfig } from "../app/src/server/config.ts";
-import { writeAndPublish } from "../app/e2e/write-and-publish.ts";
+import { patient, writeAndPublish } from "../app/e2e/write-and-publish.ts";
 
 const requested = process.argv[2];
 if (requested === "production") { console.error("seed-fixtures: refusing to seed production"); process.exit(1); }
@@ -12,7 +12,7 @@ const { base, dataset, token } = barkparkConfig({ BARKPARK_URL: cfg.server, BARK
 const post = (path, body) => fetch(base + path, { method: "POST", headers: { authorization: `Bearer ${token()}`, "content-type": "application/json" }, body: JSON.stringify(body), redirect: "error" });
 
 for (const name of ["notebook", "note"]) {
-  const res = await post(`/v1/schemas/${dataset}`, JSON.parse(readFileSync(new URL(`../contracts/barkpark/${name}.json`, import.meta.url))));
+  const res = await patient(post)(`/v1/schemas/${dataset}`, JSON.parse(readFileSync(new URL(`../contracts/barkpark/${name}.json`, import.meta.url))));
   if (!res.ok) throw new Error(`schema ${name} → ${res.status} ${(await res.text()).slice(0, 300)}`);
 }
 

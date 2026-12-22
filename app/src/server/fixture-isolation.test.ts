@@ -24,7 +24,7 @@ test('the fixture seed writes only to Barkever and refuses production, scope esc
     req.resume()
     if (req.url?.includes('/publish-review/')) res.writeHead(404).end()
     else if (redirect) res.writeHead(307, {location: '/w/guerrilla/p/default/v1/data/mutate/fixtures'}).end()
-    else res.writeHead(200, {'content-type': 'application/json'}).end('{}')
+    else res.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify({results: Array(25).fill({document: {_rev: 'r1'}})}))
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   t.after(() => { server.close() })
