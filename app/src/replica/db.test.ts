@@ -12,7 +12,7 @@ const fake = 'data:text/javascript,' + encodeURIComponent(`
 `)
 const hooks = registerHooks({
   resolve(specifier, context, next) {
-    return specifier === 'idb' ? {url: fake, shortCircuit: true} : next(specifier, context)
+    return specifier === 'idb' ? {url: fake, shortCircuit: true} : next(specifier === './stars' ? './stars.ts' : specifier, context)
   },
 })
 const {db, nameReplica} = await import('./db.ts')

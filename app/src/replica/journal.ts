@@ -38,10 +38,10 @@ function readableByLastVersion(j: Jotted): Stored {
   return last ? {...j, title: last.title, titleSeq: last.seq} : j
 }
 
-function load(replica?: string): Journal {
+function load(): Journal {
   const journal: Journal = Object.create(null)
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(key(replica)) ?? '{}')
+    const stored: unknown = JSON.parse(localStorage.getItem(key()) ?? '{}')
     if (!record(stored)) return journal
     for (const [id, raw] of Object.entries(stored)) {
       const entry = record(raw) && upgraded(raw)
@@ -49,6 +49,29 @@ function load(replica?: string): Journal {
     }
   } catch {}
   return journal
+}
+
+// Only for lists nothing could be read from: whatever is in them is lost words.
+const unread = (list: unknown) => list !== undefined && (!Array.isArray(list) || list.length > 0)
+
+// Whether a journal this tab may not own holds words that never reached the database. Unlike load(), which starts afresh
+// from what it can read, it throws when the answer depends on something it can't read. The error never quotes the journal.
+export function journalHolds(replica: string): boolean {
+  const kept = localStorage.getItem(key(replica))
+  if (kept === null) return false
+  let stored: unknown
+  try {
+    stored = JSON.parse(kept)
+  } catch {}
+  if (!record(stored)) throw new Error('the journal could not be read')
+  let broken = false
+  for (const raw of Object.values(stored)) {
+    const entry = record(raw) ? upgraded(raw) : undefined
+    if (entry?.titles?.length || entry?.steps?.length) return true
+    broken ||= !record(raw) || raw.title !== undefined || unread(raw.titles) || unread(raw.steps)
+  }
+  if (broken) throw new Error('an entry in the journal could not be read')
+  return false
 }
 
 function save(j: Journal): boolean {
@@ -134,7 +157,7 @@ export function forgetJot(id: string) {
   save(j)
 }
 
-export const jotted = (replica?: string): [string, Jotted][] => Object.entries(load(replica)).filter(([, j]) => j.titles?.length || j.steps?.length)
+export const jotted = (): [string, Jotted][] => Object.entries(load()).filter(([, j]) => j.titles?.length || j.steps?.length)
 
 export function forgetJournal() {
   save({})

@@ -109,10 +109,10 @@ function openMissing(created: () => void) {
 const REPLICA = 'barkever-alice'
 const BASE = {notes: [], notebooks: [], rows: [], outbox: [] as unknown[], meta: []}
 
-function device(t: TestContext, {owner, journal, replicas = {}, listed = Object.keys(replicas), open}: {open?: (name: string) => Request; owner?: string; journal?: unknown; replicas?: Record<string, Record<string, unknown[]>>; listed?: string[] | null}) {
+function device(t: TestContext, {owner, journal, replicas = {}, listed = Object.keys(replicas), open, journalText = journal === undefined ? undefined : JSON.stringify(journal)}: {journalText?: string; open?: (name: string) => Request; owner?: string; journal?: unknown; replicas?: Record<string, Record<string, unknown[]>>; listed?: string[] | null}) {
   const kept = new Map<string, string>()
   if (owner !== undefined) kept.set('barkever-owner', owner)
-  if (journal !== undefined) kept.set(`${REPLICA}-journal`, JSON.stringify(journal))
+  if (journalText !== undefined) kept.set(`${REPLICA}-journal`, journalText)
   const databases = Object.fromEntries(Object.entries(replicas).map(([name, stores]) => [name, new Database(stores)]))
   const opened: string[] = []
   const created: string[] = []
@@ -216,7 +216,11 @@ test('a star Barkpark has not taken yet counts', async (t) => {
   })
 })
 
-const quiet = (t: TestContext) => void t.mock.method(console, 'warn', () => {})
+function quiet(t: TestContext) {
+  const said: string[] = []
+  t.mock.method(console, 'warn', (...args: unknown[]) => void said.push(args.map(String).join(' ')))
+  return said
+}
 
 test('a device that cannot be read is unknown, never nothing', async (t) => {
   const waiting = {[REPLICA]: {...BASE, outbox: [{id: 'n1'}]}}
@@ -256,6 +260,7 @@ const turns = async () => {
 }
 
 test('an open that never answers is unknown after the limit, and a connection that comes later is closed at once', async (t) => {
+  const said = quiet(t)
   t.mock.timers.enable({apis: ['setTimeout']})
   const request = new Request()
   const late = new Database({...BASE, outbox: [{id: 'n1'}]})
@@ -273,9 +278,11 @@ test('an open that never answers is unknown after the limit, and a connection th
   request.dispatchEvent(new Event('success'))
   await turns()
   assert.equal(late.closed, true)
+  assert.deepEqual(said, [`unsaved changes: this device did not answer within ${LIMIT_MS} ms`])
 })
 
 test('a read that never answers is unknown after the limit, and its connection is closed', async (t) => {
+  const said = quiet(t)
   t.mock.timers.enable({apis: ['setTimeout']})
   const {databases} = device(t, {owner, replicas: {[REPLICA]: BASE}})
   const db = databases[REPLICA]!
@@ -286,4 +293,41 @@ test('a read that never answers is unknown after the limit, and its connection i
   t.mock.timers.tick(LIMIT_MS)
   assert.equal(await looked, null)
   assert.equal(db.closed, true)
+  assert.equal(said.length, 1)
+})
+
+test('a journal that cannot be read is unknown, is left as it is, and is never quoted', async (t) => {
+  for (const [name, text] of Object.entries({
+    'cut off': '{"n1":{"seq":1,"titles":[{"seq":1,"title":"Harbour secret',
+    'a list': '["Harbour secret"]',
+    'an entry that is text': '{"n1":"Harbour secret"}',
+    'a title without a number': '{"n1":{"seq":1,"titles":[{"title":"Harbour secret"}]}}',
+    'an old entry whose title lost its number': '{"n1":{"title":"Harbour secret"}}',
+    'steps that are no list': '{"n1":{"seq":1,"steps":"Harbour secret"}}',
+  })) await t.test(name, async (t) => {
+    const said = quiet(t)
+    device(t, {owner, journalText: text, replicas: {[REPLICA]: BASE}})
+    assert.equal(await unsavedHere(), null)
+    assert.equal(localStorage.getItem(`${REPLICA}-journal`), text)
+    assert.equal(said.length, 1)
+    assert.doesNotMatch(said[0]!, /Harbour|secret/)
+  })
+})
+
+test('words that can be read count, whatever else in the journal cannot', async (t) => {
+  device(t, {owner, journal: {n1: 'broken', n2: {seq: 1, titles: [{seq: 1, title: 'Tide'}]}}, replicas: {[REPLICA]: BASE}})
+  assert.equal(await unsavedHere(), true)
+})
+
+test('a change in the database counts even when the journal cannot be read', async (t) => {
+  device(t, {owner, journalText: '{', replicas: {[REPLICA]: {...BASE, outbox: [{id: 'n1'}]}}})
+  assert.equal(await unsavedHere(), true)
+})
+
+test('a broken owner entry is never quoted', async (t) => {
+  const said = quiet(t)
+  device(t, {owner: '{"email":"alice@example.invalid'})
+  assert.equal(await unsavedHere(), null)
+  assert.equal(said.length, 1)
+  assert.doesNotMatch(said[0]!, /alice|example/)
 })

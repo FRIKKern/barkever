@@ -1,6 +1,6 @@
 import {openDB, type DBSchema, type IDBPDatabase} from 'idb'
 import type {NoteDoc, NotebookDoc, Row} from './note'
-import {STARS} from './stars.ts'
+import {STARS} from './stars'
 
 export type LocalNote = NoteDoc & {_gen?: number}
 export type Failure = {n: number; retryAt: number; why: string}

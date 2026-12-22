@@ -34,7 +34,7 @@ async function caretAtEnd(page: Page) {
   await page.keyboard.press('End')
 }
 
-async function savesWhileReplaying(page: Page, beforeReload: () => Promise<void>) {
+async function savesAfterReload(page: Page, beforeReload: () => Promise<void>) {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   await page.goto(`${ORIGIN}/?n=${NOTE}`)
@@ -44,7 +44,6 @@ async function savesWhileReplaying(page: Page, beforeReload: () => Promise<void>
   await expect(page.getByTestId('save-status')).toHaveText('Saved', {timeout: 15_000})
   await expect(page.getByTestId('sync-status')).toHaveText('Synced', {timeout: 15_000})
   await beforeReload()
-  await holdReplay(page)
   await page.goto(`${ORIGIN}/?n=${NOTE}`)
   await open(page)
   const mark = `After ${Date.now()}.`
@@ -52,7 +51,6 @@ async function savesWhileReplaying(page: Page, beforeReload: () => Promise<void>
   const t0 = performance.now()
   await page.keyboard.insertText(` ${mark}`)
   await expect.poll(() => noteText(NOTE), {timeout: 60_000, intervals: [25]}).toContain(mark)
-  await replayWasHeld(page)
   const ms = Math.round(performance.now() - t0)
   test.info().annotations.push({type: 'first save after reload', description: `${ms} ms, ${HISTORY}`})
   console.log(`first save after reload: ${ms} ms (${HISTORY}, ${HISTORY_EVENTS}+ events)`)
@@ -77,14 +75,27 @@ const rewindTo = async (page: Page, cursor: number) => {
   }, cursor)
 }
 
-test(`with ${HISTORY_EVENTS} events of history, a save typed right after a reload reaches Barkpark without waiting for the replay to end`, async ({context}) => {
+test(`with ${HISTORY_EVENTS} events of history, a reload after a short session asks for no replay, and a save typed right after it reaches Barkpark`, async ({context}) => {
   const page = await context.newPage()
-  await savesWhileReplaying(page, () => page.waitForTimeout(500))
+  const asked: (string | null)[] = []
+  await savesAfterReload(page, async () => {
+    await page.waitForTimeout(500)
+    page.on('request', (r) => {
+      const {pathname, searchParams} = new URL(r.url())
+      if (pathname === '/api/listen') asked.push(searchParams.get('since'))
+    })
+  })
+  expect(asked.length, 'the reload opened a stream').toBeGreaterThan(0)
+  expect(new Set(asked), 'a session under 60 s keeps no cursor, so no stream asks for history').toEqual(new Set([null]))
 })
 
-test(`a replica last in sync before all ${HISTORY_EVENTS} events still saves while it replays them`, async ({context}) => {
+test(`a replica last in sync before all ${HISTORY_EVENTS} events still saves before the replay has ended`, async ({context}) => {
   const page = await context.newPage()
   const replays = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/listen' && new URL(r.url()).searchParams.get('since') === '0')
-  await savesWhileReplaying(page, () => rewindTo(page, 0))
+  await savesAfterReload(page, async () => {
+    await rewindTo(page, 0)
+    await holdReplay(page)
+  })
   await replays
+  await replayWasHeld(page)
 })
