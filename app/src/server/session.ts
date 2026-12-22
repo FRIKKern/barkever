@@ -6,7 +6,7 @@ import {seal, unseal} from './seal'
 import {isGeneration, openSignedOut, type SignedOut} from './signed-out.ts'
 import {barkparkConfig} from './config.ts'
 import {requireProductionDenial} from './e2e-isolation.ts'
-import {appTokenStatus, CALL_MS, cancel, poll, revoke, start, type Polled, type Started} from './browser-sign-in.ts'
+import {appTokenStatus, CALL_MS, cancel, noWorkspace, poll, refusesAccess, revoke, start, type Polled, type Started} from './browser-sign-in.ts'
 
 export const COOKIE = 'bk_session'
 const MAX_AGE = 60 * 60 * 24 * 30
@@ -132,8 +132,13 @@ export async function signIn({email, password, code}: SignIn): Promise<SignInRes
         return {ok: false, mfa: false, message: 'E2E sign-in requires Barkpark to refuse access to barkever/production.'}
       }
     }
-    const accountEmail = body.user?.email
-    keep({email: usableEmail(accountEmail) ? accountEmail : email.trim().toLowerCase(), token: body.token})
+    const accountEmail = usableEmail(body.user?.email) ? body.user.email : email.trim().toLowerCase()
+    const status = await appTokenStatus(body.token).catch(() => undefined)
+    if (status !== undefined && refusesAccess(status)) {
+      await endSession(body.token)
+      return {ok: false, mfa: false, message: noWorkspace(accountEmail, barkparkConfig().origin)}
+    }
+    keep({email: accountEmail, token: body.token})
     return {ok: true}
   }
   const why = body?.error?.code

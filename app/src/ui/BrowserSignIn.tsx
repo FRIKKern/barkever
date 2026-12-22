@@ -10,7 +10,7 @@ export type Browser = {
 }
 
 type Step =
-  | {view: 'choose'; why?: Why; message?: string; busy?: boolean}
+  | {view: 'choose'; why?: Why; message?: string; accountPage?: string; busy?: boolean}
   | {view: 'waiting'; flow: string; code: string; url: string; every: number; offline: boolean}
   | {view: 'in'; email: string}
 
@@ -24,7 +24,7 @@ export function BrowserSignIn({browser, onIn, onEmail, ready}: {browser: Browser
   waitingFor.current = step.view === 'waiting' ? step.flow : undefined
 
   function show(next: BrowserStep | Started, current?: Extract<Step, {view: 'waiting'}>) {
-    if (next.state === 'stopped') return setStep({view: 'choose', why: next.why, message: next.message})
+    if (next.state === 'stopped') return setStep({view: 'choose', why: next.why, message: next.message, accountPage: next.accountPage})
     if (next.state === 'signed-in') return setStep({view: 'in', email: next.email})
     if (next.state === 'started') return setStep({view: 'waiting', flow: next.flow, code: next.code, url: next.url, every: next.every, offline: false})
     if (current) setStep({...current, every: next.every, offline: next.offline})
@@ -107,18 +107,25 @@ export function BrowserSignIn({browser, onIn, onEmail, ready}: {browser: Browser
     )
 
   const retry = step.why && step.why !== 'cancelled'
+  const {accountPage} = step
   return (
     <>
       <h1>Sign in</h1>
-      <p className="muted">With your Barkpark account. Your browser opens so you can approve.</p>
+      {!accountPage && <p className="muted">With your Barkpark account. Your browser opens so you can approve.</p>}
       {step.message && (
         <p className={retry ? 'sign-error' : 'sign-note'} role={retry ? 'alert' : 'status'}>
           {step.message}
         </p>
       )}
+      {accountPage && <p className="sign-hint">To use another account, log out of Barkpark in your browser first. Then sign in again.</p>}
       <button type="button" className="sign-go" disabled={!ready || step.busy} onClick={() => void begin()}>
-        {step.busy ? 'Opening your browser…' : retry ? 'Try again' : 'Sign in with Barkpark'}
+        {step.busy ? 'Opening your browser…' : accountPage ? 'Sign in again' : retry ? 'Try again' : 'Sign in with Barkpark'}
       </button>
+      {accountPage && (
+        <button type="button" className="sign-link" onClick={() => browser.open(accountPage)}>
+          Open Barkpark in your browser
+        </button>
+      )}
       <button type="button" className="sign-link" disabled={!ready} onClick={onEmail}>
         Use email and password
       </button>

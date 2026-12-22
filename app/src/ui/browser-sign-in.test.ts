@@ -79,3 +79,30 @@ test('going to email and back before Barkpark answers leaves the new choice unto
   assert.equal(v.heading(), 'Sign in')
   assert.equal(v.has('Sign in with Barkpark'), true)
 })
+
+test('without access you see whom to ask, how to use another account, and a way to sign in again', async (t) => {
+  const v = mount(t)
+  await v.show()
+  await v.press('Sign in with Barkpark')
+  const message = 'ada@example.test doesn’t have access to the Barkever workspace on box.invalid. Ask whoever runs it to invite ada@example.test, then sign in again.'
+  await v.answer({state: 'stopped', why: 'no-access', message, accountPage: 'https://sign-in.example/'})
+  assert.equal(document.querySelector('[role=alert]')?.textContent, message)
+  assert.match(document.body.textContent ?? '', /To use another account, log out of Barkpark in your browser first/)
+  await v.press('Open Barkpark in your browser')
+  assert.equal(v.opened(), 'https://sign-in.example/')
+  assert.equal(v.has('Use email and password'), true)
+  await v.press('Sign in again')
+  await v.answer(STARTED)
+  assert.equal(v.heading(), 'Approve in your browser')
+  assert.equal(v.opened(), `https://sign-in.example/ ${STARTED.url}`)
+})
+
+test('other failures offer Try again and say nothing about another account', async (t) => {
+  const v = mount(t)
+  await v.show()
+  await v.press('Sign in with Barkpark')
+  await v.answer({state: 'stopped', why: 'expired', message: 'The code expired before it was approved. Try again for a new one.'})
+  assert.equal(v.has('Try again'), true)
+  assert.equal(v.has('Open Barkpark in your browser'), false)
+  assert.doesNotMatch(document.body.textContent ?? '', /another account/)
+})

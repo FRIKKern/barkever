@@ -5,12 +5,14 @@ import {cancel, poll, start, trustedPage, type Keep, type Polled, type Started} 
 const CLOUD = 'https://api.cloud.invalid'
 const BOX = 'https://box.invalid'
 const DEVICE = 'fixture-device-code-0001'
+const NO_WORKSPACE = 'ada@example.test doesn’t have access to the Barkever workspace on box.invalid. Ask whoever runs it to invite ada@example.test, then sign in again.'
+const NO_ACCESS = {state: 'stopped', why: 'no-access', message: NO_WORKSPACE, accountPage: 'https://cloud.invalid/'}
 const SESSION = 'fixture-cloud-session-0001'
 const APP = 'bpapp_fixture-app-token-0001'
 
 type Call = {method: string; url: string; auth: string | null; team: string | null; body: unknown}
 type Answer = Response | 'offline'
-type World = {start?: () => Answer | Promise<Answer>; poll: Answer[] | ((device: string) => Answer); workspace?: number; mint?: () => Answer}
+type World = {fleet?: () => Answer; start?: () => Answer | Promise<Answer>; poll: Answer[] | ((device: string) => Answer); workspace?: number; mint?: () => Answer}
 
 const kept: string[] = []
 const keep: Keep = (_email, token) => void kept.push(token)
@@ -38,7 +40,7 @@ function route(w: World, method: string, url: string, body: {device_code?: strin
   if (path === 'cloud:/v1/auth/device/start') return (w.start ?? opened)()
   if (path === 'cloud:/v1/auth/device/poll') return typeof w.poll === 'function' ? w.poll(String(body.device_code)) : (w.poll.shift() ?? Response.json({status: 'pending'}))
   if (path === 'cloud:/v1/me') return Response.json({user: {email: 'ada@example.test'}})
-  if (path === 'cloud:/v1/barkparks?scope=all') return Response.json({barkparks: [{id: 'other', url: 'https://elsewhere.invalid'}, {id: 'bp-1', url: BOX, host: 'box.invalid', team: {id: 'team-1'}}]})
+  if (path === 'cloud:/v1/barkparks?scope=all') return w.fleet?.() ?? Response.json({barkparks: [{id: 'other', url: 'https://elsewhere.invalid'}, {id: 'bp-1', url: BOX, host: 'box.invalid', team: {id: 'team-1'}}]})
   if (path === 'cloud:/v1/barkparks/bp-1/app-token') return w.mint?.() ?? Response.json({token: APP, workspace_id: 'ws-1'})
   if (path === 'cloud:/v1/auth/logout') return Response.json({ok: true})
   if (path.startsWith('box:/w/barkever/p/default/v1/data/query/fixtures/note?')) return new Response(null, {status: w.workspace ?? 200})
@@ -248,8 +250,7 @@ test('a token that cannot open the Barkever workspace is revoked and reported', 
   const calls = world(t, {poll: [approved()], workspace: 403})
   const s = await started()
   const step = await after(t, 5, s.flow)
-  assert.equal(step.state === 'stopped' && step.why, 'failed')
-  assert.match((step as {message: string}).message, /don’t have access to the Barkever workspace on box\.invalid/)
+  assert.deepEqual(step, NO_ACCESS)
   assert.deepEqual(kept, [])
   assert.ok(paths(calls).includes('DELETE box:/v1/auth/app-tokens/current'))
   assert.equal(calls.find((c) => c.url.endsWith('/app-tokens/current'))!.auth, `Bearer ${APP}`)
@@ -257,7 +258,6 @@ test('a token that cannot open the Barkever workspace is revoked and reported', 
 })
 
 const mintRefusals: [string, number, string][] = [
-  ['workspace_forbidden', 403, 'You don’t have access to the Barkever workspace on box.invalid. Use email and password instead.'],
   ['invalid_workspace', 422, 'This app’s Barkpark workspace setting (“barkever”) isn’t valid. Use email and password, and tell whoever set up Barkever.'],
   ['app_token_unsupported', 409, 'Barkpark Cloud can’t sign this app in to box.invalid yet. Use email and password instead.'],
 ]
@@ -273,11 +273,34 @@ for (const [code, status, message] of mintRefusals) {
   })
 }
 
-test('a Cloud that refuses the Barkever workspace says so and offers email and password', async (t) => {
-  const calls = world(t, {poll: [approved()], mint: () => Response.json({error: 'not_found'}, {status: 404})})
+test('an account whose Barkpark Cloud team does not have this Barkpark is told whom to ask, and nothing is minted', async (t) => {
+  const calls = world(t, {poll: [approved()], fleet: () => Response.json({barkparks: []})})
+  const s = await started()
+  assert.deepEqual(await after(t, 5, s.flow), {...NO_ACCESS, message: 'ada@example.test doesn’t have access to box.invalid in Barkpark Cloud. Ask whoever runs it to invite ada@example.test, then sign in again.'})
+  assert.ok(!paths(calls).some((p) => p.endsWith('/app-token')))
+  assert.deepEqual(kept, [])
+  assert.equal(paths(calls).at(-1), 'DELETE cloud:/v1/auth/logout')
+})
+
+const outages: [string, Partial<World>, string][] = [
+  ['the list of Barkparks', {fleet: () => new Response(null, {status: 503})}, 'Barkpark could not list what ada@example.test can open (503). Try again.'],
+  ['the workspace check', {workspace: 503}, 'Barkpark could not open your notes (503). Try again.'],
+]
+for (const [name, answer, message] of outages) {
+  test(`Barkpark failing on ${name} is not reported as missing access`, async (t) => {
+    const calls = world(t, {poll: [approved()], ...answer})
+    const s = await started()
+    assert.deepEqual(await after(t, 5, s.flow), {state: 'stopped', why: 'failed', message})
+    assert.deepEqual(kept, [])
+    assert.equal(paths(calls).includes('DELETE box:/v1/auth/app-tokens/current'), answer.workspace !== undefined)
+  })
+}
+
+for (const [error, status] of [['workspace_forbidden', 403], ['not_found', 404]] as const) test(`a Cloud that refuses the Barkever workspace with ${status} ${error} names the account and whom to ask`, async (t) => {
+  const calls = world(t, {poll: [approved()], mint: () => Response.json({error}, {status})})
   const s = await started()
   const step = await after(t, 5, s.flow)
-  assert.equal(step.state === 'stopped' && step.message, 'You don’t have access to the Barkever workspace on box.invalid. Use email and password instead.')
+  assert.deepEqual(step, NO_ACCESS)
   assert.ok(!paths(calls).some((p) => p.startsWith('HEAD box:')))
   assert.deepEqual(kept, [])
 })

@@ -14,17 +14,40 @@ hooks.deregister()
 
 function barkpark(t: TestContext) {
   let answer: () => Promise<Response> = () => Promise.reject(new Error('no answer set'))
+  let workspace: () => Promise<Response> = () => Promise.reject(new Error('no workspace answer set'))
+  const calls: string[] = []
   const prior = process.env
   process.env = {BARKPARK_URL: 'https://barkpark.invalid', BARKPARK_DATASET: 'notes', BARKEVER_SESSION_SECRET: 's'.repeat(32)}
   t.after(() => void (process.env = prior))
-  t.mock.method(globalThis, 'fetch', async (url: string) => {
-    assert.match(url, /\/v1\/auth\/login$/)
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit = {}) => {
+    const path = url.replace('https://barkpark.invalid', '').split('?')[0]!
+    calls.push(`${init.method} ${path} ${new Headers(init.headers).get('authorization') ?? ''}`.trim())
+    if (path === '/w/barkever/p/default/v1/data/query/notes/note') return workspace()
+    if (path === '/v1/auth/logout') return new Response(null, {status: 204})
+    assert.equal(path, '/v1/auth/login')
     return answer()
   })
-  return (next: () => Promise<Response>) => void (answer = next)
+  return Object.assign((next: () => Promise<Response>) => void (answer = next), {calls, opens: (next: () => Promise<Response>) => void (workspace = next)})
 }
 
 const details = {email: 'ada@example.invalid', password: 'correct horse'}
+const PROBE = 'HEAD /w/barkever/p/default/v1/data/query/notes/note Bearer fixture-session'
+
+test('an email account without access to the Barkever workspace stays signed out, is told whom to ask, and its session is ended', async (t) => {
+  for (const status of [403, 404]) {
+    await t.test(String(status), async (t) => {
+      const answer = barkpark(t)
+      answer(async () => Response.json({token: 'fixture-session', user: {email: 'ada@example.invalid'}}))
+      answer.opens(async () => new Response(null, {status}))
+      assert.deepEqual(await signIn(details), {
+        ok: false,
+        mfa: false,
+        message: 'ada@example.invalid doesn’t have access to the Barkever workspace on barkpark.invalid. Ask whoever runs it to invite ada@example.invalid, then sign in again.',
+      })
+      assert.deepEqual(answer.calls, ['POST /v1/auth/login', PROBE, 'DELETE /v1/auth/logout Bearer fixture-session'])
+    })
+  }
+})
 
 test('when Barkpark cannot be reached or times out, sign-in answers with words and a retry, not a thrown error', async (t) => {
   const answer = barkpark(t)

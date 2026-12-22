@@ -3,8 +3,8 @@ import {hostname} from 'node:os'
 import {barkparkConfig} from './config.ts'
 import {requireProductionDenial} from './e2e-isolation.ts'
 
-export type Why = 'denied' | 'expired' | 'cancelled' | 'offline' | 'failed'
-export type Stopped = {state: 'stopped'; why: Why; message: string}
+export type Why = 'denied' | 'expired' | 'cancelled' | 'offline' | 'failed' | 'no-access'
+export type Stopped = {state: 'stopped'; why: Why; message: string; accountPage?: string}
 export type Waiting = {state: 'waiting'; every: number; offline: boolean}
 export type Started = {state: 'started'; flow: string; code: string; url: string; every: number} | Stopped
 export type SignedIn = {state: 'signed-in'; email: string}
@@ -19,15 +19,19 @@ const BACK_OFF_S = 5
 export const CALL_MS = 10_000
 const PROBE = new URLSearchParams({limit: '1', fields: '_none'})
 
-const MESSAGES: Record<Exclude<Why, 'failed'>, string> = {
+const MESSAGES: Record<Exclude<Why, 'failed' | 'no-access'>, string> = {
   denied: 'Barkpark didn’t approve this sign-in. It was declined in the browser, or the code stopped working.',
   expired: 'The code expired before it was approved. Try again for a new one.',
   cancelled: 'Sign-in cancelled.',
   offline: 'Can’t reach Barkpark. Check your connection, then try again.',
 }
 
-const stop = (why: Why, message = MESSAGES[why as Exclude<Why, 'failed'>]): Stopped => ({state: 'stopped', why, message})
+const stop = (why: Why, message = MESSAGES[why as keyof typeof MESSAGES]): Stopped => ({state: 'stopped', why, message})
 const failed = (message: string) => stop('failed', message)
+const noAccess = (message: string): Stopped => ({...stop('no-access', message), accountPage: accountPage(barkparkConfig().cloud)})
+export const noWorkspace = (email: string, origin: string) =>
+  `${email} doesn’t have access to the Barkever workspace on ${new URL(origin).host}. Ask whoever runs it to invite ${email}, then sign in again.`
+export const refusesAccess = (status: number) => status === 403 || status === 404
 const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
 const usableToken = (v: unknown): v is string => typeof v === 'string' && /^[a-z0-9._~+/-]+=*$/i.test(v)
 const MAC_ONLY = 'Sign in with Barkpark works only in the Barkever Mac app. Use email and password.'
@@ -37,11 +41,18 @@ let attempt: string | undefined
 
 export const offered = () => process.env.BARKEVER_BROWSER_SIGN_IN === '1'
 
+const accountHost = (api: URL) => api.host.replace(/^api\./, '')
+
+function accountPage(cloud: string): string {
+  const api = new URL(cloud)
+  return `${api.protocol}//${accountHost(api)}/`
+}
+
 export function trustedPage(raw: unknown, cloud: string): string | undefined {
   const page = typeof raw === 'string' ? URL.parse(raw) : null
   const api = new URL(cloud)
   if (!page || page.username || page.password || page.protocol !== api.protocol) return undefined
-  return [api.host, api.host.replace(/^api\./, '')].includes(page.host) ? page.href : undefined
+  return [api.host, accountHost(api)].includes(page.host) ? page.href : undefined
 }
 
 async function call(url: string, init: RequestInit & {json?: unknown; bearer?: string} = {}): Promise<Reply> {
@@ -136,26 +147,26 @@ function end<T extends Polled>(f: Flow, result: T): T {
 async function exchange(session: string): Promise<Approved | Stopped> {
   const {cloud, origin, workspace} = barkparkConfig()
   const host = new URL(origin).host
-  const noAccess = `You don’t have access to the Barkever workspace on ${host}. Use email and password instead.`
   try {
     const me = await call(`${cloud}/v1/me`, {bearer: session})
     const email = text((me.body.user as {email?: unknown} | undefined)?.email)
     if (!me.ok || !email) return failed(`Barkpark could not say who signed in (${me.status}). Try again.`)
     const fleet = await call(`${cloud}/v1/barkparks?scope=all`, {bearer: session})
+    if (!fleet.ok) return failed(`Barkpark could not list what ${email} can open (${fleet.status}). Try again.`)
     const rows = Array.isArray(fleet.body.barkparks) ? (fleet.body.barkparks as Record<string, unknown>[]) : []
     const box = rows.find((r) => URL.parse(text(r?.url))?.origin === origin || text(r?.host) === host)
-    if (!fleet.ok || !box || !text(box.id)) return failed(`${email} has no access to ${host} through Barkpark Cloud. Use email and password instead.`)
+    if (!box || !text(box.id)) return noAccess(`${email} doesn’t have access to ${host} in Barkpark Cloud. Ask whoever runs it to invite ${email}, then sign in again.`)
     const team = text((box.team as {id?: unknown} | null | undefined)?.id)
     const minted = await call(`${cloud}/v1/barkparks/${encodeURIComponent(text(box.id))}/app-token`, {method: 'POST', bearer: session, json: {workspace}, headers: team ? {'x-barkpark-team': team} : {}})
-    if (!minted.ok || !usableToken(minted.body.token)) return failed(mintRefusal(minted, host, workspace, noAccess))
+    if (!minted.ok || !usableToken(minted.body.token)) return mintRefusal(minted, host, workspace, email)
     const token = minted.body.token
-    const open = await reachable(token).catch(async (cause: unknown) => {
+    const refused = await refusal(token, email).catch(async (cause: unknown) => {
       await revoke(token)
       throw cause
     })
-    if (!open) {
+    if (refused) {
       await revoke(token)
-      return failed(noAccess)
+      return refused
     }
     return {state: 'approved', email, token}
   } catch {
@@ -165,15 +176,15 @@ async function exchange(session: string): Promise<Approved | Stopped> {
   }
 }
 
-function mintRefusal(res: Reply, host: string, workspace: string, noAccess: string): string {
+function mintRefusal(res: Reply, host: string, workspace: string, email: string): Stopped {
   const code = text(res.body.error)
-  if (code === 'invalid_workspace') return `This app’s Barkpark workspace setting (“${workspace}”) isn’t valid. Use email and password, and tell whoever set up Barkever.`
-  if (res.status === 429) return 'Too many sign-ins just now. Wait a minute, then try again.'
-  if (code === 'suspended') return `${host} is suspended, so Barkpark Cloud can’t sign you in to it.`
-  if (code === 'not_live') return `${host} isn’t running yet. Try again later, or use email and password.`
-  if (code === 'app_token_unsupported' || code === 'no_admin_token' || (res.status === 404 && !code)) return `Barkpark Cloud can’t sign this app in to ${host} yet. Use email and password instead.`
-  if (res.status >= 400 && res.status < 500) return noAccess
-  return `Barkpark could not finish signing you in (${res.status}). Try again.`
+  if (code === 'invalid_workspace') return failed(`This app’s Barkpark workspace setting (“${workspace}”) isn’t valid. Use email and password, and tell whoever set up Barkever.`)
+  if (res.status === 429) return failed('Too many sign-ins just now. Wait a minute, then try again.')
+  if (code === 'suspended') return failed(`${host} is suspended, so Barkpark Cloud can’t sign you in to it.`)
+  if (code === 'not_live') return failed(`${host} isn’t running yet. Try again later, or use email and password.`)
+  if (code === 'app_token_unsupported' || code === 'no_admin_token' || (res.status === 404 && !code)) return failed(`Barkpark Cloud can’t sign this app in to ${host} yet. Use email and password instead.`)
+  if (res.status >= 400 && res.status < 500) return noAccess(noWorkspace(email, barkparkConfig().origin))
+  return failed(`Barkpark could not finish signing you in (${res.status}). Try again.`)
 }
 
 export async function appTokenStatus(token: string): Promise<number> {
@@ -187,11 +198,13 @@ export async function appTokenStatus(token: string): Promise<number> {
   return res.status
 }
 
-async function reachable(token: string): Promise<boolean> {
+async function refusal(token: string, email: string): Promise<Stopped | undefined> {
+  const {origin} = barkparkConfig()
   const status = await appTokenStatus(token)
-  if (status < 200 || status > 299) return false
-  if (process.env.BARKEVER_E2E !== '1') return true
-  return requireProductionDenial(barkparkConfig().origin, token).then(() => true, () => false)
+  if (refusesAccess(status)) return noAccess(noWorkspace(email, origin))
+  if (status < 200 || status > 299) return failed(`Barkpark could not open your notes (${status}). Try again.`)
+  if (process.env.BARKEVER_E2E !== '1') return undefined
+  return requireProductionDenial(origin, token).then(() => undefined, () => failed('E2E sign-in requires Barkpark to refuse access to barkever/production.'))
 }
 
 // Never rejects. Answers why Barkpark did not confirm the revoke (a status or an error name,
