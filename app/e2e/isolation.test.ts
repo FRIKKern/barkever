@@ -101,7 +101,7 @@ async function fakeBarkpark(t: TestContext, refusal: number) {
       res.writeHead(refusal, {location: '/unexpected-redirect'}).end()
       return
     }
-    res.writeHead(url?.includes('/publish-review/') ? 404 : 200).end('{}')
+    res.writeHead(url?.includes('/publish-review/') ? 404 : 200).end(JSON.stringify({results: Array(100).fill({document: {_rev: 'r1'}})}))
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   t.after(() => { server.close() })
