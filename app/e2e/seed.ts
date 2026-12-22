@@ -2,6 +2,7 @@ import {readFileSync} from 'node:fs'
 import {bp} from './backend.ts'
 import {testDataset} from '../src/server/e2e-isolation.ts'
 import type {Doc} from '../src/replica/note.ts'
+import {writeAndPublish} from './write-and-publish.ts'
 
 const repo = (path: string) => new URL(`../../${path}`, import.meta.url)
 
@@ -15,7 +16,5 @@ export async function seed(dataset: string) {
     const res = await bp(`/v1/schemas/${dataset}`, {method: 'POST', body: readFileSync(repo(`contracts/barkpark/${type}.json`))})
     if (!res.ok) throw new Error(`schema ${type} ${res.status}`)
   }
-  const mutations = fixtures().flatMap((d) => [{createOrReplace: d}, {publish: {id: d._id, type: d._type}}])
-  const res = await bp(`/v1/data/mutate/${dataset}`, {method: 'POST', body: JSON.stringify({mutations})})
-  if (!res.ok) throw new Error(`Barkpark mutate ${res.status}`)
+  await writeAndPublish((path, body) => bp(path, {method: 'POST', body: JSON.stringify(body)}), dataset, fixtures())
 }
