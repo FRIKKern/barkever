@@ -6,7 +6,11 @@ export const ACCOUNT_CHANNEL = 'barkever-account'
 
 type Said = {replica: string | null; synced?: true}
 
-const signInHere = () => globalThis.location?.replace(`/sign-in?redirect=${encodeURIComponent(location.pathname + location.search)}`)
+// A tab already on the sign-in page stays there: loading it again would drop the page to return to and a sign-in under way.
+const signInHere = () => {
+  if (!globalThis.location || location.pathname === '/sign-in') return
+  location.replace(`/sign-in?redirect=${encodeURIComponent(location.pathname + location.search)}`)
+}
 
 let mine: string | undefined
 let leave: () => void = signInHere

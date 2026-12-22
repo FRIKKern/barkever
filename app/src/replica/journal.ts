@@ -9,7 +9,7 @@ type Stored = Jotted & {title?: string; titleSeq?: number}
 export type Jot = {shown?: string; title?: string; base?: Block[]; after?: Block[]}
 type Journal = Record<string, Jotted>
 
-const key = () => `${replicaKey()}-journal`
+const key = (replica = replicaKey()) => `${replica}-journal`
 const THIS_TAB = crypto.randomUUID()
 let lastSeq = 0
 
@@ -38,10 +38,10 @@ function readableByLastVersion(j: Jotted): Stored {
   return last ? {...j, title: last.title, titleSeq: last.seq} : j
 }
 
-function load(): Journal {
+function load(replica?: string): Journal {
   const journal: Journal = Object.create(null)
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(key()) ?? '{}')
+    const stored: unknown = JSON.parse(localStorage.getItem(key(replica)) ?? '{}')
     if (!record(stored)) return journal
     for (const [id, raw] of Object.entries(stored)) {
       const entry = record(raw) && upgraded(raw)
@@ -134,7 +134,7 @@ export function forgetJot(id: string) {
   save(j)
 }
 
-export const jotted = (): [string, Jotted][] => Object.entries(load()).filter(([, j]) => j.titles?.length || j.steps?.length)
+export const jotted = (replica?: string): [string, Jotted][] => Object.entries(load(replica)).filter(([, j]) => j.titles?.length || j.steps?.length)
 
 export function forgetJournal() {
   save({})

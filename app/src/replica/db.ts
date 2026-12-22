@@ -83,6 +83,17 @@ export async function replicaListed(): Promise<boolean | null> {
   return (await indexedDB.databases()).some((d) => d.name === name)
 }
 
+// Reads a replica this tab may not have opened. Never creates one: a name the browser does not list is left alone.
+export async function outboxHolds(replica: string): Promise<boolean> {
+  if (typeof indexedDB?.databases !== 'function' || !(await indexedDB.databases()).some((d) => d.name === replica)) return false
+  const d = await openDB<Replica>(replica)
+  try {
+    return d.objectStoreNames.contains('outbox') && (await d.count('outbox')) > 0
+  } finally {
+    d.close()
+  }
+}
+
 export const NOTE_STORES = ['notes', 'rows', 'outbox'] as const
 
 export function stored(note: LocalNote): NoteDoc {

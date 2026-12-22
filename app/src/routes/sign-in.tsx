@@ -1,6 +1,7 @@
 import {createFileRoute, redirect} from '@tanstack/react-router'
 import {browserSignInOffered, cancelInBrowserFn, meQuery, pollInBrowserFn, signInEndedFn, signInFn, startInBrowserFn} from '../lib/session'
 import {returnPath} from '../lib/return-path'
+import {unsavedHere} from '../lib/unsaved-here'
 import {SignInCard} from '../ui/SignInCard'
 import type {Browser} from '../ui/BrowserSignIn'
 
@@ -29,7 +30,7 @@ function SignIn() {
   const {offered, ended} = Route.useLoaderData()
   return (
     <main className="sign-in">
-      <SignInCard send={signInFn} onIn={() => location.assign(redirect)} browser={offered ? browser : undefined} ended={ended} />
+      <SignInCard send={signInFn} onIn={() => location.assign(redirect)} browser={offered ? browser : undefined} ended={ended} unsaved={unsavedHere} />
     </main>
   )
 }

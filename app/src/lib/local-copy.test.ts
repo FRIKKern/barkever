@@ -72,3 +72,24 @@ test('a server round for the same account clears the mark in this tab and in its
   assert.deepEqual([status(syncing), status(watching)], ['Synced', 'Synced'])
   assert.deepEqual([syncing.left, watching.left], [0, 0])
 })
+
+for (const [name, path, search, went] of [
+  ['a tab on a note goes to sign in and will come back to the note', '/', '?n=tide', ['/sign-in?redirect=%2F%3Fn%3Dtide']],
+  ['a tab already on the sign-in page is not loaded again, so it keeps the page to return to', '/sign-in', '?redirect=%2F%3Fn%3Dtide', []],
+] as const) {
+  test(`when the account’s sign-in is found ended, ${name}`, async (t) => {
+    const replaced: string[] = []
+    const was = Object.getOwnPropertyDescriptor(globalThis, 'location')
+    Object.defineProperty(globalThis, 'location', {value: {pathname: path, search, replace: (to: string) => void replaced.push(to)}, configurable: true})
+    t.after(() => (was ? Object.defineProperty(globalThis, 'location', was) : Reflect.deleteProperty(globalThis, 'location')))
+    const module = (await import(`./local-copy.ts?tab=${++opened}` as string)) as typeof import('./local-copy.ts')
+    t.after(module.joinAccount(`ended-${opened}`))
+    const stopped = t.mock.fn()
+    module.onClose(stopped)
+    module.accountMoved(null)
+    module.accountMoved(null)
+    assert.deepEqual(replaced, went)
+    assert.equal(module.isClosed(), true, 'sync stops either way')
+    assert.equal(stopped.mock.callCount(), 1)
+  })
+}

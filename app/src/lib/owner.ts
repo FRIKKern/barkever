@@ -14,6 +14,15 @@ export function openReplica({email, replica}: NonNullable<Me>) {
 
 export const ownerKept = () => localStorage.getItem(KEY) !== null
 
+export function keptReplica(): string | undefined {
+  try {
+    const {replica} = JSON.parse(localStorage.getItem(KEY) ?? '{}') as {replica?: unknown}
+    return typeof replica === 'string' && replica ? replica : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export async function forgetOwner() {
   announceSignOut()
   localStorage.removeItem(KEY)

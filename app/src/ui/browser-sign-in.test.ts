@@ -15,7 +15,7 @@ await unregister()
 
 const STARTED: Started = {state: 'started', flow: 'flow-1', code: 'ABCD-EFGH', url: 'https://sign-in.example/device?code=ABCD-EFGH', every: 5}
 
-function mount(t: TestContext) {
+function mount(t: TestContext, props: {ended?: boolean; unsaved?: () => Promise<boolean>} = {}) {
   const host = document.createElement('div')
   document.body.replaceChildren(host)
   const root = createRoot(host as unknown as Element)
@@ -35,7 +35,7 @@ function mount(t: TestContext) {
     starts,
     opened: () => opened.join(' '),
     cancelled: () => cancelled.join(' '),
-    show: () => act(() => root.render(createElement(SignInCard, {send: async () => ({ok: true as const}), onIn() {}, browser}))),
+    show: () => act(() => root.render(createElement(SignInCard, {send: async () => ({ok: true as const}), onIn() {}, browser, ...props}))),
     press: (name: string) => act(() => button(name)!.click()),
     has: (name: string) => button(name) !== undefined,
     heading: () => document.querySelector('h1')?.textContent ?? '',
@@ -115,4 +115,31 @@ test('other failures offer Try again and say nothing about another account', asy
   assert.equal(v.has('Try again'), true)
   assert.equal(v.has('Open Barkpark in your browser'), false)
   assert.doesNotMatch(document.body.textContent ?? '', /another account/)
+})
+
+const UNSAVED = 'You have changes on this device that aren’t saved to Barkpark yet. Sign in with the same account to save them.'
+const unsavedNote = () => document.querySelector('[data-testid=sign-in-unsaved]')?.textContent
+
+test('an ended sign-in with changes left on the device says so on both cards and while you approve', async (t) => {
+  const v = mount(t, {ended: true, unsaved: async () => true})
+  await v.show()
+  await act(async () => undefined)
+  assert.match(document.body.textContent ?? '', /Your sign-in has ended/)
+  assert.equal(unsavedNote(), UNSAVED)
+  await v.press('Use email and password')
+  assert.equal(unsavedNote(), UNSAVED)
+  await v.press('Back')
+  await v.press('Sign in with Barkpark')
+  await v.answer(STARTED)
+  assert.equal(v.heading(), 'Approve in your browser')
+  assert.equal(unsavedNote(), UNSAVED)
+})
+
+test('no unsaved note when nothing waits, when the device cannot be read, or when no sign-in ended', async (t) => {
+  for (const props of [{ended: true, unsaved: async () => false}, {ended: true, unsaved: () => Promise.reject(new Error('disk'))}, {ended: false, unsaved: async () => true}]) {
+    const v = mount(t, props)
+    await v.show()
+    await act(async () => undefined)
+    assert.equal(unsavedNote(), undefined)
+  }
 })
