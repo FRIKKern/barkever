@@ -3,6 +3,7 @@ import {lineKey, lineOf, type Spot} from '../src/lib/board'
 import type {Block, Item} from '../src/lib/model'
 import {barkpark, DATASET, deleteNotes} from './fixtures-cleanup'
 import {serverNote} from './devices'
+import {publishDocs} from './seed'
 import {focusSettled, lineAtCaret} from './caret'
 import {printWatchOnFail, watchEditor} from './editor-watch'
 
@@ -38,7 +39,7 @@ const updateBody = (id: string, body: {blocks: Block[]}) => write([{patch: {id, 
 
 async function seedNote(id: string, title: string, body: {blocks: Block[]}) {
   created.push(id)
-  await write([{createOrReplace: {_id: id, _type: 'note', title, notebook: {_type: 'reference', _ref: 'fx-nb-inbox'}, tags: [], links: [], body}}, {publish: {id, type: 'note'}}])
+  await publishDocs(DATASET, [{_id: id, _type: 'note', title, notebook: {_type: 'reference', _ref: 'fx-nb-inbox'}, tags: [], links: [], body}])
 }
 
 const tally = async (page: Page) => {

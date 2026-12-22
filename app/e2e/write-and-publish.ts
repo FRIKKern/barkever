@@ -1,4 +1,4 @@
-type Doc = {_id: string; _type: string}
+export type FixtureDoc = {_id: string; _type: string; [field: string]: unknown}
 type Post = (path: string, body: object) => Promise<Response>
 type Written = {results?: {document?: {_rev?: string}}[]}
 type Review = {draftRevision?: string; review?: string}
@@ -12,7 +12,7 @@ async function refusal(res: Response, what: string): Promise<Error> {
   return new Error(`Barkpark ${what} ${res.status} ${text}`)
 }
 
-export async function writeAndPublish(post: Post, dataset: string, docs: Doc[]): Promise<void> {
+export async function writeAndPublish(post: Post, dataset: string, docs: FixtureDoc[]): Promise<void> {
   const mutate = async (mutations: object[]): Promise<Written> => {
     const res = await post(`/v1/data/mutate/${dataset}`, {mutations})
     if (!res.ok) throw await refusal(res, 'mutate')

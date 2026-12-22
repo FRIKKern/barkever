@@ -1,6 +1,7 @@
 import {expect, test, type Locator, type Page} from '@playwright/test'
-import {barkpark, DATASET, deleteNotes} from './fixtures-cleanup'
+import {DATASET, deleteNotes} from './fixtures-cleanup'
 import {canvas, device, errorsOf, serverNote, synced, typeAtEndOf, type ServerNote} from './devices'
+import {publishDocs} from './seed'
 
 test.describe.configure({mode: 'serial', timeout: 120_000})
 
@@ -30,8 +31,7 @@ const ticks = (n: ServerNote | undefined) => {
 async function bikeDay(id: string) {
   const item = (value: string, children?: unknown[]) => ({content: [{type: 'text', value}], checked: false, ...(children && {children})})
   const body = {blocks: [{id: `${id}-c`, type: 'list', task: true, items: [item(PUMP), item(OIL, [{id: `${id}-n`, type: 'list', task: true, items: [item(RAG)]}])]}]}
-  const res = await barkpark(`/v1/data/mutate/${DATASET}`, {method: 'POST', body: JSON.stringify({mutations: [{createOrReplace: {_id: id, _type: 'note', title: TITLE, notebook: {_type: 'reference', _ref: 'fx-nb-inbox'}, tags: [], links: [], body}}, {publish: {id, type: 'note'}}]})})
-  expect(res.ok).toBe(true)
+  await publishDocs(DATASET, [{_id: id, _type: 'note', title: TITLE, notebook: {_type: 'reference', _ref: 'fx-nb-inbox'}, tags: [], links: [], body}])
   created.push(id)
 }
 

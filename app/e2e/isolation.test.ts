@@ -154,11 +154,21 @@ test('J10 refuses to seed after a production success, redirect, invalid token or
   }
 })
 
+test('a publish review is refused for an ordinary dataset before any request, and allowed for a test dataset', async (t) => {
+  const calls = await fakeBarkpark(t, 403)
+  const init = {method: 'POST', body: '{}'}
+  for (const ordinary of ['production', 'fixtures', '%70roduction', `${dataset}/../production`]) {
+    assert.throws(() => bp(`/v1/data/publish-review/${ordinary}`, init), /test dataset/)
+  }
+  assert.deepEqual(calls, [])
+  await (await bp(`/v1/data/publish-review/${dataset}`, init)).body?.cancel()
+  assert.deepEqual(calls.map(requestPath), [`${testPath}/v1/data/publish-review/${dataset}`])
+})
+
 test('fixture reads, prefs and cleanup require a test dataset and use only the test workspace', async (t) => {
   const calls = await fakeBarkpark(t, 403)
   assert.throws(() => bp(`/v1/data/query/${dataset}/note`, {}, ''), /require a token/)
   assert.throws(() => bp('/v1/data/query/production/note'), /test dataset/)
-  assert.throws(() => bp('/v1/data/publish-review/production'), /test dataset/)
   assert.throws(() => bp('/v1/schemas/%70roduction'), /test dataset/)
   assert.throws(() => bp('/v1/datasets/production', {method: 'DELETE'}), /test dataset/)
   assert.throws(() => bp('/v1/data/query/e2e-1/../production/note'), /test dataset/)

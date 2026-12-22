@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {execFile} from 'node:child_process'
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs'
+import {mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {createServer} from 'node:http'
 import type {AddressInfo} from 'node:net'
 import {tmpdir} from 'node:os'
@@ -75,6 +75,12 @@ const seeders = {
     await promisify(execFile)(process.execPath, ['--experimental-strip-types', '--no-warnings', script], {env: {...process.env, HOME: home}, timeout: 10_000})
   },
 }
+
+test('every e2e file publishes through write-and-publish.ts', () => {
+  const folder = fileURLToPath(new URL('.', import.meta.url))
+  const files = readdirSync(folder, {recursive: true, encoding: 'utf8'}).filter((file) => file.endsWith('.ts') && !file.startsWith('write-and-publish'))
+  assert.deepEqual(files.filter((file) => /\bpublish: ?\{/.test(readFileSync(join(folder, file), 'utf8'))), [])
+})
 
 const ids = fixtures().map((d) => d._id)
 
