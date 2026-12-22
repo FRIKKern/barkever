@@ -15,7 +15,9 @@ await unregister()
 
 const STARTED: Started = {state: 'started', flow: 'flow-1', code: 'ABCD-EFGH', url: 'https://sign-in.example/device?code=ABCD-EFGH', every: 5}
 
-function mount(t: TestContext, props: {ended?: boolean; unsaved?: () => Promise<boolean>} = {}) {
+type Left = {ended?: boolean; unsaved?: () => Promise<boolean>}
+
+function mount(t: TestContext, props: Left = {}) {
   const host = document.createElement('div')
   document.body.replaceChildren(host)
   const root = createRoot(host as unknown as Element)
@@ -35,7 +37,7 @@ function mount(t: TestContext, props: {ended?: boolean; unsaved?: () => Promise<
     starts,
     opened: () => opened.join(' '),
     cancelled: () => cancelled.join(' '),
-    show: () => act(() => root.render(createElement(SignInCard, {send: async () => ({ok: true as const}), onIn() {}, browser, ...props}))),
+    show: (now: Left = props) => act(() => root.render(createElement(SignInCard, {send: async () => ({ok: true as const}), onIn() {}, browser, ...now}))),
     press: (name: string) => act(() => button(name)!.click()),
     has: (name: string) => button(name) !== undefined,
     heading: () => document.querySelector('h1')?.textContent ?? '',
@@ -135,8 +137,28 @@ test('an ended sign-in with changes left on the device says so on both cards and
   assert.equal(unsavedNote(), UNSAVED)
 })
 
-test('no unsaved note when nothing waits, when the device cannot be read, or when no sign-in ended', async (t) => {
-  for (const props of [{ended: true, unsaved: async () => false}, {ended: true, unsaved: () => Promise.reject(new Error('disk'))}, {ended: false, unsaved: async () => true}]) {
+test('changes left on the device are mentioned even when nothing remembers that a sign-in ended', async (t) => {
+  const v = mount(t, {ended: false, unsaved: async () => true})
+  await v.show()
+  await act(async () => undefined)
+  assert.equal(unsavedNote(), UNSAVED)
+  assert.doesNotMatch(document.body.textContent ?? '', /Your sign-in has ended/)
+})
+
+test('the unsaved note goes away while the device is looked at again, and stays away when nothing waits', async (t) => {
+  const v = mount(t, {ended: true, unsaved: async () => true})
+  await v.show()
+  await act(async () => undefined)
+  assert.equal(unsavedNote(), UNSAVED)
+  let answer!: (yes: boolean) => void
+  await v.show({ended: false, unsaved: () => new Promise((done) => (answer = done))})
+  assert.equal(unsavedNote(), undefined)
+  await act(async () => answer(false))
+  assert.equal(unsavedNote(), undefined)
+})
+
+test('no unsaved note when nothing waits or when the device cannot be read', async (t) => {
+  for (const props of [{ended: true, unsaved: async () => false}, {ended: true, unsaved: () => Promise.reject(new Error('disk'))}]) {
     const v = mount(t, props)
     await v.show()
     await act(async () => undefined)

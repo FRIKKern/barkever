@@ -15,6 +15,7 @@ class Request extends EventTarget {
 }
 class Database extends EventTarget {
   closed = false
+  during?: () => void
   readonly stores: Record<string, unknown[]>
   constructor(stores: Record<string, unknown[]>) {
     super()
@@ -26,6 +27,7 @@ class Database extends EventTarget {
   }
   transaction(name: string, mode: string) {
     assert.equal(mode, 'readonly')
+    this.during?.()
     return new Transaction(name, this.stores[name]!)
   }
   close() {
@@ -35,10 +37,16 @@ class Database extends EventTarget {
 class Transaction extends EventTarget {
   readonly objectStoreNames: string[]
   readonly rows: unknown[]
+  error = null
+  aborted = false
   constructor(name: string, rows: unknown[]) {
     super()
     this.objectStoreNames = [name]
     this.rows = rows
+  }
+  abort() {
+    this.aborted = true
+    this.dispatchEvent(new Event('abort'))
   }
   objectStore() {
     return new Store(this.rows)
@@ -66,23 +74,44 @@ function answer(result: unknown) {
   return r
 }
 
+function openMissing(created: () => void) {
+  const r = new Request()
+  setImmediate(() => {
+    const tx = new Transaction('', [])
+    r.result = new Database({})
+    r.transaction = tx
+    r.dispatchEvent(Object.assign(new Event('upgradeneeded'), {oldVersion: 0, newVersion: 1}))
+    r.transaction = null
+    if (tx.aborted) {
+      r.result = undefined
+      r.error = new DOMException('The transaction was aborted', 'AbortError')
+      r.dispatchEvent(new Event('error'))
+      return
+    }
+    created()
+    r.dispatchEvent(new Event('success'))
+  })
+  return r
+}
+
 const REPLICA = 'barkever-alice'
 const BASE = {notes: [], notebooks: [], rows: [], outbox: [] as unknown[], meta: []}
 
-function device(t: TestContext, {owner, journal, replicas = {}}: {owner?: string; journal?: unknown; replicas?: Record<string, Record<string, unknown[]>>}) {
+function device(t: TestContext, {owner, journal, replicas = {}, listed = Object.keys(replicas)}: {owner?: string; journal?: unknown; replicas?: Record<string, Record<string, unknown[]>>; listed?: string[] | null}) {
   const kept = new Map<string, string>()
   if (owner !== undefined) kept.set('barkever-owner', owner)
   if (journal !== undefined) kept.set(`${REPLICA}-journal`, JSON.stringify(journal))
   const databases = Object.fromEntries(Object.entries(replicas).map(([name, stores]) => [name, new Database(stores)]))
   const opened: string[] = []
+  const created: string[] = []
   const fakes = {
     localStorage: {getItem: (k: string) => kept.get(k) ?? null, setItem: () => assert.fail('writes localStorage'), removeItem: () => assert.fail('clears localStorage')},
     indexedDB: {
-      databases: async () => Object.keys(databases).map((name) => ({name, version: 1})),
+      databases: listed ? async () => listed.map((name) => ({name, version: 1})) : undefined,
       open: (name: string, version?: number) => {
         assert.equal(version, undefined)
         opened.push(name)
-        return answer(databases[name] ?? assert.fail('opens a database that is not there'))
+        return databases[name] ? answer(databases[name]) : openMissing(() => created.push(name))
       },
       deleteDatabase: () => assert.fail('deletes a database'),
     },
@@ -94,7 +123,7 @@ function device(t: TestContext, {owner, journal, replicas = {}}: {owner?: string
     for (const [k, was] of before) if (was) Object.defineProperty(globalThis, k, was)
     else Reflect.deleteProperty(globalThis, k)
   })
-  return {databases, opened}
+  return {databases, opened, created}
 }
 
 const owner = JSON.stringify({email: 'alice@example.invalid', replica: REPLICA})
@@ -110,6 +139,43 @@ test('words in the journal that never reached the database count', async (t) => 
   assert.equal(await unsavedHere(), true)
 })
 
+test('body text in the journal that never reached the database counts', async (t) => {
+  const line = (text: string) => [{id: 'p', type: 'paragraph', text}]
+  device(t, {owner, journal: {n1: {seq: 1, steps: [{seq: 1, base: line('Low tide'), after: line('Low tide at six')}]}}, replicas: {[REPLICA]: BASE}})
+  assert.equal(await unsavedHere(), true)
+})
+
+test('a database deleted between the listing and the open is not made again', async (t) => {
+  const {opened, created} = device(t, {owner, listed: [REPLICA]})
+  assert.equal(await unsavedHere(), false)
+  assert.deepEqual(opened, [REPLICA])
+  assert.deepEqual(created, [])
+})
+
+test('a browser that cannot list its databases still finds the change, and still makes no database', async (t) => {
+  await t.test('a change is waiting', async (t) => {
+    device(t, {owner, listed: null, replicas: {[REPLICA]: {...BASE, outbox: [{id: 'n1'}]}}})
+    assert.equal(await unsavedHere(), true)
+  })
+  await t.test('no database', async (t) => {
+    const {created} = device(t, {owner, listed: null})
+    assert.equal(await unsavedHere(), false)
+    assert.deepEqual(created, [])
+  })
+})
+
+test('another tab deleting the database during the check is let through at once', async (t) => {
+  const {databases} = device(t, {owner, replicas: {[REPLICA]: {...BASE, outbox: [{id: 'n1'}]}}})
+  const db = databases[REPLICA]!
+  let closedAtOnce = false
+  db.during = () => {
+    db.dispatchEvent(Object.assign(new Event('versionchange'), {oldVersion: 1, newVersion: null}))
+    closedAtOnce = db.closed
+  }
+  assert.equal(await unsavedHere(), true)
+  assert.equal(closedAtOnce, true)
+})
+
 test('nothing waiting, no owner, a broken owner entry or no database says nothing', async (t) => {
   for (const [name, here] of Object.entries({
     'nothing waiting': {owner, journal: {n1: {seq: 1, replayed: [{seq: 1, tab: 'x', at: 1}]}}, replicas: {[REPLICA]: BASE}},
@@ -119,8 +185,9 @@ test('nothing waiting, no owner, a broken owner entry or no database says nothin
     'no database': {owner},
     'a database without an outbox': {owner, replicas: {[REPLICA]: {}}},
   })) await t.test(name, async (t) => {
-    device(t, here)
+    const {created} = device(t, here)
     assert.equal(await unsavedHere(), false)
+    assert.deepEqual(created, [])
   })
 })
 

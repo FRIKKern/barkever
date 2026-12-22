@@ -23,12 +23,12 @@ export function SignInCard({send, onIn, browser, ended, unsaved}: {send: Send; o
   const [ready, setReady] = useState(false)
   const note = ended ? ENDED : undefined
   const [withEmail, setWithEmail] = useState(!browser)
-
   const [waiting, setWaiting] = useState(false)
 
   useEffect(() => setReady(true), [])
   useEffect(() => {
-    if (!ended || !unsaved) return
+    setWaiting(false)
+    if (!unsaved) return
     let here = true
     unsaved().then(
       (yes) => here && setWaiting(yes),
@@ -37,7 +37,7 @@ export function SignInCard({send, onIn, browser, ended, unsaved}: {send: Send; o
     return () => {
       here = false
     }
-  }, [ended])
+  }, [ended, unsaved])
 
   const owed = waiting && (
     <p className="sign-note" role="status" data-testid="sign-in-unsaved">
