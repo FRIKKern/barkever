@@ -15,7 +15,7 @@ await unregister()
 
 const STARTED: Started = {state: 'started', flow: 'flow-1', code: 'ABCD-EFGH', url: 'https://sign-in.example/device?code=ABCD-EFGH', every: 5}
 
-type Left = {ended?: boolean; unsaved?: () => Promise<boolean>}
+type Left = {ended?: boolean; unsaved?: () => Promise<boolean | null>}
 
 function mount(t: TestContext, props: Left = {}) {
   const host = document.createElement('div')
@@ -157,11 +157,34 @@ test('the unsaved note goes away while the device is looked at again, and stays 
   assert.equal(unsavedNote(), undefined)
 })
 
-test('no unsaved note when nothing waits or when the device cannot be read', async (t) => {
-  for (const props of [{ended: true, unsaved: async () => false}, {ended: true, unsaved: () => Promise.reject(new Error('disk'))}]) {
-    const v = mount(t, props)
+test('no unsaved note when nothing waits', async (t) => {
+  const v = mount(t, {ended: true, unsaved: async () => false})
+  await v.show()
+  await act(async () => undefined)
+  assert.equal(unsavedNote(), undefined)
+})
+
+const UNSURE = 'Barkever couldn’t check whether this device has changes that aren’t saved to Barkpark yet. If it does, sign in with the same account to save them.'
+
+for (const [name, unsaved] of [['the check knows nothing', async () => null], ['the check fails', () => Promise.reject(new Error('disk'))]] as const) {
+  test(`when ${name}, the card says so and signing in goes on`, async (t) => {
+    const v = mount(t, {unsaved})
     await v.show()
     await act(async () => undefined)
-    assert.equal(unsavedNote(), undefined)
-  }
+    assert.equal(unsavedNote(), UNSURE)
+    await v.press('Use email and password')
+    assert.equal(unsavedNote(), UNSURE)
+    await v.press('Back')
+    await v.press('Sign in with Barkpark')
+    await v.answer(STARTED)
+    assert.equal(v.heading(), 'Approve in your browser')
+  })
+}
+
+test('a check that never answers does not hold up signing in', async (t) => {
+  const v = mount(t, {unsaved: () => new Promise(() => undefined)})
+  await v.show()
+  await v.press('Sign in with Barkpark')
+  await v.answer(STARTED)
+  assert.equal(v.opened(), STARTED.url)
 })

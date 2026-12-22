@@ -11,6 +11,7 @@ export const LOST: Answer = {ok: false, mfa: false, retry: true, message: 'Barke
 export const ENDED = 'Your sign-in has ended. Sign in again.'
 
 export const UNSAVED = 'You have changes on this device that aren’t saved to Barkpark yet. Sign in with the same account to save them.'
+export const UNSURE = 'Barkever couldn’t check whether this device has changes that aren’t saved to Barkpark yet. If it does, sign in with the same account to save them.'
 
 const Brand = () => (
   <div className="brand">
@@ -19,29 +20,29 @@ const Brand = () => (
   </div>
 )
 
-export function SignInCard({send, onIn, browser, ended, unsaved}: {send: Send; onIn: () => void; browser?: Browser; ended?: boolean; unsaved?: () => Promise<boolean>}) {
+export function SignInCard({send, onIn, browser, ended, unsaved}: {send: Send; onIn: () => void; browser?: Browser; ended?: boolean; unsaved?: () => Promise<boolean | null>}) {
   const [ready, setReady] = useState(false)
   const note = ended ? ENDED : undefined
   const [withEmail, setWithEmail] = useState(!browser)
-  const [waiting, setWaiting] = useState(false)
+  const [left, setLeft] = useState<boolean | null>(false)
 
   useEffect(() => setReady(true), [])
   useEffect(() => {
-    setWaiting(false)
+    setLeft(false)
     if (!unsaved) return
     let here = true
     unsaved().then(
-      (yes) => here && setWaiting(yes),
-      () => undefined,
+      (known) => here && setLeft(known),
+      () => here && setLeft(null),
     )
     return () => {
       here = false
     }
   }, [ended, unsaved])
 
-  const owed = waiting && (
+  const owed = left !== false && (
     <p className="sign-note" role="status" data-testid="sign-in-unsaved">
-      {UNSAVED}
+      {left ? UNSAVED : UNSURE}
     </p>
   )
 

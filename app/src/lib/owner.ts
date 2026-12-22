@@ -14,13 +14,17 @@ export function openReplica({email, replica}: NonNullable<Me>) {
 
 export const ownerKept = () => localStorage.getItem(KEY) !== null
 
+// The replica of the last account on this device, or undefined when no account was kept. Throws on an entry it can't read,
+// without quoting it.
 export function keptReplica(): string | undefined {
+  const kept = localStorage.getItem(KEY)
+  if (kept === null) return undefined
+  let replica: unknown
   try {
-    const {replica} = JSON.parse(localStorage.getItem(KEY) ?? '{}') as {replica?: unknown}
-    return typeof replica === 'string' && replica ? replica : undefined
-  } catch {
-    return undefined
-  }
+    replica = (JSON.parse(kept) as {replica?: unknown}).replica
+  } catch {}
+  if (typeof replica !== 'string' || !replica) throw new Error('the owner entry names no replica')
+  return replica
 }
 
 export async function forgetOwner() {
