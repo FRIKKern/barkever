@@ -1,5 +1,5 @@
 import {bp} from './backend.ts'
-import {publishDocs, seed} from './seed.ts'
+import {job, publishDocs, seed} from './seed.ts'
 import {bulkNotes} from './bulk.ts'
 import {DATASET} from './fixtures-cleanup.ts'
 
@@ -23,11 +23,12 @@ async function count(dataset: string): Promise<number> {
   return ((await res.json()) as {result: {total?: number}}).result.total ?? 0
 }
 
-export async function seedProbe(dataset: string, notes = FIXTURE_NOTES): Promise<void> {
+export async function seedProbe(dataset: string, notes = FIXTURE_NOTES, capMs = 4 * 60_000): Promise<void> {
   if ((await count(dataset)) >= notes) return
-  await seed(dataset)
+  const send = job(capMs)
+  await seed(dataset, send)
   const bulk = bulkNotes(notes - FIXTURE_NOTES).map(({_updatedAt, ...d}) => d)
-  for (let i = 0; i < bulk.length; i += BATCH) await publishDocs(dataset, bulk.slice(i, i + BATCH))
+  for (let i = 0; i < bulk.length; i += BATCH) await publishDocs(dataset, bulk.slice(i, i + BATCH), send)
   const have = await count(dataset)
   if (have !== notes) throw new Error(`${dataset} has ${have} notes, wanted ${notes}`)
 }

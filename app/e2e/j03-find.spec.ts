@@ -6,7 +6,7 @@ test.describe.configure({mode: 'serial', timeout: 300_000})
 
 test.beforeAll(async () => {
   test.setTimeout(600_000)
-  await seedProbe(FIND, FIND_NOTES)
+  await seedProbe(FIND, FIND_NOTES, 7 * 60_000)
   build('p3g-j03')
   await serve('p3g-j03', {dataset: FIND})
 })

@@ -50,6 +50,7 @@ export function testDataFetch(origin: string, path: string, init: RequestInit, t
   testDataset(/^\/v1\/(?:data\/(?:query|mutate|publish-review)|datasets|schemas|prefs)\/([^/]+)/.exec(pathname)?.[1])
   if (!token) throw new Error('E2E data requests require a token')
   return fetch(`${origin}/w/${E2E_WORKSPACE}/p/${E2E_PROJECT}${pathname}${search}`, {
+    signal: AbortSignal.timeout(60_000),
     ...init,
     headers: headers(token),
     redirect: 'error',
