@@ -101,7 +101,7 @@ async function fakeBarkpark(t: TestContext, refusal: number) {
       res.writeHead(refusal, {location: '/unexpected-redirect'}).end()
       return
     }
-    res.writeHead(200).end('{}')
+    res.writeHead(url?.includes('/publish-review/') ? 404 : 200).end('{}')
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   t.after(() => { server.close() })
@@ -127,6 +127,8 @@ test('J10 requires a header-only production refusal before seeding the test proj
     `${testPath}/v1/schemas/${process.env.J10_DATASET}`,
     `${testPath}/v1/schemas/${process.env.J10_DATASET}`,
     `${testPath}/v1/data/mutate/${process.env.J10_DATASET}`,
+    `${testPath}/v1/data/publish-review/${process.env.J10_DATASET}`,
+    `${testPath}/v1/data/mutate/${process.env.J10_DATASET}`,
   ])
   assert.deepEqual(new Set(calls.map((call) => call.authorization)), new Set(['Bearer fixture-credential']))
 })
@@ -136,7 +138,7 @@ test('J10 seeds after a production refusal as 403 or as 404, which is how Barkpa
     await t.test(String(status), async (child) => {
       const calls = await fakeBarkpark(child, status)
       await setupJ10()
-      assert.equal(calls.length, 4)
+      assert.equal(calls.length, 6)
       assert.equal(requestPath(calls[0]!), productionPath)
     })
   }
@@ -150,6 +152,17 @@ test('J10 refuses to seed after a production success, redirect, invalid token or
       assert.deepEqual(calls.map(requestPath), [productionPath])
     })
   }
+})
+
+test('a publish review is refused for an ordinary dataset before any request, and allowed for a test dataset', async (t) => {
+  const calls = await fakeBarkpark(t, 403)
+  const init = {method: 'POST', body: '{}'}
+  for (const ordinary of ['production', 'fixtures', '%70roduction', `${dataset}/../production`]) {
+    assert.throws(() => bp(`/v1/data/publish-review/${ordinary}`, init), /test dataset/)
+  }
+  assert.deepEqual(calls, [])
+  await (await bp(`/v1/data/publish-review/${dataset}`, init)).body?.cancel()
+  assert.deepEqual(calls.map(requestPath), [`${testPath}/v1/data/publish-review/${dataset}`])
 })
 
 test('fixture reads, prefs and cleanup require a test dataset and use only the test workspace', async (t) => {

@@ -2,6 +2,7 @@ import {expect, test, type Page} from '@playwright/test'
 import {oldEditor} from './old-editor'
 import {barkpark, DATASET, deleteNotes} from './fixtures-cleanup'
 import {canvas, created, deleteFromTrash, device, deviceOf, errorsOf, everything, leave, newNote, serverNote, status, synced, typeAtEndOf, type ServerNote} from './devices'
+import {publishDocs} from './seed'
 import {blockText} from '../src/lib/model.ts'
 import {groups} from '../src/lib/versions.ts'
 import {TYPING_MS} from '../src/lib/typing.ts'
@@ -73,11 +74,7 @@ test('bug 3: a change that lands while the editor is still loading shows up, and
 test('bug 2: a published note edited online deletes, both rows go, and Barkpark keeps no copy', async ({browser, baseURL}) => {
   const id = `e2e-published-${Date.now()}`
   created.push(id)
-  const seed = await barkpark(`/v1/data/mutate/${DATASET}`, {
-    method: 'POST',
-    body: JSON.stringify({mutations: [{createOrReplace: {_id: id, _type: 'note', title: 'Published, then edited online', notebook: {_type: 'reference', _ref: 'fx-nb-inbox'}, tags: [], links: [], body: {blocks: [{id: `${id}-p0`, type: 'paragraph', content: [{type: 'text', value: 'Published.'}]}]}}}, {publish: {id, type: 'note'}}]}),
-  })
-  expect(seed.ok).toBe(true)
+  await publishDocs(DATASET, [{_id: id, _type: 'note', title: 'Published, then edited online', notebook: {_type: 'reference', _ref: 'fx-nb-inbox'}, tags: [], links: [], body: {blocks: [{id: `${id}-p0`, type: 'paragraph', content: [{type: 'text', value: 'Published.'}]}]}}])
   const page = await device(browser, baseURL!)
   const errors = errorsOf(page)
   await page.goto(`/?n=${id}`)

@@ -1,5 +1,5 @@
 import {bp} from './backend.ts'
-import {seed} from './seed.ts'
+import {publishDocs, seed} from './seed.ts'
 import {bulkNotes} from './bulk.ts'
 import {DATASET} from './fixtures-cleanup.ts'
 
@@ -27,11 +27,7 @@ export async function seedProbe(dataset: string, notes = FIXTURE_NOTES): Promise
   if ((await count(dataset)) >= notes) return
   await seed(dataset)
   const bulk = bulkNotes(notes - FIXTURE_NOTES).map(({_updatedAt, ...d}) => d)
-  for (let i = 0; i < bulk.length; i += BATCH) {
-    const mutations = bulk.slice(i, i + BATCH).flatMap((d) => [{createOrReplace: d}, {publish: {id: d._id, type: 'note'}}])
-    const res = await bp(`/v1/data/mutate/${dataset}`, {method: 'POST', body: JSON.stringify({mutations})})
-    if (!res.ok) throw new Error(`Barkpark mutate ${res.status}`)
-  }
+  for (let i = 0; i < bulk.length; i += BATCH) await publishDocs(dataset, bulk.slice(i, i + BATCH))
   const have = await count(dataset)
   if (have !== notes) throw new Error(`${dataset} has ${have} notes, wanted ${notes}`)
 }

@@ -22,7 +22,8 @@ test('the fixture seed writes only to Barkever and refuses production, scope esc
   const server = createServer((req, res) => {
     calls.push(req.url)
     req.resume()
-    if (redirect) res.writeHead(307, {location: '/w/guerrilla/p/default/v1/data/mutate/fixtures'}).end()
+    if (req.url?.includes('/publish-review/')) res.writeHead(404).end()
+    else if (redirect) res.writeHead(307, {location: '/w/guerrilla/p/default/v1/data/mutate/fixtures'}).end()
     else res.writeHead(200, {'content-type': 'application/json'}).end('{}')
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -46,5 +47,6 @@ test('the fixture seed writes only to Barkever and refuses production, scope esc
   await seed()
   assert.deepEqual(calls.slice(0, 2), [schema, schema])
   assert.ok(calls.length > 2)
-  assert.ok(calls.slice(2).every((path) => path === '/w/barkever/p/default/v1/data/mutate/fixtures'))
+  const data = '/w/barkever/p/default/v1/data'
+  assert.deepEqual([...new Set(calls.slice(2))], [`${data}/mutate/fixtures`, `${data}/publish-review/fixtures`])
 })

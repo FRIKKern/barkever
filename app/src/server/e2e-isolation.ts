@@ -47,7 +47,7 @@ const headers = (token: string) => ({authorization: `Bearer ${token}`, 'content-
 
 export function testDataFetch(origin: string, path: string, init: RequestInit, token: string): Promise<Response> {
   const {pathname, search} = new URL(path, 'http://e2e.invalid')
-  testDataset(/^\/v1\/(?:data\/(?:query|mutate)|datasets|schemas|prefs)\/([^/]+)/.exec(pathname)?.[1])
+  testDataset(/^\/v1\/(?:data\/(?:query|mutate|publish-review)|datasets|schemas|prefs)\/([^/]+)/.exec(pathname)?.[1])
   if (!token) throw new Error('E2E data requests require a token')
   return fetch(`${origin}/w/${E2E_WORKSPACE}/p/${E2E_PROJECT}${pathname}${search}`, {
     ...init,
