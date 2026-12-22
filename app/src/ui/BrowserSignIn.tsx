@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from 'react'
+import {useEffect, useRef, useState, type ReactNode} from 'react'
 import type {Why} from '../server/browser-sign-in'
 import type {BrowserStep, Started} from '../server/session'
 
@@ -17,7 +17,7 @@ type Step =
 const SHOW_SIGNED_IN_MS = 1200
 const LOCAL_SERVER_DOWN = {state: 'stopped', why: 'offline', message: 'Barkever lost its own connection. Try again.'} as const
 
-export function BrowserSignIn({browser, onIn, onEmail, ready, note}: {browser: Browser; onIn: () => void; onEmail: () => void; ready: boolean; note?: string}) {
+export function BrowserSignIn({browser, onIn, onEmail, ready, note, owed}: {browser: Browser; onIn: () => void; onEmail: () => void; ready: boolean; note?: string; owed?: ReactNode}) {
   const [step, setStep] = useState<Step>({view: 'choose', message: note})
   const waitingFor = useRef<string | undefined>(undefined)
   const here = useRef(false)
@@ -88,6 +88,7 @@ export function BrowserSignIn({browser, onIn, onEmail, ready, note}: {browser: B
       <>
         <h1>Approve in your browser</h1>
         <p className="muted">Barkpark opened in your browser. Check that it shows this code, then approve.</p>
+        {owed}
         <output className="sign-code" aria-label="Your code">
           {step.code}
         </output>
@@ -118,6 +119,7 @@ export function BrowserSignIn({browser, onIn, onEmail, ready, note}: {browser: B
         </p>
       )}
       {accountPage && <p className="sign-hint">To use another account, log out of Barkpark in your browser first. Then sign in again.</p>}
+      {owed}
       <button type="button" className="sign-go" disabled={!ready || step.busy} onClick={() => void begin()}>
         {step.busy ? 'Opening your browser…' : accountPage ? 'Sign in again' : retry ? 'Try again' : 'Sign in with Barkpark'}
       </button>

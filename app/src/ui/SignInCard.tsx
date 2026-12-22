@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState, type FormEvent} from 'react'
+import {useEffect, useRef, useState, type FormEvent, type ReactNode} from 'react'
 import {Icon} from './icons'
 import {BrowserSignIn, type Browser} from './BrowserSignIn'
 
@@ -10,6 +10,8 @@ export const LOST: Answer = {ok: false, mfa: false, retry: true, message: 'Barke
 
 export const ENDED = 'Your sign-in has ended. Sign in again.'
 
+export const UNSAVED = 'You have changes on this device that aren’t saved to Barkpark yet. Sign in with the same account to save them.'
+
 const Brand = () => (
   <div className="brand">
     <Icon name="brand" />
@@ -17,24 +19,43 @@ const Brand = () => (
   </div>
 )
 
-export function SignInCard({send, onIn, browser, ended}: {send: Send; onIn: () => void; browser?: Browser; ended?: boolean}) {
+export function SignInCard({send, onIn, browser, ended, unsaved}: {send: Send; onIn: () => void; browser?: Browser; ended?: boolean; unsaved?: () => Promise<boolean>}) {
   const [ready, setReady] = useState(false)
   const note = ended ? ENDED : undefined
   const [withEmail, setWithEmail] = useState(!browser)
+  const [waiting, setWaiting] = useState(false)
 
   useEffect(() => setReady(true), [])
+  useEffect(() => {
+    setWaiting(false)
+    if (!unsaved) return
+    let here = true
+    unsaved().then(
+      (yes) => here && setWaiting(yes),
+      () => undefined,
+    )
+    return () => {
+      here = false
+    }
+  }, [ended, unsaved])
+
+  const owed = waiting && (
+    <p className="sign-note" role="status" data-testid="sign-in-unsaved">
+      {UNSAVED}
+    </p>
+  )
 
   if (browser && !withEmail)
     return (
       <div className="sign-card">
         <Brand />
-        <BrowserSignIn browser={browser} onIn={onIn} onEmail={() => setWithEmail(true)} ready={ready} note={note} />
+        <BrowserSignIn browser={browser} onIn={onIn} onEmail={() => setWithEmail(true)} ready={ready} note={note} owed={owed} />
       </div>
     )
-  return <EmailSignIn send={send} onIn={onIn} ready={ready} note={note} onBack={browser && (() => setWithEmail(false))} />
+  return <EmailSignIn send={send} onIn={onIn} ready={ready} note={note} owed={owed} onBack={browser && (() => setWithEmail(false))} />
 }
 
-function EmailSignIn({send, onIn, ready, note, onBack}: {send: Send; onIn: () => void; ready: boolean; note?: string; onBack?: () => void}) {
+function EmailSignIn({send, onIn, ready, note, owed, onBack}: {send: Send; onIn: () => void; ready: boolean; note?: string; owed?: ReactNode; onBack?: () => void}) {
   const [busy, setBusy] = useState(false)
   const attempting = useRef(false)
   const [mfa, setMfa] = useState(false)
@@ -68,6 +89,7 @@ function EmailSignIn({send, onIn, ready, note, onBack}: {send: Send; onIn: () =>
           {note}
         </p>
       )}
+      {owed}
       <label>
         Email
         <input name="email" type="email" autoComplete="username" required autoFocus />

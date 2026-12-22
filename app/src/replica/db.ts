@@ -83,6 +83,32 @@ export async function replicaListed(): Promise<boolean | null> {
   return (await indexedDB.databases()).some((d) => d.name === name)
 }
 
+// Reads a replica this tab may not have opened. Never creates one: another tab may delete it at any moment, and opening a
+// deleted name would leave an empty database without stores, so an upgrade from version 0 is aborted. Never holds up a delete.
+export async function outboxHolds(replica: string): Promise<boolean> {
+  if (typeof indexedDB === 'undefined') return false
+  if (typeof indexedDB.databases === 'function' && !(await indexedDB.databases()).some((d) => d.name === replica)) return false
+  const d = await openDB<Replica>(replica, undefined, {
+    upgrade(_d, from, _to, tx) {
+      if (from !== 0) return
+      tx.done.catch(() => undefined)
+      tx.abort()
+    },
+    blocking(_v, _n, e) {
+      ;(e.target as IDBDatabase).close()
+    },
+  }).catch((e: unknown) => {
+    if ((e as {name?: unknown} | null)?.name === 'AbortError') return undefined
+    throw e
+  })
+  if (!d) return false
+  try {
+    return d.objectStoreNames.contains('outbox') && (await d.count('outbox')) > 0
+  } finally {
+    d.close()
+  }
+}
+
 export const NOTE_STORES = ['notes', 'rows', 'outbox'] as const
 
 export function stored(note: LocalNote): NoteDoc {
