@@ -16,6 +16,7 @@ export const STALL_MS = 20_000
 export const HEARD = {
   offline: 'Offline. Changes stay on this device until you reconnect.',
   unreachable: 'Can’t reach Barkpark. Changes stay on this device until it answers.',
+  refused: 'This account doesn’t have access to these notes in Barkpark. Changes stay on this device.',
   checking: 'Back online. Checking this device’s notes with Barkpark.',
   localCopy: 'Showing the notes on this device. Checking them with Barkpark.',
   back: 'Back online.',

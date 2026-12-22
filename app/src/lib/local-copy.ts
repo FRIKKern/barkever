@@ -91,7 +91,7 @@ const subscribe = (listener: () => void) => {
 
 export const useLocalCopy = () => useSyncExternalStore(subscribe, isLocalCopy, () => false)
 
-const AWAY = {offline: 'Offline', unreachable: 'Can’t reach Barkpark'}
+const AWAY = {offline: 'Offline', unreachable: 'Can’t reach Barkpark', refused: 'No access'}
 
 export function syncStatus(reach: Reach, pending: number | null, localCopy: boolean) {
   if (reach !== 'online') return pending ? `${AWAY[reach]} · ${pending} to sync` : AWAY[reach]

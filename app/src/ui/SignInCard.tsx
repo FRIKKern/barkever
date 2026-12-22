@@ -8,6 +8,8 @@ type Send = (d: {data: {email: string; password: string; code?: string}}) => Pro
 /** The call itself failed: Barkever's own server did not answer. Same words as BrowserSignIn. */
 export const LOST: Answer = {ok: false, mfa: false, retry: true, message: 'Barkever lost its own connection. Try again.'}
 
+export const ENDED = 'Your sign-in has ended. Sign in again.'
+
 const Brand = () => (
   <div className="brand">
     <Icon name="brand" />
@@ -15,8 +17,9 @@ const Brand = () => (
   </div>
 )
 
-export function SignInCard({send, onIn, browser}: {send: Send; onIn: () => void; browser?: Browser}) {
+export function SignInCard({send, onIn, browser, ended}: {send: Send; onIn: () => void; browser?: Browser; ended?: boolean}) {
   const [ready, setReady] = useState(false)
+  const note = ended ? ENDED : undefined
   const [withEmail, setWithEmail] = useState(!browser)
 
   useEffect(() => setReady(true), [])
@@ -25,13 +28,13 @@ export function SignInCard({send, onIn, browser}: {send: Send; onIn: () => void;
     return (
       <div className="sign-card">
         <Brand />
-        <BrowserSignIn browser={browser} onIn={onIn} onEmail={() => setWithEmail(true)} ready={ready} />
+        <BrowserSignIn browser={browser} onIn={onIn} onEmail={() => setWithEmail(true)} ready={ready} note={note} />
       </div>
     )
-  return <EmailSignIn send={send} onIn={onIn} ready={ready} onBack={browser && (() => setWithEmail(false))} />
+  return <EmailSignIn send={send} onIn={onIn} ready={ready} note={note} onBack={browser && (() => setWithEmail(false))} />
 }
 
-function EmailSignIn({send, onIn, ready, onBack}: {send: Send; onIn: () => void; ready: boolean; onBack?: () => void}) {
+function EmailSignIn({send, onIn, ready, note, onBack}: {send: Send; onIn: () => void; ready: boolean; note?: string; onBack?: () => void}) {
   const [busy, setBusy] = useState(false)
   const attempting = useRef(false)
   const [mfa, setMfa] = useState(false)
@@ -60,6 +63,11 @@ function EmailSignIn({send, onIn, ready, onBack}: {send: Send; onIn: () => void;
       <Brand />
       <h1>Sign in</h1>
       <p className="muted">With your Barkpark account.</p>
+      {note && !error && !busy && !mfa && (
+        <p className="sign-note" role="status">
+          {note}
+        </p>
+      )}
       <label>
         Email
         <input name="email" type="email" autoComplete="username" required autoFocus />

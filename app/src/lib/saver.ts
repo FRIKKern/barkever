@@ -5,7 +5,7 @@ import {jotted} from '../replica/journal'
 import {owesWords} from '../replica/local'
 import type {Reach} from './online'
 
-export type SaveStatus = 'saved' | 'saving' | 'offline' | 'unreachable' | 'unchecked' | 'unsaved'
+export type SaveStatus = 'saved' | 'saving' | 'offline' | 'unreachable' | 'refused' | 'unchecked' | 'unsaved'
 export type Field = 'title' | 'body'
 type Stage = 'typed' | 'queued' | 'saved' | 'unchecked' | 'unsaved'
 

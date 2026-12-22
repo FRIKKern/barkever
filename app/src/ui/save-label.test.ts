@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url'
 
 const app = fileURLToPath(new URL('../..', import.meta.url))
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
-const STATUSES = ['saved', 'saving', 'offline', 'unreachable', 'unchecked', 'unsaved']
+const STATUSES = ['saved', 'saving', 'offline', 'unreachable', 'refused', 'unchecked', 'unsaved']
 
 const markup = (statuses: string[], testid?: string): string[] =>
   JSON.parse(execFileSync('node_modules/.bin/tsx', ['--eval', `
@@ -39,9 +39,9 @@ test('every save status shows what happened to your words, and each one the sync
     assert.match(html, new RegExp(`^<span class="saved ${STATUSES[i]}"><span role="status" aria-live="polite">[^<]*</span>[^<]*</span>$`))
     return html.replace(/<[^>]+>/g, '')
   })
-  assert.deepEqual(words, ['Saved', 'Saving…', 'Offline · saved on this device', 'Saved on this device', 'Can’t check saves on this device', 'Couldn’t save on this device'])
-  // Said by the label: everything but offline and can't-reach, which SyncHeard says.
-  assert.deepEqual(all.map(live), ['Saved', 'Saving…', '', '', 'Can’t check saves on this device', 'Couldn’t save on this device'])
+  assert.deepEqual(words, ['Saved', 'Saving…', 'Offline · saved on this device', 'Saved on this device', 'Saved on this device', 'Can’t check saves on this device', 'Couldn’t save on this device'])
+  // Said by the label: everything but offline, can't-reach and no access, which SyncHeard says.
+  assert.deepEqual(all.map(live), ['Saved', 'Saving…', '', '', '', 'Can’t check saves on this device', 'Couldn’t save on this device'])
   assert.match(shown('unsaved', 'save-status'), /^<span class="saved unsaved" data-testid="save-status">/)
 })
 
@@ -49,8 +49,8 @@ test('every save status shows what happened to your words, and each one the sync
 // SyncHeard ("Offline. Changes stay on this device until you reconnect.", after SETTLE_MS). Now only SyncHeard says it.
 test('going offline, or losing Barkpark, changes exactly one live region: the sync line says it, the label only shows it', (t) => {
   t.mock.timers.enable({apis: ['setTimeout']})
-  const [saved, offline, unreachable] = markup(['saved', 'offline', 'unreachable'])
-  for (const [away, label, words] of [['offline', offline, HEARD.offline], ['unreachable', unreachable, HEARD.unreachable]] as const) {
+  const [saved, offline, unreachable, refused] = markup(['saved', 'offline', 'unreachable', 'refused'])
+  for (const [away, label, words] of [['offline', offline, HEARD.offline], ['unreachable', unreachable, HEARD.unreachable], ['refused', refused, HEARD.refused]] as const) {
     let sync = ''
     const tell = syncTeller({reach: 'online', localCopy: false, pending: 0}, (text) => (sync = text))
     const before = [live(saved), sync]

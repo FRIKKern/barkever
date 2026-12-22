@@ -79,3 +79,15 @@ test('a message on the channel that is not true or false is no answer', {timeout
   assert.equal(count(), 1)
   other.close()
 })
+
+test('a refusal is no answer, and the other tabs are told', {timeout: 5000}, async () => {
+  const other = loose('barkever-reach')
+  const told = nextMessage(other)
+  const count = fired()
+  const before = answersHeard()
+  reached('refused')
+  assert.equal(answersHeard(), before)
+  assert.equal(count(), 0)
+  assert.equal(await told, 'refused')
+  other.close()
+})

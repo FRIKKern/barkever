@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
-import {test} from 'node:test'
+import {test, type TestContext} from 'node:test'
 import {act, createElement} from 'react'
 import {Window} from 'happy-dom'
 import {register} from 'tsx/esm/api'
-import type {Started} from '../server/session.ts'
+import type {BrowserStep, Started} from '../server/session.ts'
 import type {Browser} from './BrowserSignIn.tsx'
 
 const window = new Window({settings: {disableCSSFileLoading: true, disableJavaScriptEvaluation: true}})
@@ -15,16 +15,17 @@ await unregister()
 
 const STARTED: Started = {state: 'started', flow: 'flow-1', code: 'ABCD-EFGH', url: 'https://sign-in.example/device?code=ABCD-EFGH', every: 5}
 
-function mount(t: {after: (fn: () => Promise<void>) => void}) {
+function mount(t: TestContext) {
   const host = document.createElement('div')
   document.body.replaceChildren(host)
   const root = createRoot(host as unknown as Element)
   const starts: ((s: Started) => void)[] = []
   const opened: string[] = []
   const cancelled: string[] = []
+  const polls: ((s: BrowserStep) => void)[] = []
   const browser: Browser = {
     start: () => new Promise((done) => starts.push(done)),
-    poll: () => new Promise(() => undefined),
+    poll: () => new Promise((done) => polls.push(done)),
     cancel: async (flow) => (cancelled.push(flow), {state: 'stopped', why: 'cancelled', message: 'Sign-in cancelled.'}),
     open: (url) => void opened.push(url),
   }
@@ -40,6 +41,11 @@ function mount(t: {after: (fn: () => Promise<void>) => void}) {
     heading: () => document.querySelector('h1')?.textContent ?? '',
     emailForm: () => document.querySelector('input[name=password]') !== null,
     answer: (s: Started) => act(async () => starts.at(-1)!(s)),
+    polled: async (s: BrowserStep) => {
+      await act(async () => t.mock.timers.tick(5000))
+      assert.equal(polls.length, 1)
+      await act(async () => polls.pop()!(s))
+    },
   }
 }
 
@@ -78,4 +84,35 @@ test('going to email and back before Barkpark answers leaves the new choice unto
   assert.equal(v.cancelled(), 'flow-1')
   assert.equal(v.heading(), 'Sign in')
   assert.equal(v.has('Sign in with Barkpark'), true)
+})
+
+test('without access you see whom to ask, how to use another account, and a way to sign in again', async (t) => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const v = mount(t)
+  await v.show()
+  await v.press('Sign in with Barkpark')
+  await v.answer(STARTED)
+  assert.equal(v.heading(), 'Approve in your browser')
+  const message = 'ada@example.test doesn’t have access to the Barkever workspace on box.invalid. Ask whoever runs it to invite ada@example.test, then sign in again.'
+  await v.polled({state: 'stopped', why: 'no-access', message, accountPage: 'https://sign-in.example/'})
+  assert.equal(v.heading(), 'Sign in')
+  assert.equal(document.querySelector('[role=alert]')?.textContent, message)
+  assert.match(document.body.textContent ?? '', /To use another account, log out of Barkpark in your browser first/)
+  await v.press('Open Barkpark in your browser')
+  assert.equal(v.opened(), `${STARTED.url} https://sign-in.example/`)
+  assert.equal(v.has('Use email and password'), true)
+  await v.press('Sign in again')
+  await v.answer(STARTED)
+  assert.equal(v.heading(), 'Approve in your browser')
+  assert.equal(v.opened(), `${STARTED.url} https://sign-in.example/ ${STARTED.url}`)
+})
+
+test('other failures offer Try again and say nothing about another account', async (t) => {
+  const v = mount(t)
+  await v.show()
+  await v.press('Sign in with Barkpark')
+  await v.answer({state: 'stopped', why: 'expired', message: 'The code expired before it was approved. Try again for a new one.'})
+  assert.equal(v.has('Try again'), true)
+  assert.equal(v.has('Open Barkpark in your browser'), false)
+  assert.doesNotMatch(document.body.textContent ?? '', /another account/)
 })

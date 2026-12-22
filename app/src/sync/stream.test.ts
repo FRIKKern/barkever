@@ -5,11 +5,12 @@ import type {Frame} from './stream.ts'
 
 const hooks = registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === '../lib/online') return {url: 'data:text/javascript,export const reached = () => {}', shortCircuit: true}
+    if (specifier === '../lib/online') return {url: 'data:text/javascript,export const said = []; export const reached = (ok) => void said.push(ok)', shortCircuit: true}
     return next(/^\.\.?\/[a-z/-]+$/.test(specifier) ? `${specifier}.ts` : specifier, context)
   },
 })
 const {openStream} = await import('./stream.ts')
+const {said} = (await import('data:text/javascript,export const said = []; export const reached = (ok) => void said.push(ok)' as string)) as {said: unknown[]}
 hooks.deregister()
 
 function stream(t: TestContext, onFrame: (f: Frame) => void | Promise<void>) {
@@ -83,4 +84,16 @@ test('a stream the server names another account for closes, drops every frame af
   assert.equal(await connection.opened, false)
   assert.equal(closed.mock.callCount(), 1)
   assert.equal(isClosed(), true)
+})
+
+test('a refused stream says so once, closes, and lets sync try again later', async (t) => {
+  said.length = 0
+  const {connection, source} = stream(t, t.mock.fn())
+  source.dispatchEvent(new MessageEvent('refused', {data: '{}'}))
+  source.dispatchEvent(new Event('error'))
+  ;(source as unknown as {onerror?: () => void}).onerror?.()
+  assert.deepEqual(said, ['refused'])
+  assert.equal(source.closed, true)
+  assert.equal(await connection.opened, false)
+  assert.equal(await connection.closed, 'closed')
 })

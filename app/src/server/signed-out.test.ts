@@ -517,3 +517,28 @@ test('a v2 list whose seen no Date can hold is not a signed-out list: it moves t
   assert.equal(listed(join(dir, FILE)).seen, FROZEN / 1000)
   assert.equal(logged.some((line) => /could not be read \(SyntaxError\)/.test(line)), true, logged.join('\n'))
 })
+
+const ended = async (s: SessionModule, cookies: string) =>
+  (await requestHandler(async () => Response.json(s.signInEnded()))(new Request('https://barkever.invalid', {headers: {cookie: cookies}}), undefined)).json()
+
+test('a sign-in that Barkpark refuses or that ran out is explained; a first visit, a sign-out and a live session are not', async (t) => {
+  world(t, async (path) => new Response(null, {status: path === '/v1/auth/me' ? 401 : 204}))
+  const s = await boot()
+  const refused = await run(s.whoAmI, sealed())
+  assert.equal(await refused.json(), null)
+  assert.equal(setCookie(refused), '')
+  const left = refused.headers.getSetCookie().find((c) => c.startsWith(`${s.ENDED}=`))!.split(';')[0]!
+  assert.equal(await ended(s, left), true)
+  assert.equal(await ended(s, `${COOKIE}=${sealed(now() - 1)}`), true)
+  assert.equal(await ended(s, ''), false)
+  assert.equal(await ended(s, `${COOKIE}=${sealed(now() + 1000)}`), false)
+  assert.equal((await run(s.signOut, sealed(now() + 2000))).headers.getSetCookie().some((c) => c.startsWith(s.ENDED)), false)
+})
+
+test('signing in again clears the explanation', async (t) => {
+  world(t, signsIn)
+  const s = await boot()
+  const res = await requestHandler(async () => Response.json(await s.signIn({email: EMAIL, password: 'fixture-password'})))(new Request('https://barkever.invalid', {method: 'POST', headers: {cookie: `${s.ENDED}=1`}}), undefined)
+  assert.ok(setCookie(res))
+  assert.ok(res.headers.getSetCookie().some((c) => c.startsWith(`${s.ENDED}=;`) && /Max-Age=0/i.test(c)))
+})

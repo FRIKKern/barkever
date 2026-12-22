@@ -28,3 +28,12 @@ test('the Mac sign-in page leads with Sign in with Barkpark and keeps email and 
   for (const button of html.match(/<button[^>]*>/g) ?? []) assert.match(button, /disabled/)
   assert.doesNotMatch(html, /name="password"/)
 })
+
+test('a sign-in that ended is explained on both cards, and a first visit is not', () => {
+  const words = 'Your sign-in has ended. Sign in again.'
+  const mac = ', browser: {start() {}, poll() {}, cancel() {}, open() {}}'
+  for (const props of ['', mac]) {
+    assert.ok(served(`${props}, ended: true`).includes(words))
+    assert.equal(served(`${props}, ended: false`).includes(words), false)
+  }
+})
