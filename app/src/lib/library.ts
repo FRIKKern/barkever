@@ -7,6 +7,7 @@ import {db, replicaKey, stored, type Entry, type LocalNote} from '../replica/db'
 import {holds} from '../replica/malformed'
 import {onChange} from '../replica/bus'
 import {replayJournal} from '../replica/local'
+import {STARS} from '../replica/stars'
 import {toNote, toNotebook} from './note-docs'
 import {split, withFresh, type Shelved} from './trash'
 import type {Note, Prefs} from './model'
@@ -46,7 +47,6 @@ export const libraryQuery = queryOptions({...local, queryKey: ['library'], query
 export const stuckQuery = queryOptions({...local, queryKey: ['stuck'], queryFn: async () => (await (await db()).getAll('outbox')).flatMap((e) => (e.failed ? [{id: e.id, why: e.failed.why}] : []))})
 
 type Stars = Record<string, boolean>
-const STARS = 'stars'
 const STARS_ACKED = 'stars-acked'
 
 const withStars = (list: string[], stars: Stars) => [...list.filter((x) => stars[x] !== false), ...Object.keys(stars).filter((x) => stars[x] && !list.includes(x))]

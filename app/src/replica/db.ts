@@ -1,5 +1,6 @@
 import {openDB, type DBSchema, type IDBPDatabase} from 'idb'
 import type {NoteDoc, NotebookDoc, Row} from './note'
+import {STARS} from './stars.ts'
 
 export type LocalNote = NoteDoc & {_gen?: number}
 export type Failure = {n: number; retryAt: number; why: string}
@@ -83,29 +84,39 @@ export async function replicaListed(): Promise<boolean | null> {
   return (await indexedDB.databases()).some((d) => d.name === name)
 }
 
-// Reads a replica this tab may not have opened. Never creates one: another tab may delete it at any moment, and opening a
-// deleted name would leave an empty database without stores, so an upgrade from version 0 is aborted. Never holds up a delete.
-export async function outboxHolds(replica: string): Promise<boolean> {
-  if (typeof indexedDB === 'undefined') return false
+// Whether a replica this tab may not have opened holds a note change or a star Barkpark doesn't have. Throws when it
+// can't be read. Never creates one: another tab may delete it at any moment, and opening a deleted name would leave an
+// empty database without stores, so an upgrade from version 0 is aborted. Never holds up a delete, and lets go on `signal`.
+export async function replicaOwes(replica: string, signal: AbortSignal): Promise<boolean> {
   if (typeof indexedDB.databases === 'function' && !(await indexedDB.databases()).some((d) => d.name === replica)) return false
-  const d = await openDB<Replica>(replica, undefined, {
-    upgrade(_d, from, _to, tx) {
-      if (from !== 0) return
-      tx.done.catch(() => undefined)
-      tx.abort()
-    },
-    blocking(_v, _n, e) {
-      ;(e.target as IDBDatabase).close()
-    },
-  }).catch((e: unknown) => {
-    if ((e as {name?: unknown} | null)?.name === 'AbortError') return undefined
-    throw e
-  })
-  if (!d) return false
+  signal.throwIfAborted()
+  let gone = false
+  let d: DB | undefined
+  const letGo = () => d?.close()
+  signal.addEventListener('abort', letGo)
   try {
-    return d.objectStoreNames.contains('outbox') && (await d.count('outbox')) > 0
+    d = await openDB<Replica>(replica, undefined, {
+      upgrade(_d, from, _to, tx) {
+        if (from !== 0) return
+        gone = true
+        tx.done.catch(() => undefined)
+        tx.abort()
+      },
+      blocking(_v, next, e) {
+        if (next === null) gone = true
+        ;(e.target as IDBDatabase).close()
+      },
+    })
+    signal.throwIfAborted()
+    const stores = d.objectStoreNames
+    if (stores.contains('outbox') && (await d.count('outbox')) > 0) return true
+    return stores.contains('meta') && Object.keys((await d.get('meta', STARS)) ?? {}).length > 0
+  } catch (e) {
+    if (gone) return false
+    throw e
   } finally {
-    d.close()
+    signal.removeEventListener('abort', letGo)
+    d?.close()
   }
 }
 
