@@ -3,6 +3,7 @@ import {ORIGIN, build, serve, stop} from './own-server'
 import {DATASET} from './fixtures-cleanup'
 import {HISTORY, HISTORY_EVENTS, dropNote, ensureHistory, noteText} from './history'
 import {clickCaret} from './caret'
+import {holdReplay, replayWasHeld} from './held-replay'
 
 test.describe.configure({mode: 'serial', timeout: 300_000})
 
@@ -18,7 +19,6 @@ test.afterAll(async () => {
   await stop()
   await dropNote(NOTE)
 })
-const BUDGET_MS = 1000
 
 const canvas = (page: Page) => page.getByTestId('canvas')
 
@@ -34,7 +34,7 @@ async function caretAtEnd(page: Page) {
   await page.keyboard.press('End')
 }
 
-async function firstSaveAfterReload(page: Page, beforeReload: () => Promise<void>): Promise<number> {
+async function savesWhileReplaying(page: Page, beforeReload: () => Promise<void>) {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   await page.goto(`${ORIGIN}/?n=${NOTE}`)
@@ -44,6 +44,7 @@ async function firstSaveAfterReload(page: Page, beforeReload: () => Promise<void
   await expect(page.getByTestId('save-status')).toHaveText('Saved', {timeout: 15_000})
   await expect(page.getByTestId('sync-status')).toHaveText('Synced', {timeout: 15_000})
   await beforeReload()
+  await holdReplay(page)
   await page.goto(`${ORIGIN}/?n=${NOTE}`)
   await open(page)
   const mark = `After ${Date.now()}.`
@@ -51,11 +52,11 @@ async function firstSaveAfterReload(page: Page, beforeReload: () => Promise<void
   const t0 = performance.now()
   await page.keyboard.insertText(` ${mark}`)
   await expect.poll(() => noteText(NOTE), {timeout: 60_000, intervals: [25]}).toContain(mark)
+  await replayWasHeld(page)
   const ms = Math.round(performance.now() - t0)
   test.info().annotations.push({type: 'first save after reload', description: `${ms} ms, ${HISTORY}`})
   console.log(`first save after reload: ${ms} ms (${HISTORY}, ${HISTORY_EVENTS}+ events)`)
   expect(errors).toEqual([])
-  return ms
 }
 
 const NO_APP = `${ORIGIN}/sw.js`
@@ -76,14 +77,14 @@ const rewindTo = async (page: Page, cursor: number) => {
   }, cursor)
 }
 
-test(`with ${HISTORY_EVENTS} events of history, a save typed right after a reload reaches Barkpark in under ${BUDGET_MS} ms`, async ({context}) => {
+test(`with ${HISTORY_EVENTS} events of history, a save typed right after a reload reaches Barkpark without waiting for the replay to end`, async ({context}) => {
   const page = await context.newPage()
-  expect(await firstSaveAfterReload(page, () => page.waitForTimeout(500))).toBeLessThan(BUDGET_MS)
+  await savesWhileReplaying(page, () => page.waitForTimeout(500))
 })
 
-test(`a replica last in sync before all ${HISTORY_EVENTS} events still saves in under ${BUDGET_MS} ms while it replays them`, async ({context}) => {
+test(`a replica last in sync before all ${HISTORY_EVENTS} events still saves while it replays them`, async ({context}) => {
   const page = await context.newPage()
   const replays = page.waitForRequest((r) => new URL(r.url()).pathname === '/api/listen' && new URL(r.url()).searchParams.get('since') === '0')
-  expect(await firstSaveAfterReload(page, () => rewindTo(page, 0))).toBeLessThan(BUDGET_MS)
+  await savesWhileReplaying(page, () => rewindTo(page, 0))
   await replays
 })

@@ -147,7 +147,7 @@ test('a note Barkpark refuses as too large is named in the sidebar and opens fro
     },
     {big, title},
   )
-  await newNote(page, `Wakes the sender ${Date.now()}`, 'Good.')
+  await page.goto('/')
   const line = page.getByTestId('sync-too-big')
   await expect(line, 'a real 422 from Barkpark').toHaveText(`Too many versions of “${title}” to sync. Resolve some to continue.`, {timeout: 30_000})
   await expect(page.getByTestId('sync-stuck')).toHaveCount(0)
