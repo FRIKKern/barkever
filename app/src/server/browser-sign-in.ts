@@ -152,10 +152,11 @@ async function exchange(session: string): Promise<Approved | Stopped> {
     const email = text((me.body.user as {email?: unknown} | undefined)?.email)
     if (!me.ok || !email) return failed(`Barkpark could not say who signed in (${me.status}). Try again.`)
     const fleet = await call(`${cloud}/v1/barkparks?scope=all`, {bearer: session})
-    if (!fleet.ok) return failed(`Barkpark could not list what ${email} can open (${fleet.status}). Try again.`)
-    const rows = Array.isArray(fleet.body.barkparks) ? (fleet.body.barkparks as Record<string, unknown>[]) : []
+    if (!fleet.ok || !Array.isArray(fleet.body.barkparks)) return failed(`Barkpark could not list what ${email} can open (${fleet.status}). Try again.`)
+    const rows = fleet.body.barkparks as Record<string, unknown>[]
     const box = rows.find((r) => URL.parse(text(r?.url))?.origin === origin || text(r?.host) === host)
-    if (!box || !text(box.id)) return noAccess(`${email} doesn’t have access to ${host} in Barkpark Cloud. Ask whoever runs it to invite ${email}, then sign in again.`)
+    if (box && !text(box.id)) return failed(`Barkpark sent an incomplete answer about ${host}. Try again.`)
+    if (!box) return noAccess(`${email} doesn’t have access to ${host} in Barkpark Cloud. Ask whoever runs it to invite ${email}, then sign in again.`)
     const team = text((box.team as {id?: unknown} | null | undefined)?.id)
     const minted = await call(`${cloud}/v1/barkparks/${encodeURIComponent(text(box.id))}/app-token`, {method: 'POST', bearer: session, json: {workspace}, headers: team ? {'x-barkpark-team': team} : {}})
     if (!minted.ok || !usableToken(minted.body.token)) return mintRefusal(minted, host, workspace, email)
@@ -183,7 +184,7 @@ function mintRefusal(res: Reply, host: string, workspace: string, email: string)
   if (code === 'suspended') return failed(`${host} is suspended, so Barkpark Cloud can’t sign you in to it.`)
   if (code === 'not_live') return failed(`${host} isn’t running yet. Try again later, or use email and password.`)
   if (code === 'app_token_unsupported' || code === 'no_admin_token' || (res.status === 404 && !code)) return failed(`Barkpark Cloud can’t sign this app in to ${host} yet. Use email and password instead.`)
-  if (res.status >= 400 && res.status < 500) return noAccess(noWorkspace(email, barkparkConfig().origin))
+  if ((res.status === 403 && code === 'workspace_forbidden') || (res.status === 404 && code === 'not_found')) return noAccess(noWorkspace(email, barkparkConfig().origin))
   return failed(`Barkpark could not finish signing you in (${res.status}). Try again.`)
 }
 

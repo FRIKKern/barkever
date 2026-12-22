@@ -108,10 +108,19 @@ export async function whoAmI(): Promise<Me> {
   return null
 }
 
+const UNANSWERED = 'Barkpark didn’t answer. Check your connection and try again.'
+
 /** Barkpark could not be reached or did not answer in time: worth another try. Anything else, like a bad BARKPARK_URL, still throws. */
 const unanswered = (e: unknown) => {
   if (e instanceof Error && ['TypeError', 'TimeoutError', 'AbortError'].includes(e.name)) return null
   throw e
+}
+
+function notOpened(status: number | undefined, email: string): SignInResult {
+  if (status === undefined) return {ok: false, mfa: false, retry: true, message: UNANSWERED}
+  if (refusesAccess(status)) return {ok: false, mfa: false, message: noWorkspace(email, barkparkConfig().origin)}
+  if (status >= 500 || status === 429) return {ok: false, mfa: false, retry: true, message: `Barkpark could not open your notes right now (${status}). Try again in a moment.`}
+  return {ok: false, mfa: false, message: `Barkpark could not open your notes (${status}).`}
 }
 
 export async function signIn({email, password, code}: SignIn): Promise<SignInResult> {
@@ -121,7 +130,7 @@ export async function signIn({email, password, code}: SignIn): Promise<SignInRes
     headers: {'content-type': 'application/json'},
     body: JSON.stringify({email: email.trim(), password, ...(code?.trim() && {totp_code: code.trim()})}),
   }).catch(unanswered)
-  if (!res) return {ok: false, mfa: false, retry: true, message: 'Barkpark didn’t answer. Check your connection and try again.'}
+  if (!res) return {ok: false, mfa: false, retry: true, message: UNANSWERED}
   const body = (await res.json().catch(() => null)) as {token?: unknown; user?: {email?: unknown}; error?: {code?: unknown}} | null
   if (res.ok && usableToken(body?.token)) {
     if (e2e) {
@@ -134,9 +143,9 @@ export async function signIn({email, password, code}: SignIn): Promise<SignInRes
     }
     const accountEmail = usableEmail(body.user?.email) ? body.user.email : email.trim().toLowerCase()
     const status = await appTokenStatus(body.token).catch(() => undefined)
-    if (status !== undefined && refusesAccess(status)) {
+    if (status === undefined || status < 200 || status > 299) {
       await endSession(body.token)
-      return {ok: false, mfa: false, message: noWorkspace(accountEmail, barkparkConfig().origin)}
+      return notOpened(status, accountEmail)
     }
     keep({email: accountEmail, token: body.token})
     return {ok: true}
