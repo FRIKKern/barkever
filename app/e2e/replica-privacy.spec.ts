@@ -1,5 +1,6 @@
 import {expect, test, type Page} from '@playwright/test'
 import {ACCOUNT} from './account'
+import {fillField} from './field'
 
 const replicas = (page: Page) =>
   page.evaluate(async () => ({
@@ -20,8 +21,8 @@ test('sign out drops this device’s copy of the notes and its owner, and no pag
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
   await page.goto('/')
-  await page.getByLabel('Email', {exact: true}).fill(ACCOUNT.email)
-  await page.getByLabel('Password', {exact: true}).fill(ACCOUNT.password)
+  await fillField(page, 'Email', ACCOUNT.email)
+  await fillField(page, 'Password', ACCOUNT.password)
   await page.getByRole('button', {name: 'Sign in', exact: true}).click()
   await expect(page.getByTestId('note-row').first()).toBeVisible({timeout: 20_000})
 
@@ -55,8 +56,8 @@ test('a device delete that never answers still signs out, with the owner and jou
     IDBFactory.prototype.deleteDatabase = () => ({}) as IDBOpenDBRequest
   })
   await page.goto('/')
-  await page.getByLabel('Email', {exact: true}).fill(ACCOUNT.email)
-  await page.getByLabel('Password', {exact: true}).fill(ACCOUNT.password)
+  await fillField(page, 'Email', ACCOUNT.email)
+  await fillField(page, 'Password', ACCOUNT.password)
   await page.getByRole('button', {name: 'Sign in', exact: true}).click()
   await expect(page.getByTestId('note-row').first()).toBeVisible({timeout: 20_000})
   await page.getByTestId('sign-out').click()
@@ -71,8 +72,8 @@ test('a database open that never answers says so, and sign-out still works from 
     void d.accept()
   })
   await page.goto('/')
-  await page.getByLabel('Email', {exact: true}).fill(ACCOUNT.email)
-  await page.getByLabel('Password', {exact: true}).fill(ACCOUNT.password)
+  await fillField(page, 'Email', ACCOUNT.email)
+  await fillField(page, 'Password', ACCOUNT.password)
   await page.getByRole('button', {name: 'Sign in', exact: true}).click()
   await expect(page.getByTestId('note-row').first()).toBeVisible({timeout: 20_000})
   await page.addInitScript(() => {

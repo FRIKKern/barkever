@@ -48,7 +48,6 @@ jobs:
       BARKPARK_URL: https://guerrilla.barkpark.cloud
       BARKPARK_WORKSPACE: barkever-test
       BARKPARK_PROJECT: default
-      BARKEVER_E2E_TRACE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 1
@@ -95,17 +94,6 @@ jobs:
           BARKEVER_E2E_PASSWORD: ${{ secrets.BARKEVER_E2E_PASSWORD }}
           BARKEVER_E2E_BARKPARK_TOKEN: ${{ secrets.BARKEVER_E2E_BARKPARK_TOKEN }}
         run: pnpm --filter @barkever/mac e2e ask.spec.ts ai-edit.spec.ts
-      - name: Keep the Playwright traces of a failed run
-        if: failure() && env.E2E_DATASET != ''
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        timeout-minutes: 1
-        with:
-          name: mac-bridge-${{ env.E2E_DATASET }}
-          path: |
-            mac/test-results
-            mac/e2e/test-results
-          retention-days: 14
-          if-no-files-found: warn
       - name: Close Electron and any browser
         if: always()
         timeout-minutes: 1

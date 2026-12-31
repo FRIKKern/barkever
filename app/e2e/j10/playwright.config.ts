@@ -8,6 +8,7 @@ assertBrowserAllowed()
 const PORT = await portFor('J10_PORT')
 process.env.J10_DATASET ||= runName('j10')
 const DATASET = j10Dataset()
+process.env.PLAYWRIGHT_NO_COPY_PROMPT = '1'
 
 export default defineConfig({
   testDir: '.',
@@ -17,6 +18,6 @@ export default defineConfig({
   workers: 1,
   timeout: 300_000,
   reporter: [['list'], ['../cleanup.ts', {dataset: DATASET}]],
-  use: {channel: 'chrome', baseURL: `http://localhost:${PORT}`},
+  use: {channel: 'chrome', baseURL: `http://localhost:${PORT}`, trace: 'off', screenshot: 'off', video: 'off'},
   webServer: appServer(DATASET, PORT, SECRET),
 })

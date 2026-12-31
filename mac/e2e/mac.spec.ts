@@ -5,7 +5,6 @@ import {ACCOUNT} from '../../app/e2e/account.ts'
 import {DATASET, barkpark, deleteNotes} from '../../app/e2e/fixtures-cleanup.ts'
 import {freePort} from '../src/port.ts'
 import {launchDriven, launchPlain, quitAll, signIn} from './launch.ts'
-import {keepScreenshotOnFailure} from './failure-shot.ts'
 import {dropProfilesAfter, profile} from './profiles.ts'
 
 test.describe.configure({mode: 'serial'})
@@ -18,7 +17,6 @@ test.afterAll(async () => {
   await dropProfilesAfter(quitAll)
   await deleteNotes(created)
 })
-test.afterEach(({}, info) => keepScreenshotOnFailure(info))
 
 const rows = (page: Page) => page.getByTestId('note-row')
 const noteId = (page: Page) => new URL(page.url()).searchParams.get('n')
