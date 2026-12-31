@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DATA_SECRETS, keyProblems, keyReasons, load, repo } from "./workflow-keys.mjs";
@@ -302,6 +302,60 @@ test("e2e fails on a missing secret, names a unique dataset, refuses unless prod
   assert.ok([...steps.slice(0, has), steps[name]].every((step) => !JSON.stringify(step).includes("secrets")));
 });
 
+const SUITES = ["app/e2e", "mac/e2e"];
+const suiteFiles = () => Object.fromEntries(SUITES.flatMap((dir) => readdirSync(new URL(`../${dir}/`, import.meta.url), { recursive: true })
+  .filter((name) => /\.(ts|mjs)$/.test(name) && !/(^|\/)(node_modules|test-results)\//.test(name))
+  .map((name) => [`${dir}/${name}`, readFileSync(new URL(`../${dir}/${name}`, import.meta.url), "utf8")])));
+
+// The files each e2e job may upload, by exact name.
+const UPLOADS = { "j10.yml j10": "${{ runner.temp }}/report/j10-report.txt" };
+
+// What a run would leave behind: uploads outside UPLOADS, switches that turn output on, and recordings.
+function runOutput(files, suites) {
+  const found = [];
+  for (const name of e2eReaders(files)) {
+    const [file, job] = name.split(" ");
+    const workflow = load(files[file]);
+    const { steps = [], env } = workflow.jobs[job];
+    for (const step of steps) {
+      if (/upload|artifact|cache/i.test(step.uses ?? "") && step.with?.path !== (UPLOADS[name] ?? "")) found.push(`${name} uploads ${step.with?.path}`);
+    }
+    for (const key of [workflow.env, env, ...steps.map((step) => step.env)].flatMap((e) => Object.keys(e ?? {}))) {
+      if (/TRACE|VIDEO|SCREENSHOT|_HAR$|^DEBUG|^PWDEBUG|^PLAYWRIGHT_/.test(key)) found.push(`${name} sets ${key}`);
+    }
+    if (/--(trace|video|screenshot|reporter|debug)\b/.test(JSON.stringify(steps))) found.push(`${name} passes an output flag`);
+  }
+  for (const [file, text] of Object.entries(suites)) {
+    if (/\.tracing\b|\.video\(|recordVideo|recordHar|routeFromHAR|toHaveScreenshot/.test(text)) found.push(`${file} records`);
+    if (file.startsWith("app/e2e/j10/") && /^(?!.*if \(!process\.env\.CI\) ).*\.screenshot\b/m.test(text)) found.push(`${file} takes a picture in CI`);
+    if (/\.(fill|type|pressSequentially)\(\s*ACCOUNT\b/.test(text)) found.push(`${file} fills the form without fillField`);
+    if (/defineConfig\(/.test(text)) {
+      for (const want of [/trace: 'off'/, /screenshot: 'off'/, /video: 'off'/, /process\.env\.PLAYWRIGHT_NO_COPY_PROMPT = '1'/, /reporter: (\[\[)?'list'/]) if (!want.test(text)) found.push(`${file} lacks ${want.source}`);
+      if (/'(html|json|blob|junit)'/.test(text)) found.push(`${file} writes a report`);
+    }
+  }
+  return found;
+}
+
+test("the e2e runs record nothing and upload only the files named here, also when they fail", () => {
+  const suites = suiteFiles();
+  assert.ok(Object.values(suites).filter((text) => text.includes("defineConfig(")).length >= 3);
+  assert.deepEqual(runOutput(here.files, suites), []);
+  const bridge = here.files["mac-bridge.yml"];
+  const traced = bridge.replace("    env:\n      ELECTRON", '    env:\n      BARKEVER_E2E_TRACE: "1"\n      ELECTRON');
+  assert.deepEqual(runOutput(withFile("mac-bridge.yml", traced), {}), ["mac-bridge.yml mac-bridge sets BARKEVER_E2E_TRACE"]);
+  const upload = (path) => `      - uses: actions/upload-artifact@v4\n        with:\n          path: ${path}\n`;
+  const kept = bridge.replace("      - name: Close Electron", `${upload("mac/test-results")}      - name: Close Electron`);
+  assert.deepEqual(runOutput(withFile("mac-bridge.yml", kept), {}), ["mac-bridge.yml mac-bridge uploads mac/test-results"]);
+  const ci = here.files["ci.yml"].replace("      - name: e2e\n", `${upload("app/e2e/test-results")}      - name: e2e\n`);
+  assert.deepEqual(runOutput(withFile("ci.yml", ci), {}), ["ci.yml e2e uploads app/e2e/test-results"]);
+  const folder = here.files["j10.yml"].replace("/report/j10-report.txt\n          retention", "/report\n          retention");
+  assert.deepEqual(runOutput(withFile("j10.yml", folder), {}), ["j10.yml j10 uploads ${{ runner.temp }}/report"]);
+  for (const text of ["await context.tracing.start({})", "await view.screenshot({path})", "await page.getByLabel('Email', {exact: true}).fill(ACCOUNT.email)", "browser.newContext({recordVideo: {dir}})", "export default defineConfig({use: {trace: 'on'}})"]) {
+    assert.notDeepEqual(runOutput(here.files, { "app/e2e/j10/new.ts": text }), [], text);
+  }
+});
+
 test("mac-bridge runs the Mac Ask and AI Edit specs only nightly or on a dispatch from main, unsigned on hosted macos-15, then closes Electron and deletes its dataset whatever happened", () => {
   const ci = load(here.files["ci.yml"]);
   const text = here.files["mac-bridge.yml"];
@@ -324,7 +378,7 @@ test("mac-bridge runs the Mac Ask and AI Edit specs only nightly or on a dispatc
   assert.equal(job["runs-on"], "macos-15");
   assert.ok(job["timeout-minutes"] <= 30, String(job["timeout-minutes"]));
   assert.deepEqual(job.concurrency, { group: "e2e-mac-bridge", "cancel-in-progress": false });
-  assert.deepEqual(job.env, { ELECTRON_SKIP_BINARY_DOWNLOAD: "0", BARKPARK_URL: "https://guerrilla.barkpark.cloud", BARKPARK_WORKSPACE: "barkever-test", BARKPARK_PROJECT: "default", BARKEVER_E2E_TRACE: "1" });
+  assert.deepEqual(job.env, { ELECTRON_SKIP_BINARY_DOWNLOAD: "0", BARKPARK_URL: "https://guerrilla.barkpark.cloud", BARKPARK_WORKSPACE: "barkever-test", BARKPARK_PROJECT: "default" });
   assert.deepEqual(keyReasons(bridge, job), []);
   assert.doesNotMatch(JSON.stringify(job), /release|electron-builder|mac\/scripts\/(?:build|sign|rehearse)|keychain|CSC_|cache/i);
   const { steps } = job;
@@ -333,10 +387,9 @@ test("mac-bridge runs the Mac Ask and AI Edit specs only nightly or on a dispatc
   const name = at('echo "E2E_DATASET=e2e-$(date -u +%Y%m%d%H%M%S)-$GITHUB_RUN_ID$(printf %02d "$GITHUB_RUN_ATTEMPT")1" | tee -a "$GITHUB_ENV"');
   const guard = at("node --require ../mac/src/ai/model-test-network.cjs --experimental-strip-types --no-warnings e2e/production-guard.ts");
   const suite = at("pnpm --filter @barkever/mac e2e ask.spec.ts ai-edit.spec.ts");
-  const upload = steps.findIndex((step) => step.uses?.startsWith("actions/upload-artifact@"));
   const close = steps.findIndex((step) => /^pkill -x Electron/.test(step.run ?? ""));
   const drop = at("node --require ../mac/src/ai/model-test-network.cjs --experimental-strip-types --no-warnings e2e/drop-run.ts");
-  assert.ok(has >= 0 && has < name && name < guard && guard < suite && suite < upload && upload < close && close < drop, JSON.stringify({ has, name, guard, suite, upload, close, drop }));
+  assert.ok(has >= 0 && has < name && name < guard && guard < suite && suite < close && close < drop, JSON.stringify({ has, name, guard, suite, close, drop }));
   assert.equal(drop, steps.length - 1);
   const minutes = steps.map((step) => step["timeout-minutes"]);
   assert.ok(minutes.every((m) => Number.isInteger(m) && m > 0), JSON.stringify(minutes));
@@ -347,7 +400,6 @@ test("mac-bridge runs the Mac Ask and AI Edit specs only nightly or on a dispatc
   assert.deepEqual(steps[guard].env, secrets(E2E));
   assert.deepEqual(steps[suite].env, secrets(E2E));
   assert.equal("if" in steps[guard] || "if" in steps[suite], false);
-  assert.equal(steps[upload].if, "failure() && env.E2E_DATASET != ''");
   assert.equal(steps[close].if, "always()");
   assert.equal(steps[drop].if, "always() && env.E2E_DATASET != ''");
   assert.deepEqual(steps[drop].env, secrets(["BARKEVER_E2E_BARKPARK_TOKEN"]));
@@ -381,7 +433,8 @@ test("j10 runs only from a dispatch on main in this repo, through the e2e enviro
   assert.deepEqual(steps[has].env, Object.fromEntries(E2E.map((n) => [`HAS_${n}`, `\${{ secrets.${n} != '' }}`])));
   assert.match(steps[has].run, /exit 1/);
   assert.match(steps[suite].run, /^mkdir -p "\$RUNNER_TEMP\/j10"\npnpm j10 2>&1 \| tee "\$RUNNER_TEMP\/j10\/run\.log"\n$/);
-  assert.equal(steps[upload].with.path, "${{ runner.temp }}/report");
+  assert.equal(steps[upload].with.path, UPLOADS["j10.yml j10"]);
+  assert.ok(steps[upload - 1].run.includes(`grep -E '^J10 |^ +[0-9]+ (passed|failed|flaky|skipped|interrupted|did not run)' "$RUNNER_TEMP/j10/run.log"`), steps[upload - 1].run);
   assert.equal(drop, steps.length - 1);
   const minutes = steps.map((step) => step["timeout-minutes"]);
   assert.ok(minutes.every((m) => Number.isInteger(m) && m > 0), JSON.stringify(minutes));

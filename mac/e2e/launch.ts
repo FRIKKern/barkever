@@ -4,13 +4,13 @@ import {createRequire} from 'node:module'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {ACCOUNT} from '../../app/e2e/account.ts'
+import {fillField} from '../../app/e2e/field.ts'
 import {DATASET} from '../../app/e2e/fixtures-cleanup.ts'
 import {e2eAppEnv} from '../../app/e2e/environment.ts'
 import {scrubModelEnv} from '../src/ai/model-test-env.cjs'
 import {childEnv} from '../src/ai/provider.ts'
 import {fakeCliDigests} from '../test/fake-bin.mjs'
 import {mergePath} from '../src/shell-path.ts'
-import {watched} from './failure-shot.ts'
 import {assertBrowserAllowed} from '../../scripts/no-browser.mjs'
 
 const ELECTRON = createRequire(import.meta.url)('electron') as string
@@ -46,7 +46,6 @@ export async function launchDriven(data: string) {
   const stop = () => app.close()
   running.add(stop)
   app.once('close', () => running.delete(stop))
-  await watched(app.context())
   return app
 }
 
@@ -78,7 +77,6 @@ export async function launchPlain(data: string, keychain: Keychain, env: LaunchE
   const http = await devtools(child)
   await expect.poll(() => loaded(http), {timeout: 30_000}).toBe(true)
   const browser = await chromium.connectOverCDP(http)
-  await watched(browser.contexts()[0]!)
   const page = browser.contexts()[0]!.pages()[0]!
   await page.waitForLoadState()
   return {
@@ -95,8 +93,8 @@ export async function signIn(page: Page) {
   await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:\d+\/sign-in/, {timeout: 30_000})
   await page.waitForLoadState('networkidle')
   await page.getByRole('button', {name: 'Use email and password', exact: true}).click()
-  await page.getByLabel('Email', {exact: true}).fill(ACCOUNT.email)
-  await page.getByLabel('Password', {exact: true}).fill(ACCOUNT.password)
+  await fillField(page, 'Email', ACCOUNT.email)
+  await fillField(page, 'Password', ACCOUNT.password)
   await page.getByRole('button', {name: 'Sign in', exact: true}).click()
   await expect(page.getByTestId('note-row').first()).toBeVisible({timeout: 30_000})
 }

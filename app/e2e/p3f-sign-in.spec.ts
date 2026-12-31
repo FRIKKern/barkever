@@ -1,6 +1,7 @@
 import {isDeepStrictEqual} from 'node:util'
 import {expect, test, type BrowserContext, type Page} from '@playwright/test'
 import {ACCOUNT, sessionToken} from './account'
+import {fillField} from './field'
 import {fixtureToken} from './backend.ts'
 import {barkpark, DATASET, prefIds as ids} from './fixtures-cleanup'
 import {capture, servedFiles, serverSecrets} from './leaks'
@@ -26,8 +27,8 @@ async function seenByBoth(writer: string, reader: string) {
 }
 
 async function signIn(page: Page, password: string) {
-  await page.getByLabel('Email', {exact: true}).fill(ACCOUNT.email)
-  await page.getByLabel('Password', {exact: true}).fill(password)
+  await fillField(page, 'Email', ACCOUNT.email)
+  await fillField(page, 'Password', password)
   await page.getByRole('button', {name: 'Sign in', exact: true}).click()
 }
 

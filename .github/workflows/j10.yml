@@ -84,14 +84,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/report"
           {
             echo "j10 $OUTCOME on $GITHUB_SHA, run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT, dataset $J10_DATASET, J10_MINUTES $J10_MINUTES"
-            grep -E '^J10 |^ +[0-9]+ (passed|failed|flaky|skipped|interrupted|did not run)|^ +Error: ' "$RUNNER_TEMP/j10/run.log" || true
+            grep -E '^J10 |^ +[0-9]+ (passed|failed|flaky|skipped|interrupted|did not run)' "$RUNNER_TEMP/j10/run.log" || true
           } | tee "$RUNNER_TEMP/report/j10-report.txt" "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && env.J10_DATASET != ''
         timeout-minutes: 2
         with:
           name: ${{ env.J10_DATASET }}
-          path: ${{ runner.temp }}/report
+          path: ${{ runner.temp }}/report/j10-report.txt
           retention-days: 30
       - name: Delete this run's dataset
         if: always() && env.J10_DATASET != ''
